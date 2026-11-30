@@ -2,13 +2,16 @@
 
 > **Research model, not a medical device.** Its output is not a diagnosis and must not be used for clinical decisions.
 
-Status as of 2026-11-25: the API, its model package and the monitoring stack run with one command (`make up`); a
+Status as of 2026-11-30: the API, its model package and the monitoring stack run with one command (`make up`); a
 local Jenkins, configured as code, runs the pipeline test → build → deploy → smoke → parity → Kubernetes on every
 push to `main`; Prometheus has 4 alert rules. The API also runs as 3 replicas on a local minikube cluster from a Helm
 chart (section 6, `make k8s-deploy`), and the pipeline deploys each build's image there (1 replica next to the Compose
 stack). Prometheus and Grafana run on that cluster from a pinned Helm chart (kube-prometheus-stack) and scrape each
 API Pod; checked with 1, 2 and 3 API replicas (3 replicas and monitoring together exceed the 16 GB laptop, so they run
-together only briefly, with Grafana stopped). The cloud parts are planned. The diagrams are derived from the code and are updated whenever a part is added.
+together only briefly, with Grafana stopped). The cloud part ran once, by hand from the laptop, on 2026-11-30: Terraform
+created a zonal GKE cluster, a registry and a private bucket, the same chart ran 3 replicas there with the model copied
+from the bucket through Workload Identity, kube-prometheus-stack scraped them, and everything was destroyed the same
+day ([deploy/README.md](../deploy/README.md)); the pipeline does not push or deploy to the cloud. The diagrams are derived from the code and are updated whenever a part is added.
 
 Styling in every diagram:
 - **Solid** box or arrow: implemented.
@@ -48,13 +51,13 @@ flowchart LR
     subgraph cicd["CI/CD and deployment"]
         repo["GitHub repository"]
         jenkins["Jenkins 2.580.2 LTS in Compose<br/>JCasC + Job DSL, host Docker socket"]
-        registry[("Image registry<br/>with the cloud deployment")]
+        registry[("Artifact Registry, immutable tags<br/>make gke-push from the laptop")]
         compose["Compose deploy of the local image<br/>milk10k-api:build-sha7, smoke + parity"]
         mk["minikube, Helm chart k8s/milk10k-api<br/>3 replicas, make k8s-deploy"]
         kps["kube-prometheus-stack 93.10 via Helm<br/>Prometheus + Grafana, namespace monitoring<br/>make k8s-monitoring"]
-        tf["Terraform"]
-        gke["GKE, Helm chart, 3 replicas"]
-        gcs[("GCS copy of the model package")]
+        tf["Terraform, local state<br/>make tf-apply, make gke-down"]
+        gke["GKE Standard, zonal, 2 nodes<br/>same Helm chart, 3 replicas"]
+        gcs[("Private GCS bucket<br/>copy of the model package")]
         kpsg["kube-prometheus-stack on GKE"]
     end
 
@@ -83,21 +86,21 @@ flowchart LR
     jenkins -.->|"push, with the cloud deployment"| registry
     pkg -->|"hostPath read-only, sha256 check in an init container"| mk
     jenkins -->|"image into the node + helm upgrade, 1 replica"| mk
-    registry -.-> gke
+    registry -->|"image pull, node identity"| gke
     kps -->|"ServiceMonitor: scrape each API Pod every 15 s"| mk
-    tf -.-> gke
-    tf -.-> gcs
-    release -.->|copy| gcs
-    gcs -.->|initContainer| gke
-    gke -.- kpsg
+    tf --> gke
+    tf --> gcs
+    tf --> registry
+    pkg -->|"make gke-model-upload"| gcs
+    gcs -->|"initContainer, Workload Identity, sha256 check"| gke
+    kpsg -->|"ServiceMonitor: each API Pod"| gke
 
     classDef implemented fill:#e6f4ea,stroke:#1e7e34,stroke-width:2px,color:#111111
     classDef planned fill:#ffffff,stroke:#666666,stroke-width:1px,stroke-dasharray:5 5,color:#111111
     classDef ext fill:#fff4e5,stroke:#b35c00,stroke-width:1px,stroke-dasharray:2 4,color:#111111
-    class api,pred,ort,pkg,release,repo,metrics,tracing,prom,graf,nodeexp,cadv,jaeger,host,jenkins,compose,mk,kps implemented
+    class api,pred,ort,pkg,release,repo,metrics,tracing,prom,graf,nodeexp,cadv,jaeger,host,jenkins,compose,mk,kps,registry,tf,gke,gcs,kpsg implemented
     style container fill:#f3faf5,stroke:#1e7e34,stroke-width:2px,color:#111111
     style obs fill:#f3faf5,stroke:#1e7e34,stroke-width:2px,color:#111111
-    class registry,tf,gke,gcs,kpsg planned
     class nginx ext
 ```
 
@@ -116,14 +119,14 @@ flowchart LR
 | nginx (reverse proxy, load balancing in a Compose profile, GET-only cache exercise) | optional extension, planned after the required items | Official `nginx` image in Compose only, never the retired community Ingress NGINX on Kubernetes |
 | GitHub repository | implemented | Public repository |
 | Jenkins in Compose | implemented | [`ci/`](../ci/README.md): `jenkins/jenkins:2.580.2-lts-jdk21` by digest + Docker CLI, Buildx, Compose, make, uv; 69 pinned plugins; JCasC + Job DSL (no setup wizard, no anonymous access, UI on 127.0.0.1:8081); host Docker socket (root-equivalent, documented); `make ci-up` / `make ci-down`. [`Jenkinsfile`](../Jenkinsfile): section 3 |
-| Image registry | planned (cloud) | No registry for the local pipeline: the deploy runs on the same machine, so the pipeline tags `milk10k-api:<build>-<sha7>` locally and keeps the newest 3. A registry comes with GKE, created by Terraform |
+| Image registry | implemented for the GKE test (run once, 2026-11-30, then destroyed); not used by the pipeline | Artifact Registry repository created by Terraform (immutable tags), image pushed by hand with `make gke-push` through gcloud's credential helper (no key file). The local pipeline still needs no registry: it tags `milk10k-api:<build>-<sha7>` locally and keeps the newest 3 |
 | API image | implemented | [`serving/Dockerfile`](../serving/Dockerfile): pinned `python:3.12.16-slim-trixie` (tag + digest), pinned requirements then the package with its `api` extra, no torch, uid 10001, healthcheck on `/ready` with the Python standard library, uvicorn without `--workers` |
 | Docker Compose stack | implemented (api + 5 monitoring services) | [`compose.yaml`](../compose.yaml), `make up` / `make down`: images pinned by tag + digest, model mounted read-only, UIs on 127.0.0.1 only, internal network `monitoring` for scrapes and OTLP, every service `cap_drop: ALL` + `no-new-privileges` + a memory limit without swap + json-file log rotation (10 MB × 3), Prometheus starts with the API without waiting for its health, so an API that cannot load its model still shows up in monitoring (`milk10k_model_ready` 0); Grafana waits for a healthy Prometheus; checked with one command from a fresh clone |
 | Compose deploy by the pipeline | implemented | Deploy stage: `docker compose up -d --no-build --wait` with `API_IMAGE_TAG`, model from the CI copy (read-only), Grafana password from a Jenkins credential; then smoke test and HTTP parity against `http://api:8000`. No automatic rollback: a failed deploy is rolled back by hand ([ci/README.md](../ci/README.md)) |
 | minikube with a Helm chart, 3 replicas | implemented; checked with 3 replicas | [`k8s/`](../k8s/README.md): Helm chart `milk10k-api` (Deployment + ClusterIP Service, `replicaCount: 3`, a ServiceMonitor when the cluster has the CRD), local values, namespace; image loaded into the node with a pinned tag; model from the host folder, read-only, sha256-checked by an init container; section 6. The pipeline's Kubernetes stage deploys each build with [`scripts/k8s_deploy.sh`](../scripts/k8s_deploy.sh) (1 replica, rollback on failure; [ci/README.md](../ci/README.md#the-kubernetes-stage)) |
 | kube-prometheus-stack via Helm, local cluster | implemented; checked with 1, 2 and 3 API replicas (3 only briefly, Grafana stopped: memory) | [`k8s/monitoring/`](../k8s/monitoring/): chart 93.10.0 pinned by OCI digest, values file with only the changed keys (no Alertmanager, no control-plane scrapes minikube cannot serve, 1 day retention, memory limits), Grafana login from a gitignored file via a Secret, UIs by port-forward on 127.0.0.1; the API chart's ServiceMonitor (one target per Pod, job `api`), the API dashboard as a ConfigMap, the 4 alert rules as a PrometheusRule generated from `alert-rules.yml`; section 6 |
-| kube-prometheus-stack on GKE | planned (bonus) | with the cloud deployment |
-| Terraform, GKE, GCS copy of the package | planned (bonus) | torn down right after the demo to limit cost |
+| kube-prometheus-stack on GKE | implemented; run once (2026-11-30), then destroyed | The same pinned chart and values file plus [`values-kps-gke.yaml`](../k8s/monitoring/values-kps-gke.yaml) (kube-dns instead of CoreDNS); `make gke-monitoring`; every target up (api 3, kubelet 6, node-exporter 2); screenshots in [deploy/README.md](../deploy/README.md#screenshots-you-take-them-check-each-for-secrets-before-committing) |
+| Terraform, GKE, GCS copy of the package | implemented; run once by hand (2026-11-30), torn down the same day, project deleted | [`deploy/terraform/`](../deploy/terraform/) (17 resources, local state), [`scripts/gke.sh`](../scripts/gke.sh) behind `make tf-*` / `gke-*`; zonal Standard cluster, 2 × e2-standard-4; private bucket read by an init container through Workload Identity (no key file, no mounted token); `make gke-down` + leftover check by project; runbook and measured results in [deploy/README.md](../deploy/README.md) |
 
 ## 2. `POST /predict` request path
 
