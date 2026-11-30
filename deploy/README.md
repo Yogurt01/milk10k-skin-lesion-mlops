@@ -310,7 +310,7 @@ count as IPs too: the Prometheus target page and Grafana's instance selector sho
 |---|---|---:|---|
 | `gke-apis.png` | `gcloud services list --enabled --configuration=milk10k --project="$GKE_PROJECT"`, **filtered** to the relevant names (the full list has about 41 lines): container, artifactregistry, storage, compute, iam | 5 | not taken |
 | `gke-budget.png` | The budget page: amount and thresholds (no account ID) | 2 / 8 | not taken |
-| `gke-terraform-apply.png` | `make tf-apply 2>&1 \| tee <log outside the repo>` at step 8, then `sed -E 's/ \[id=[^]]*\]//' <log> \| grep -E 'Creation complete\|Apply complete'` (the raw output shows the billing account ID and your IP); delete the log afterwards | 8 | not taken |
+| `gke-terraform-apply.png` | `make tf-apply 2>&1 \| tee <log outside the repo>` at step 8, then `sed -E 's/ \[id=[^]]*\]//' <log> \| grep -E 'Creation complete\|Apply complete'` (the raw output shows the billing account ID and your IP); delete the log afterwards | 8 | taken (from the saved apply log, filtered) |
 | `gke-plan-no-changes.png` | `make tf-plan 2>&1 \| grep -E 'No changes\|Your infrastructure matches'` | 9 | taken |
 | `gke-nodes.png` | `kubectl --context milk10k-gke get nodes`: 2 Ready | 9 | taken |
 | `gke-image.png` | `gcloud artifacts docker images list "us-central1-docker.pkg.dev/$GKE_PROJECT/milk10k/milk10k-api" --include-tags --format='table(package.basename(),tags,createTime)' --configuration=milk10k --project="$GKE_PROJECT" 2>/dev/null` (the output of `make gke-push` shows the project ID) | 10 | not taken (registry destroyed) |
@@ -329,7 +329,7 @@ count as IPs too: the Prometheus target page and Grafana's instance selector sho
 
 | Claim | Evidence |
 |---|---|
-| GKE cluster provisioned with Terraform | `terraform/`, `gke-plan-no-changes.png`, `gke-nodes.png`; the apply's "17 added" in [First run](#first-run-2026-11-30-measured) |
+| GKE cluster provisioned with Terraform | `terraform/`, `gke-terraform-apply.png`, `gke-plan-no-changes.png`, `gke-nodes.png` |
 | API with 3 replicas on GKE (the same chart) | `k8s/values-gke.yaml`, `gke-pods.png`, `gke-verify-model.png` |
 | Prometheus + Grafana via Helm on GKE | `k8s/monitoring/values-kps-gke.yaml`, `gke-grafana-nodes.png`, `gke-grafana-pods.png` |
 | Image in Artifact Registry, model in Cloud Storage with Workload Identity (no key file) | `gke-verify-model.png`, `gke-pods.png`, `terraform/main.tf`; the push and the bucket upload in [First run](#first-run-2026-11-30-measured) (no image-list screenshot: the registry was destroyed before it was taken) |
