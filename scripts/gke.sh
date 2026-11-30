@@ -174,13 +174,21 @@ expose() {
     for i in $(seq 1 60); do
         ip="$(kc -n "$NAMESPACE" get svc "$RELEASE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
         [ -n "$ip" ] && break
-        sleep 5
+        sleep "$WAIT_STEP"
     done
-    [ -n "$ip" ] || die "no external IP after 5 minutes"
+    [ -n "$ip" ] || die "no external IP after 60 polls"
     kc -n "$NAMESPACE" get svc "$RELEASE" -o wide
     # The source range (your own IP) is not printed: this output ends up in screenshots.
     log "only the given network may connect; checking /health from here:"
-    curl -fsS --max-time 10 "http://$ip:8000/health"; echo
+    # The address is assigned before the load balancer forwards traffic: on the first GKE run the first request timed
+    # out and one about 2 minutes later answered. Retry for up to GKE_HEALTH_WAIT seconds (default 3 minutes).
+    local deadline=$((SECONDS + ${GKE_HEALTH_WAIT:-180})) rc
+    while :; do
+        if curl -fsS --max-time 10 "http://$ip:8000/health"; then echo; return 0; else rc=$?; fi
+        [ "$SECONDS" -lt "$deadline" ] || die "/health did not answer within ${GKE_HEALTH_WAIT:-180} s (curl exit $rc); run make gke-unexpose if you give up"
+        log "the load balancer does not answer yet (curl exit $rc): trying again ..."
+        sleep "$WAIT_STEP"
+    done
 }
 
 unexpose() {
@@ -298,11 +306,15 @@ leftovers() {
     fi
     [ "$state" = "ACTIVE" ] || die "project $p not readable (state '${state:-unknown}'): check the gcloud configuration"
     log "leftovers in project $p (region $REGION):"
-    # A list that fails is an error, never a zero: "could not look" must not read as "nothing left".
+    # A list that fails is an error, never a zero: "could not look" must not read as "nothing left". Only stdout is
+    # counted: gcloud writes notes such as "Listing items under project ..." to stderr even for an empty list (the
+    # first GKE run counted that line as a registry). stderr is shown only when the list fails.
+    local errfile; errfile="$(mktemp)"
     check() {
         what="$1"; shift
-        if ! out="$("$@" 2>&1)"; then
+        if ! out="$("$@" 2>"$errfile")"; then
             printf '  %-28s %s\n' "$what" "ERROR (could not list)"
+            sed 's/^/      /' "$errfile"
             failed=1
             return 0
         fi
@@ -320,6 +332,7 @@ leftovers() {
     check "external IP addresses" gc compute addresses list --format='value(name,address,status)'
     check "registries ($REGION)" gc artifacts repositories list --location="$REGION" --format='value(name)'
     check "buckets" gc storage buckets list --format='value(name)'
+    rm -f "$errfile"
     [ "$failed" -eq 0 ] || die "some lists failed (above); nothing is proven: fix access or delete the project"
     [ "$found" -eq 0 ] || die "resources left (above): remove them, or delete the project"
     log "nothing billable found by these lists; last step: gcloud projects delete $p"

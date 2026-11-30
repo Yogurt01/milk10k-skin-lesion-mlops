@@ -207,7 +207,8 @@ gke-test: ## Smoke test (+ sample-lesion parity if present) through a port-forwa
 	$(GKE) test
 
 gke-expose: ## LoadBalancer reachable only from CIDR, then curl /health: make gke-expose CIDR=<your IP>/32
-	$(GKE) expose $(CIDR)
+	@# Silent recipe: make would otherwise echo the command line, and with it your IP, into the screenshot.
+	@$(GKE) expose $(CIDR)
 
 gke-unexpose: ## Back to ClusterIP (removes the load balancer)
 	$(GKE) unexpose

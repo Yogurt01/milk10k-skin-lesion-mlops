@@ -233,9 +233,15 @@ STUBS = {
   *"get --raw"*) exit "${KUBECTL_READY_RC:-1}";;
   *"config view"*) printf '%s\\n' "$KUBE_CONTEXTS";;
   *"config current-context"*) echo "$KUBE_CURRENT";;
+  *"loadBalancer.ingress"*) echo 203.0.113.7;;
 esac
 exit 0""",
     "helm": "",
+    # Fails (exit 28, a timeout) the first CURL_FAILS times, then answers like the API.
+    "curl": """n=$(cat "$STUB_STATE/curl" 2>/dev/null || echo 0); echo $((n + 1)) > "$STUB_STATE/curl"
+if [ "$n" -lt "${CURL_FAILS:-0}" ]; then exit 28; fi
+echo '{"status":"ok"}'
+exit 0""",
     "terraform": """case "$*" in
   *"output -raw"*) if [ -e "$STUB_STATE/destroyed" ]; then exit 1; fi
     case "$*" in *project_id*) echo test-project;; *zone*) echo us-central1-a;; *cluster_name*) echo milk10k;; esac;;
@@ -245,6 +251,11 @@ exit 0""",
     "gcloud": """case "$*" in
   *"projects describe"*) echo ACTIVE;;
   *"forwarding-rules list"*) if [ -n "${GCLOUD_LIST_FAIL:-}" ]; then exit 1; fi;;
+  # Like the real gcloud: a note on stderr even when the list is empty; an item only on stdout.
+  *"repositories list"*) echo "Listing items under project test-project, location us-central1." >&2
+    if [ -n "${GCLOUD_REGISTRY_ITEM:-}" ]; then
+      echo "projects/test-project/locations/us-central1/repositories/milk10k"
+    fi;;
 esac
 exit 0""",
 }
@@ -424,3 +435,39 @@ def test_every_gcloud_call_runs_in_the_milk10k_configuration_with_an_explicit_pr
                 assert "projects describe test-project" in call
             elif "configure-docker" not in call:
                 assert "--project test-project" in call, call
+
+
+def test_expose_retries_health_while_the_load_balancer_warms_up(sandbox):
+    result, calls = sandbox("expose", "198.51.100.4/32", CURL_FAILS="2")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert len([c for c in calls if c.startswith("curl ")]) == 3
+    assert '{"status":"ok"}' in result.stdout and "does not answer yet" in result.stdout
+    assert "198.51.100.4" not in result.stdout + result.stderr  # the source range never reaches a screenshot
+
+
+def test_expose_gives_up_after_the_health_wait_and_says_how_to_remove_the_load_balancer(sandbox):
+    result, calls = sandbox("expose", "198.51.100.4/32", CURL_FAILS="99", GKE_HEALTH_WAIT="0")
+    assert result.returncode != 0
+    assert len([c for c in calls if c.startswith("curl ")]) == 1
+    assert "did not answer" in result.stderr and "make gke-unexpose" in result.stderr
+
+
+def test_leftovers_does_not_count_gcloud_notes_on_stderr_as_items(sandbox):
+    result, _ = sandbox("leftovers")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert re.search(r"registries \(us-central1\)\s+0\n", result.stdout)
+    assert "Listing items" not in result.stdout
+
+
+def test_leftovers_counts_a_real_registry_and_fails(sandbox):
+    result, _ = sandbox("leftovers", GCLOUD_REGISTRY_ITEM="1")
+    assert result.returncode != 0
+    assert re.search(r"registries \(us-central1\)\s+1\n", result.stdout)
+    assert "repositories/milk10k" in result.stdout and "resources left" in result.stderr
+
+
+def test_leftovers_still_reports_a_failed_list_as_an_error_with_its_message(sandbox):
+    result, _ = sandbox("leftovers", GCLOUD_LIST_FAIL="1")
+    assert result.returncode != 0
+    assert re.search(r"forwarding rules\s+ERROR \(could not list\)", result.stdout)
+    assert "some lists failed" in result.stderr
