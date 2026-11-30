@@ -182,7 +182,9 @@ resource "google_container_cluster" "this" {
     ignore_changes = [node_config]
   }
 
-  depends_on = [google_project_service.apis, google_project_iam_member.nodes_default]
+  # The budget first: if it cannot be created (wrong currency, API refusal), the apply stops before the cluster and
+  # its node pool, the only billable parts, are started. The registry and the bucket may already exist (cents).
+  depends_on = [google_project_service.apis, google_project_iam_member.nodes_default, google_billing_budget.test]
 }
 
 resource "google_container_node_pool" "api" {
@@ -196,7 +198,7 @@ resource "google_container_node_pool" "api" {
     auto_upgrade = true
   }
 
-  # No extra node during an upgrade: one more e2-standard-4 would exceed an 8 vCPU quota.
+  # No extra node during an upgrade: the design stays at 2 nodes (8 vCPU) and a surge node would add 4 vCPU and cost.
   upgrade_settings {
     strategy        = "SURGE"
     max_surge       = 0

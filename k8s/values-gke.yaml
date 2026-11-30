@@ -2,9 +2,10 @@
 # values-local.yaml or values-ci.yaml). Nothing project-specific is in this file: the registry path and the bucket
 # name come from the Terraform outputs at deploy time (scripts/gke.sh deploy).
 #
-# Sized for a Free Trial project (8 vCPU: 2 x e2-standard-4). With the chart's 3 CPU per Pod, 3 replicas would need
-# 9 vCPU, so each Pod requests 1.5 CPU and runs 2 ONNX Runtime threads (estimated ~1.0 s per lesion from the
-# 2-thread member timing in docs/serving_measurements.md; to be measured on GKE).
+# Sized for two nodes (8 vCPU: 2 x e2-standard-4; the quotas read in the runbook's step 6 are larger). With the chart's
+# 3 CPU per Pod, 3 replicas would need 9 vCPU, more than two nodes offer, so each Pod requests 1.5 CPU and runs 2 ONNX
+# Runtime threads (estimated ~1.0 s per lesion from the 2-thread member timing in docs/serving_measurements.md; to be
+# measured on GKE).
 
 image:
   repository: ""        # set at deploy time: <region>-docker.pkg.dev/<project>/milk10k/milk10k-api

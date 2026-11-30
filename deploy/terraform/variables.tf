@@ -60,7 +60,7 @@ variable "release_channel" {
 }
 
 variable "node_machine_type" {
-  description = "Machine type of the node pool. 2 x e2-standard-4 = 8 vCPU, the likely CPU quota of a Free Trial project."
+  description = "Machine type of the node pool. 2 x e2-standard-4 = 8 vCPU, inside the CPU quotas read in step 6 of the runbook."
   type        = string
   default     = "e2-standard-4"
 }
