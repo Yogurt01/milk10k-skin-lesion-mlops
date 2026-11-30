@@ -14,7 +14,8 @@
 #   scripts/gke.sh test                smoke test (and the sample-lesion parity test if present) through a port-forward
 #   scripts/gke.sh expose CIDR         LoadBalancer reachable only from CIDR (e.g. your IP/32), then curl /health
 #   scripts/gke.sh unexpose            back to ClusterIP (removes the load balancer)
-#   scripts/gke.sh down                uninstall the releases, wait for the load balancer to go, terraform destroy
+#   scripts/gke.sh down                uninstall the releases (skipped if the cluster is unreachable), wait for the load
+#                                      balancer to go, terraform destroy, local clean-up, leftover check
 #   scripts/gke.sh leftovers           list everything billable that is left in the project; works without the state
 #
 # Settings (environment): GKE_PROJECT (default: Terraform output, needed by `leftovers` when the state is gone),
@@ -33,6 +34,7 @@ MODEL_DIR="${MODEL_DIR:-artifacts/model_package/final-P1a-kg-onnx}"
 REGION="${GKE_REGION:-us-central1}"
 export CLOUDSDK_ACTIVE_CONFIG_NAME="${GKE_GCLOUD_CONFIG:-milk10k}"
 export CHECKPOINT_DISABLE=1              # no Terraform version check calls
+WAIT_STEP="${GKE_WAIT_STEP:-5}"          # seconds between polls (tests set 0)
 
 die() { echo "gke: ERROR: $*" >&2; exit 1; }
 log() { echo "gke: $*"; }
@@ -83,10 +85,11 @@ preflight() {
 }
 
 credentials() {
-    local p zone name; p="$(project)"; zone="$(tf_out zone)"; name="$(tf_out cluster_name)"
+    local zone name; zone="$(tf_out zone)"; name="$(tf_out cluster_name)"
     kubectl config delete-context "$CONTEXT" >/dev/null 2>&1 || true
     gc container clusters get-credentials "$name" --zone "$zone"
-    kubectl config rename-context "gke_${p}_${zone}_${name}" "$CONTEXT"
+    # get-credentials makes the new context the current one: rename that one, whatever name gcloud gave it.
+    kubectl config rename-context "$(kubectl config current-context)" "$CONTEXT"
     kc get nodes
 }
 
@@ -186,24 +189,103 @@ unexpose() {
     kc -n "$NAMESPACE" get svc "$RELEASE"
 }
 
-down() {
-    # Kubernetes-created load balancers and disks are not in the Terraform state: remove them first, through the
-    # cluster, or `terraform destroy` would leave them behind (still billed).
-    if kc get --raw /readyz --request-timeout=10s >/dev/null 2>&1; then
-        hc -n "$NAMESPACE" uninstall "$RELEASE" --wait || true
-        hc -n monitoring uninstall kps --wait || true
-        local i
-        for i in $(seq 1 36); do
-            [ -z "$(gc compute forwarding-rules list --format='value(name)')" ] && break
+wait_forwarding_rules() {
+    # A list that fails is not an empty list: keep trying, and say so at the end.
+    local i rules
+    for i in $(seq 1 36); do
+        if rules="$(gc compute forwarding-rules list --format='value(name)' 2>/dev/null)"; then
+            [ -z "$rules" ] && return 0
             log "waiting for the load balancer to be removed ..."
-            sleep 5
-        done
-    else
-        log "cluster not reachable: releases not uninstalled (the leftover check shows what remains)"
+        else
+            log "could not list the forwarding rules (login or access?): trying again ..."
+        fi
+        sleep "$WAIT_STEP"
+    done
+    log "a forwarding rule may remain: the leftover check below shows it; the last guarantee is deleting the project"
+}
+
+local_cleanup() {
+    local host="${REGION}-docker.pkg.dev" cfg="${DOCKER_CONFIG:-$HOME/.docker}/config.json"
+    local rows cluster user shared docker_result kube_result="context not found: cluster and user entries left as they are"
+    # The cluster and user names come from the context itself (never assumed from a naming convention). One row per
+    # context: "<name> <cluster> <user>". Names only: no credential is read or printed.
+    rows="$(kubectl config view -o 'jsonpath={range .contexts[*]}{.name} {.context.cluster} {.context.user}{"\n"}{end}' 2>/dev/null || true)"
+    cluster="$(awk -v n="$CONTEXT" '$1 == n { print $2 }' <<<"$rows")"
+    user="$(awk -v n="$CONTEXT" '$1 == n { print $3 }' <<<"$rows")"
+    if [ -n "$cluster" ] || [ -n "$user" ]; then
+        kube_result="context removed"
+        kubectl config delete-context "$CONTEXT" >/dev/null 2>&1 || true
+        # An entry that another context still uses stays.
+        shared="$(awk -v n="$CONTEXT" -v c="$cluster" '$1 != n && $2 == c' <<<"$rows")"
+        if [ -n "$cluster" ] && [ -z "$shared" ]; then
+            kubectl config delete-cluster "$cluster" >/dev/null 2>&1 || true
+            kube_result="$kube_result, cluster entry removed"
+        fi
+        shared="$(awk -v n="$CONTEXT" -v u="$user" '$1 != n && $3 == u' <<<"$rows")"
+        if [ -n "$user" ] && [ -z "$shared" ]; then
+            kubectl config delete-user "$user" >/dev/null 2>&1 || true
+            kube_result="$kube_result, user entry removed"
+        fi
     fi
-    terraform -chdir="$TF_DIR" destroy
-    kubectl config delete-context "$CONTEXT" >/dev/null 2>&1 || true
-    leftovers
+    # The credential helper line that `gcloud auth configure-docker` wrote. The file is parsed and written again as
+    # JSON (a line delete could leave invalid JSON); every other key stays, in order, with the same permissions. A
+    # copy of the original goes to the user's state folder first (outside the repository, owner-only).
+    docker_result="$(python3 - "$cfg" "$host" <<'PY'
+import json, os, shutil, sys, time
+
+path, host = sys.argv[1:3]
+try:
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+except FileNotFoundError:
+    print("no Docker config file")
+    sys.exit(0)
+except ValueError:
+    print("left as it is (not valid JSON)")
+    sys.exit(0)
+helpers = data.get("credHelpers") if isinstance(data, dict) else None
+if not isinstance(helpers, dict) or host not in helpers:
+    print("not present")
+    sys.exit(0)
+state = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(os.path.expanduser("~"), ".local", "state"), "milk10k")
+os.makedirs(state, mode=0o700, exist_ok=True)
+backup = os.path.join(state, "docker-config.json." + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
+shutil.copy2(path, backup)  # keeps the permissions
+del helpers[host]
+if not helpers:
+    del data["credHelpers"]
+tmp = path + ".tmp"
+with open(tmp, "w", encoding="utf-8") as f:
+    json.dump(data, f, indent=2, ensure_ascii=False)
+    f.write("\n")
+os.chmod(tmp, os.stat(path).st_mode & 0o777)
+os.replace(tmp, path)
+print("removed (a copy of the original is in the user state folder)")
+PY
+)"
+    log "local clean-up: kube $kube_result; Docker credential helper for $host: $docker_result"
+}
+
+down() {
+    # The Terraform outputs disappear with the state: read the project first, the leftover check needs it.
+    local p; p="$(project)"
+    export GKE_PROJECT="$p"
+    # Kubernetes-created load balancers and disks are not in the Terraform state: remove them first, through the
+    # cluster, or `terraform destroy` would leave them behind (still billed). A short timeout: the control plane
+    # answers only your public IP (admin_cidrs), so a changed IP must not hang the teardown.
+    if timeout 30 kubectl --context "$CONTEXT" get --raw /readyz --request-timeout=10s >/dev/null 2>&1; then
+        hc -n "$NAMESPACE" uninstall "$RELEASE" --wait --timeout 5m || true
+        hc -n monitoring uninstall kps --wait --timeout 5m || true
+        wait_forwarding_rules
+    else
+        log "cluster not reachable (no context, a timeout, or your public IP changed): the Helm releases are NOT uninstalled."
+        log "a load balancer or disk made by Kubernetes may remain: the leftover check below lists it; see deploy/README.md."
+    fi
+    local rc=0
+    terraform -chdir="$TF_DIR" destroy || rc=1
+    local_cleanup
+    ( leftovers ) || rc=1
+    [ "$rc" -eq 0 ] || die "teardown not complete (above): fix it, or delete the project (deploy/README.md, Teardown, step 5)"
 }
 
 leftovers() {
@@ -258,5 +340,5 @@ case "$cmd" in
     unexpose) unexpose ;;
     down) down ;;
     leftovers) leftovers ;;
-    *) sed -n '2,20p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,22p' "$0" >&2; exit 2 ;;
 esac
