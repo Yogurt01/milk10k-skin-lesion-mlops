@@ -10,8 +10,8 @@ Artifact Registry and the model package in Cloud Storage. Terraform creates and 
 whole test is meant to run for a few hours and then be removed, project included.
 
 **Status (2026-11-30): run once, end to end, then torn down and the project deleted.** Measured results are in
-[First run](#first-run-2026-11-30-measured); what is still marked **[verify]** below is not settled by that run (the
-real cost comes from the next day's billing report).
+[First run](#first-run-2026-11-30-measured), the real cost in [Cost](#cost) (37,937 VND before credits, about $1.47;
+0 after the trial credit); what is still marked **[verify]** below was not settled by that run.
 
 | File | What it is |
 |---|---|
@@ -58,22 +58,22 @@ real cost comes from the next day's billing report).
 ## Cost
 
 Prices for `us-central1`, on demand, November 2026. VM prices from a third-party mirror of Google's price list
-(gcloud-compute.com, updated 2026-11-22) **[verify]**; the GKE fee, free tier, load balancer and registry prices
-from Google's pricing pages; disk and external IP prices could not be read (assumed small) **[verify]**.
+(gcloud-compute.com, updated 2026-11-22; matched by the bill below); the GKE fee, free tier, load balancer and registry
+prices from Google's pricing pages; disk and external IP prices could not be read (assumed small; see the bill below).
 
 | Item | Per hour |
 |---|---:|
 | 2 × e2-standard-4 | $0.268 |
-| 2 × 50 GB pd-balanced boot disk | about $0.014 **[verify]** |
-| 2 node external IPv4 addresses | about $0.01 **[verify]** |
-| Cluster management fee ($0.10/h) | $0 (free tier credit) |
+| 2 × 50 GB pd-balanced boot disk | about $0.014 (bill: about $0.014) |
+| 2 node external IPv4 addresses | about $0.01 (no such line in the bill) |
+| Cluster management fee ($0.10/h) | $0 assumed (free tier credit); the bill shows it in the gross cost, $0.10/h |
 | Load balancer forwarding rule, only while exposed | $0.025 |
 | Registry and bucket (a few GB) | under $0.001 |
 | **Total** | **about $0.29/h, $0.32/h with the load balancer** |
 
 | How long | Cost |
 |---|---:|
-| One test session (about 3 hours up) | about $1–2 |
+| One test session (about 3 hours up) | about $1–2 (measured: $1.47 gross for about 3.8 hours) |
 | A day left running | about $7–8 |
 | **Forgotten for 30 days** | **about $210–230**. On a Free Trial that was never upgraded, the $300 credit would run out after about 39 days; then Google stops the resources and nothing is charged to the card. On an upgraded (paid) account the card is charged after the credit. |
 
@@ -81,10 +81,42 @@ Alternatives priced the same way: the same nodes on Spot about $0.18/h (can be p
 Autopilot with the same Pod requests about $0.26–0.29/h **[verify]**; a regional cluster with one node per zone
 about $0.51/h (12 vCPU, the whole all-regions limit, and the fee is not covered).
 
-**Check the estimate against the bill (the cost note stays here until the run's real cost is known).** The next day, take
-`gke-cost.png`: Billing → Reports for the project, grouped by SKU (no billing account ID, e-mail or project ID in the
-shot), and compare it with the table above. The budget page's **amount spent** must also be above 0, otherwise the
-alert never fires. The budget e-mails lag by about a day.
+**Measured: the first run (2026-11-30), read from the bill on 2026-12-01.** Billing → Reports for the project, grouped by
+SKU, Savings "None" (`gke-cost.png`). Gross cost before credits **37,937 VND**, about **$1.47** at about 25,800 VND/USD
+(the rate implied by the cluster fee line: 9,894 VND for 3.83 hours at $0.10/h; approximate, not an official rate). Net
+cost after credits **0 VND**: the Free Trial credit paid all of it.
+
+| SKU (the 10 largest of 33; the other 23 add up to about 1 VND) | Usage | VND | about USD |
+|---|---|---:|---:|
+| E2 Instance Core running in Americas | 28.88 vCPU hours (8 vCPU × 3.61 h) | 16,285 | 0.63 |
+| Zonal Kubernetes Clusters (the management fee) | 3.83 hours | 9,894 | 0.38 |
+| E2 Instance Ram running in Americas | 115.54 GiB hours (32 GiB × 3.61 h) | 8,731 | 0.34 |
+| Balanced PD Capacity | 0.5 GiB month | 1,292 | 0.05 |
+| Networking Private Service Connect Partner Select End Point **[unidentified]** | 3.76 hours | 972 | 0.04 |
+| Network Intelligence Center: three SKUs (Network Analyzer, Topology and Performance, Internet to Google Cloud Performance) **[unidentified]** | 9 counts each | 698 | 0.03 |
+| Cloud Load Balancer Forwarding Rule Minimum | 0.1 hours | 64 | under 0.01 |
+| Network Data Transfer Out via Carrier Peering Network | 0 GiB | 0 | 0 |
+
+- **Against the estimate.** Nodes and disks (the two E2 lines and the disk line) cost 26,308 VND, about $1.02 for
+  3.61 node hours, about $0.28/h: the table above (nodes $0.268/h, disks $0.014/h) holds, and the VM price of the
+  third-party mirror matches ($0.134 per e2-standard-4 hour at the implied rate). The estimate of about $1.1–1.2 for
+  nodes, disks and addresses over the run was a little high: no line for the node addresses appears.
+- **The management fee is in the gross cost.** The table above counted it as $0 (free tier credit). The bill shows it
+  as "Zonal Kubernetes Clusters", 9,894 VND (about $0.38, a quarter of the gross cost); on a trial the credit pays
+  everything, so whether the GKE free tier credit applied cannot be seen here. Gross $1.47 = nodes and disks $1.02 +
+  fee $0.38 + small items $0.07.
+- **Small items, not identified.** "Private Service Connect Partner Select End Point" (about $0.01/h for about the
+  cluster's lifetime) and three "Network Intelligence Center" lines (about 700 VND together) were not in the estimate
+  and are not created by this repository's code **[unidentified]**.
+- **Days in the report** are Pacific time: the run (05:52–09:43 UTC on 30 Nov) shows on 29 and 30 Nov.
+- **No budget e-mail was expected:** 37,937 VND is about 15 % of 250,000, below the first threshold (25 %).
+
+**How to check the bill (next day).** Billing → Reports for the project, grouped by SKU, Savings "None" (gross cost),
+with no billing account ID, e-mail or project ID in the shot (`gke-cost.png`). That the budget follows the gross cost:
+in the **same calendar month** as the run, its **amount spent** must be above 0; after a month boundary the budget list
+shows the new period (0.00 of the budget), so open the budget's **Edit** page: its **Cost trend** chart shows the
+previous month (`gke-budget.png`), and the budget list's "**No credits used**" label confirms that credits are
+excluded. The budget e-mails lag by about a day.
 
 ## Quotas and other risks
 
@@ -163,7 +195,7 @@ repository on your go. Times are estimates; the first run's are in brackets.
 | # | Who | Step | Command or place | Time | Cost |
 |---:|---|---|---|---|---|
 | 1 | you | Register the Free Trial; note the billing account's **currency** | console.cloud.google.com | 10 min | $0 |
-| 2 | you | **Budget first**: Billing → Budgets & alerts → create; all projects, all services; about 10 USD **in the billing account's currency** (this run: 250,000 VND, an approximate rate **[verify]**); thresholds 25 / 50 / 90 / 100 %, all on actual spend; in the **Savings** group (Savings programs, Other savings; all ticked by default) untick every box so the alert follows the gross cost | console, see [the details](#steps-17-in-detail) | 5 min | $0 |
+| 2 | you | **Budget first**: Billing → Budgets & alerts → create; all projects, all services; about 10 USD **in the billing account's currency** (this run: 250,000 VND, about $9.7 at the rate implied by the bill); thresholds 25 / 50 / 90 / 100 %, all on actual spend; in the **Savings** group (Savings programs, Other savings; all ticked by default) untick every box so the alert follows the gross cost | console, see [the details](#steps-17-in-detail) | 5 min | $0 |
 | 3 | you | A project only for this test, **created in the console** (the gcloud login of step 4 comes after it), linked to the billing account | console: project picker → New project; check the link under Billing → My projects | 5 min | $0 |
 | 4 | you | Own gcloud configuration and logins, in a **separate terminal** (never with `!` inside Claude Code: the output contains your e-mail) | the five commands in [the details](#steps-17-in-detail) | 5 min | $0 |
 | 5 | you | Enable the 8 APIs; `services list --enabled` then shows about 41 APIs (defaults and dependencies), not 8 | the two commands in [the details](#steps-17-in-detail) | 3 min | $0 |
@@ -195,10 +227,11 @@ e-mail, your IP or the contents of `terraform.tfvars`.
 the page shows a **Savings** group ("Savings programs" and "Other savings"), all ticked by default, with the sentence
 "Budget tracks the total cost minus any applicable selected credits": **untick every box**, so the alert follows the
 gross cost (on a trial the net cost is always 0 and nothing would ever fire). Amount: "Specified amount" in the
-billing account's currency, about 10 USD (this run: 250,000 VND, at an approximate rate **[verify]**). Thresholds 25, 50,
+billing account's currency, about 10 USD (this run: 250,000 VND, about $9.7 at the rate implied by the bill). Thresholds 25, 50,
 90 and 100 %, all on actual spend; e-mail to billing admins and users.
-*Check on the next day:* the budget page must show an **amount spent** above 0 once the cluster has run; at 0 the
-credits are still being subtracted and the alert would never fire.
+*Check on the next day:* in the same calendar month, the budget must show an **amount spent** above 0 once the cluster
+has run (at 0 the credits are still being subtracted and the alert would never fire); after a month boundary, use the
+**Cost trend** chart of the budget's Edit page and the "No credits used" label instead (see [Cost](#cost)).
 
 **3. Project** (console only; the gcloud login of step 4 needs the project, so the console creates it).
 Project picker → New project: name `milk10k-gke`, ID `milk10k-gke-<4 random digits>` (6–30 characters, lowercase, digits
@@ -309,7 +342,7 @@ count as IPs too: the Prometheus target page and Grafana's instance selector sho
 | File in `docs/images/` | What it shows | Step | First run |
 |---|---|---:|---|
 | `gke-apis.png` | `gcloud services list --enabled --configuration=milk10k --project="$GKE_PROJECT"`, **filtered** to the relevant names (the full list has about 41 lines): container, artifactregistry, storage, compute, iam | 5 | not taken |
-| `gke-budget.png` | The budget page: amount and thresholds (no account ID) | 2 / 8 | not taken |
+| `gke-budget.png` | The budget's Edit page: amount, thresholds on actual spend, Savings unticked, Cost trend chart with the run's month (no account ID) | next day | taken (2026-12-01) |
 | `gke-terraform-apply.png` | `make tf-apply 2>&1 \| tee <log outside the repo>` at step 8, then `sed -E 's/ \[id=[^]]*\]//' <log> \| grep -E 'Creation complete\|Apply complete'` (the raw output shows the billing account ID and your IP); delete the log afterwards | 8 | taken (from the saved apply log, filtered) |
 | `gke-plan-no-changes.png` | `make tf-plan 2>&1 \| grep -E 'No changes\|Your infrastructure matches'` | 9 | taken |
 | `gke-nodes.png` | `kubectl --context milk10k-gke get nodes`: 2 Ready | 9 | taken |
@@ -322,7 +355,7 @@ count as IPs too: the Prometheus target page and Grafana's instance selector sho
 | `gke-grafana-api.png` | "MILK10k: API on Kubernetes" with 3 Pods (optional) | 16 | taken |
 | `gke-prom-targets.png` | Prometheus query `sum by (job) (up)` as a table (`api` 3): the target page shows Pod and node IPs (optional) | 16 | taken |
 | `gke-teardown.png` | `scripts/gke.sh leftovers 2>&1 \| sed "s/$GKE_PROJECT/<project>/g"` right after `make gke-down`: every count 0 | 17 | taken |
-| `gke-cost.png` | Billing → Reports, grouped by SKU, the day after the run (no account ID, e-mail or project ID) | next day | pending (next day) |
+| `gke-cost.png` | Billing → Reports, grouped by SKU, Savings "None", the day after the run (no account ID, e-mail or project ID) | next day | taken (2026-12-01) |
 | `gke-project-deleted.png` | `gcloud projects describe "$GKE_PROJECT" --configuration=milk10k --format="value(lifecycleState)"`: DELETE_REQUESTED | 18 | taken |
 
 ### Evidence for the grading row "Use the cloud"
@@ -334,7 +367,7 @@ count as IPs too: the Prometheus target page and Grafana's instance selector sho
 | Prometheus + Grafana via Helm on GKE | `k8s/monitoring/values-kps-gke.yaml`, `gke-grafana-nodes.png`, `gke-grafana-pods.png` |
 | Image in Artifact Registry, model in Cloud Storage with Workload Identity (no key file) | `gke-verify-model.png`, `gke-pods.png`, `terraform/main.tf`; the push and the bucket upload in [First run](#first-run-2026-11-30-measured) (no image-list screenshot: the registry was destroyed before it was taken) |
 | Reachable from outside, restricted, no Ingress NGINX | `gke-loadbalancer.png` |
-| Cost controlled and torn down | budget code (`terraform/budget.tf`), `gke-teardown.png`, `gke-project-deleted.png`; the real cost from the billing report the day after the run (pending) |
+| Cost controlled and torn down | budget code (`terraform/budget.tf`), `gke-budget.png`, `gke-cost.png` (37,937 VND gross, about $1.47; 0 after credits), `gke-teardown.png`, `gke-project-deleted.png` |
 
 ## Teardown
 
