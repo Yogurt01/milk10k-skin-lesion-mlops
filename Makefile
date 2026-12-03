@@ -117,6 +117,8 @@ ci-up: ci-secrets ## Jenkins on 127.0.0.1:8081: folders under CI_HOME, hard-link
 		cp -al $(CI_MODEL_SRC) $(CI_HOME)/model/final-P1a-kg-onnx && \
 		echo "hard-linked $(CI_MODEL_SRC) to $(CI_HOME)/model/final-P1a-kg-onnx (no extra disk)"; fi
 	scripts/fetch_model.sh --check $(CI_HOME)/model/final-P1a-kg-onnx
+	@# The GKE stage's directory (mounted read-only): created here as the user's, never by Docker as root.
+	mkdir -p ci/secrets/gke && chmod 700 ci/secrets/gke
 	$(CI_COMPOSE) up -d --build --wait
 
 ci-kubeconfig: ## Kubeconfig for Jenkins (ServiceAccount in one namespace, 30-day token) in ci/secrets/; then restart Jenkins

@@ -424,7 +424,8 @@ def test_ci_token_clean_is_idempotent_and_keeps_static_values_unless_asked(box):
     for _ in range(2):
         result = box.run("ci-token-clean", "--all")
         assert result.returncode == 0, result.stderr
-        assert not box.dir.exists()
+        # The directory stays, empty and private: Docker would create a missing bind-mount source as root.
+        assert box.dir.is_dir() and not any(box.dir.iterdir()) and mode(box.dir) == 0o700
     assert_nothing_shown(box, result)
 
 

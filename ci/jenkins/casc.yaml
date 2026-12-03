@@ -42,6 +42,29 @@ credentials:
               description: "Kubeconfig of the ci-deployer ServiceAccount (make ci-kubeconfig)"
               fileName: kubeconfig
               secretBytes: "${readFileBase64:/run/secrets/kubeconfig}"
+          # Static values of the GKE deploy stage, from ci/secrets/gke/ (make gke-ci-static), mounted read-only at
+          # /run/secrets/gke. Read once at start and kept in memory: restart Jenkins after writing or emptying them.
+          # Empty by default (the normal state, no GKE session): the stage then stops before its approval prompt.
+          - string:
+              scope: GLOBAL
+              id: gke-project
+              description: "GKE deploy stage: project ID (empty unless a GKE session is prepared)"
+              secret: "${readFile:/run/secrets/gke/project:-}"
+          - string:
+              scope: GLOBAL
+              id: gke-endpoint
+              description: "GKE deploy stage: control-plane endpoint (empty unless a GKE session is prepared)"
+              secret: "${readFile:/run/secrets/gke/endpoint:-}"
+          - string:
+              scope: GLOBAL
+              id: gke-image-repo
+              description: "GKE deploy stage: registry path of the API image (empty unless a GKE session is prepared)"
+              secret: "${readFile:/run/secrets/gke/image_repo:-}"
+          - string:
+              scope: GLOBAL
+              id: gke-model-bucket
+              description: "GKE deploy stage: model bucket (empty unless a GKE session is prepared)"
+              secret: "${readFile:/run/secrets/gke/model_bucket:-}"
 
 jobs:
   - file: /usr/share/jenkins/casc/jobs.groovy

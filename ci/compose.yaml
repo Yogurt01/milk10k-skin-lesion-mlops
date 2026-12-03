@@ -76,6 +76,15 @@ services:
         read_only: true
         bind:
           create_host_path: false
+      # GKE deploy stage: static values and the 1-hour token (make gke-ci-static, make gke-ci-token), read-only, the
+      # whole directory (a new or rewritten file is seen at once). Empty normally. `make ci-up` creates it (the user's,
+      # mode 700) so that Docker never creates it as root.
+      - type: bind
+        source: ./secrets/gke
+        target: /run/secrets/gke
+        read_only: true
+        bind:
+          create_host_path: false
     # Web UI on the host's loopback only; the inbound agent port 50000 is not published (and is off in casc.yaml).
     ports:
       - "127.0.0.1:${JENKINS_PORT:-8081}:8080"

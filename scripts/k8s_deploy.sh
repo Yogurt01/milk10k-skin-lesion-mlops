@@ -10,7 +10,9 @@
 #
 # Settings (environment): KUBE_CONTEXT (empty = the kubeconfig's current context, as in Jenkins), K8S_NODE (node
 # container, default milk10k), K8S_NAMESPACE, K8S_RELEASE, K8S_VALUES (extra values files, space-separated),
-# REPLICAS (optional override), K8S_TIMEOUT (Helm wait before rollback, default 5m0s), K8S_PARITY_JUNIT.
+# REPLICAS (optional override), K8S_TIMEOUT (Helm wait before rollback, default 5m0s), K8S_PARITY_JUNIT; for `test` also
+# K8S_IMAGE (image name without the tag, default milk10k-api; the GKE stage passes its registry path), K8S_SMOKE_LOG and
+# K8S_PF_LOG (report file names).
 # Only milk10k resources are touched; images are removed one by one, never pruned. Research model, not a medical device.
 set -euo pipefail
 
@@ -23,6 +25,9 @@ CHART="k8s/milk10k-api"
 VALUES="k8s/values-local.yaml ${K8S_VALUES:-}"
 PARITY_JUNIT="${K8S_PARITY_JUNIT:-reports/junit-parity-k8s.xml}"
 REPO="milk10k-api"
+IMAGE="${K8S_IMAGE:-$REPO}"           # what the Pods run (registry path on GKE)
+SMOKE_LOG="${K8S_SMOKE_LOG:-reports/smoke-k8s.log}"
+PF_LOG="${K8S_PF_LOG:-reports/k8s-port-forward.log}"
 NODE_REF="docker.io/library/$REPO"     # how containerd names an imported milk10k-api:TAG
 CI_TAG='^[0-9]+-[0-9a-f]{7}$'           # pipeline tags: <build>-<sha7>
 KEEP=3
@@ -87,20 +92,20 @@ want = sys.argv[1]
 for p in json.load(sys.stdin)["items"]:
     ready = all(c.get("ready") for c in p["status"].get("containerStatuses", []))
     if p["spec"]["containers"][0]["image"] == want and not p["metadata"].get("deletionTimestamp") and ready:
-        print(p["metadata"]["name"]); break' "$REPO:$tag")"
-    [ -n "$pod" ] || { echo "k8s: no ready Pod runs $REPO:$tag" >&2; exit 1; }
-    echo "k8s: testing Pod $pod ($REPO:$tag)"
+        print(p["metadata"]["name"]); break' "$IMAGE:$tag")"
+    [ -n "$pod" ] || { echo "k8s: no ready Pod runs $IMAGE:$tag" >&2; exit 1; }
+    echo "k8s: testing Pod $pod ($IMAGE:$tag)"
     mkdir -p reports
     # A free local port chosen by kubectl (":8000"), read back from this port-forward's own output: a fixed port could
     # be held by another process, and the tests would then talk to whatever listens there.
-    local log=reports/k8s-port-forward.log port="" i
+    local log="$PF_LOG" port=""
     # kubectl itself in the background, not the kc function: a backgrounded function runs in a subshell, $! would be
     # that subshell, and killing it would leave kubectl running (seen: a leftover port-forward held the next build's port).
     kubectl ${KUBE_CONTEXT:+--context "$KUBE_CONTEXT"} -n "$NAMESPACE" port-forward "pod/$pod" ":8000" > "$log" 2>&1 &
     # Not `local`: the EXIT trap runs after this function has returned (with `set -u` a local would be unbound).
     PF_PID=$!
     trap 'kill "$PF_PID" 2>/dev/null || true' EXIT
-    for i in $(seq 1 30); do
+    for _ in $(seq 1 30); do
         port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9][0-9]*\) -> 8000$/\1/p' "$log" | head -1)"
         [ -n "$port" ] && break
         kill -0 "$PF_PID" 2>/dev/null || break
@@ -111,7 +116,7 @@ for p in json.load(sys.stdin)["items"]:
     echo "k8s: port-forward $base -> $pod:8000"
     timeout 30 sh -c "until curl -fs -o /dev/null '$base/ready'; do sleep 1; done" \
         || { echo "k8s: no answer through the port-forward:" >&2; cat "$log" >&2; exit 1; }
-    make smoke API_BASE_URL="$base" 2>&1 | tee reports/smoke-k8s.log
+    make smoke API_BASE_URL="$base" 2>&1 | tee "$SMOKE_LOG"
     REQUIRE_MODEL_PACKAGE=1 PYTEST_ADDOPTS=-rP make test-container API_BASE_URL="$base" PARITY_JUNIT="$PARITY_JUNIT"
 }
 

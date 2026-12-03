@@ -3,6 +3,10 @@
 // multibranch). The poll trigger is set here, not in the Jenkinsfile, so it exists before the first build.
 pipelineJob('milk10k') {
     description('MILK10k pipeline: the Jenkinsfile of the main branch. Defined in ci/jenkins/jobs.groovy.')
+    // Also declared in the Jenkinsfile; here so that it exists right after every Jenkins start (Job DSL rewrites the job).
+    parameters {
+        booleanParam('DEPLOY_GKE', false, 'Also deploy this build to the GKE test cluster, after an approval. Off for every normal build; see deploy/README.md.')
+    }
     properties {
         disableConcurrentBuilds()
         pipelineTriggers {

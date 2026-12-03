@@ -28,6 +28,7 @@ whole test is meant to run for a few hours and then be removed, project included
 | [`../k8s/values-gke.yaml`](../k8s/values-gke.yaml) | Chart values for GKE: image from the registry, model from the bucket, 1.5 CPU per Pod |
 | [`../k8s/monitoring/values-kps-gke.yaml`](../k8s/monitoring/values-kps-gke.yaml) | The one monitoring change for GKE (kube-dns instead of CoreDNS) |
 | [`../scripts/gke.sh`](../scripts/gke.sh) | The steps behind `make gke-*` (explicit kube context and project on every call) |
+| [`../scripts/gke_ci.sh`](../scripts/gke_ci.sh) | The Jenkins stage `GKE deploy` (inside the Jenkins container): token checks, push, deploy, smoke + parity, clean-up |
 
 ## What gets created
 
@@ -371,6 +372,71 @@ count as IPs too: the Prometheus target page and Grafana's instance selector sho
 | Image in Artifact Registry, model in Cloud Storage with Workload Identity (no key file) | `gke-verify-model.png`, `gke-pods.png`, `terraform/main.tf`; the push and the bucket upload in [First run](#first-run-2026-11-30-measured) (no image-list screenshot: the registry was destroyed before it was taken) |
 | Reachable from outside, restricted, no Ingress NGINX | `gke-loadbalancer.png` |
 | Cost controlled and torn down | budget code (`terraform/budget.tf`), `gke-budget.png`, `gke-cost.png` (37,937 VND gross, about $1.47; 0 after credits), `gke-teardown.png`, `gke-project-deleted.png` |
+
+## Second session: Jenkins deploys to GKE behind an approval (5–6 December)
+
+The pipeline's opt-in stage `GKE deploy` (Jenkinsfile, [`ci/README.md`](../ci/README.md)) pushes the build's image
+to Artifact Registry and upgrades the chart on GKE, but only in a build started with **`DEPLOY_GKE=true`** and only
+after you approve it. Jenkins runs on this laptop and holds no long-lived secret: while the build waits at the
+approval, you mint a 1-hour token of the CI service account (`make gke-ci-token`, impersonation, no key file), then
+approve; the stage uses that token only if it was written after the prompt appeared and at most 10 minutes ago.
+Polling builds never wait and never touch GKE (the stage is skipped).
+
+- The service account `milk10k-ci` (Terraform, [`terraform/ci.tf`](terraform/ci.tf)) is **not** the Jenkins Compose
+  project `milk10k-ci` ([`ci/compose.yaml`](../ci/compose.yaml)): same words, unrelated things.
+- Files on this machine: `ci/secrets/gke/` (gitignored, mode 700), mounted read-only into Jenkins at
+  `/run/secrets/gke`. `make gke-ci-static` writes the static values (project, endpoint, CA, registry path, bucket),
+  `make gke-ci-token` the token and `minted_at`, `make gke-ci-token-clean` removes the token (`ALL=1`: everything;
+  the directory stays). Jenkins reads the static values **once at start** (Configuration as Code), so it is started
+  after `gke-ci-static` and restarted after the clean-up. With an empty directory (the normal state) Jenkins starts
+  normally: each missing file gives one warning in its log and an empty credential, and the stage stops before its
+  prompt.
+- The approval wait holds Jenkins' only executor (at most 15 minutes; then the build is aborted). minikube stays
+  stopped for memory, so the Kubernetes stage reports UNSTABLE as designed and the whole build ends **UNSTABLE**
+  with the GKE stage green.
+
+**Before the session:** the commits with this stage are on GitHub `main` (the job reads its Jenkinsfile from there;
+a build started before that runs the old pipeline). When Jenkins starts it may first run a catch-up build of `main`
+(about 1–2 minutes); the parameterized build waits behind it.
+
+At most **3 hours from T0**; the stop rules of the first run apply (any failure not explained and fixed in
+20 minutes: teardown; the owner says "stop": teardown). **Fallback:** if impersonation fails and cannot be fixed in
+15 minutes, **you decide** whether to use your own 1-hour token instead, never the agent and never automatically:
+`(umask 077; gcloud auth print-access-token --configuration=milk10k > ci/secrets/gke/token && date -u +%s > ci/secrets/gke/minted_at)`
+at the prompt, then approve (that token can do everything your account can, for an hour).
+
+| # | Who | Step | Command or place | Gate |
+|---:|---|---|---|---|
+| 1 | you | A **new** project in the console, linked to the billing account (the hand-made budget covers all projects already) | steps 1–3 of [the details](#steps-17-in-detail) | |
+| 2 | you | Configuration `milk10k` and logins, in a separate terminal | step 4 | |
+| 3 | you | The 9 APIs (with `iamcredentials.googleapis.com`) | step 5 | |
+| 4 | you | Read the quotas again (stop below 8 CPUs, 100 GB SSD, 3 addresses) | step 6 | stop rule |
+| 5 | you | `terraform.tfvars` with the new project ID, billing account, `admin_cidrs`, budget, `ci_token_creator` | step 7 | |
+| 6 | agent | `curl -4` IP check by eye; `make gke-preflight tf-init tf-plan`: **22 to add** | | **you approve the plan** |
+| 7 | agent | `make tf-apply`; write down **T0**; phone alarm for T0 + 3 h | | |
+| 8 | agent | `make gke-credentials`, `make gke-registry-login gke-push TAG=<tag>`, `make gke-model-upload`, `make gke-deploy TAG=<tag>` (the first, manual release; the monitoring stack is skipped to save time) | | 3/3 Ready |
+| 9 | agent | `make gke-ci-rbac`: Role and RoleBinding for the CI service account, 14 can-i checks | | all as expected |
+| 10 | agent | `make gke-ci-static`, then `make ci-up` (Jenkins reads the static values) | | |
+| 11 | you | `make gke-ci-token`, then `make gke-ci-preflight TAG=<tag>`: with the **real** token, pods in `milk10k` readable, `kube-system` forbidden, a test tag `preflight-<UTC>` pushed (retries up to 5 minutes while IAM propagates) | your terminal | preflight passed |
+| 12 | you | Jenkins → `milk10k` → **Build with Parameters**, tick `DEPLOY_GKE`; wait until the stage `GKE deploy` asks "Deploy milk10k-api:<build>-<sha7> to GKE?" (screenshot) | http://127.0.0.1:8081 | |
+| 13 | you | **Within 10 minutes:** `make gke-ci-token`, then click **Deploy to GKE** | | |
+| 14 | pipeline | token check, push `<build>-<sha7>`, `helm upgrade --rollback-on-failure`, rollout status, smoke + parity on a GKE Pod (screenshots) | | stage green |
+| 15 | agent | `make gke-ci-token-clean` (the token) | | |
+| 16 | agent | `make ci-down`, `make gke-ci-token-clean ALL=1`, `make ci-up` (Jenkins with the empty directory: the static values leave its memory), or leave Jenkins stopped | | `ls -A ci/secrets/gke` empty |
+| 17 | you + agent | `make gke-down` (you type `yes`): releases, `terraform destroy`, leftover check | | every count 0 |
+| 18 | you | Delete the project; check `DELETE_REQUESTED` | step 18 above | |
+| 19 | you | Local clean-up as after the first run: `terraform.tfstate*`, `~/.kube/gke_gcloud_auth_plugin_cache`, `gcloud auth application-default revoke`, the test account's login, `gcloud config configurations delete milk10k` | [Teardown](#teardown) item 6 | |
+
+**Screenshots of the second session** (`PS1='$ '` and `export CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k GKE_PROJECT=…` in
+the terminal first; none may show a project ID, e-mail, IP or registry path):
+
+| File in `docs/images/` | What and how |
+|---|---|
+| `gke-ci-approval.png` | Jenkins, the build's Pipeline Overview while `GKE deploy` waits: the prompt "Deploy milk10k-api:<build>-<sha7> to GKE?" with **Deploy to GKE** / **Abort** |
+| `gke-ci-stages.png` | The finished build's Pipeline Overview: `GKE deploy` green, `Kubernetes` UNSTABLE (minikube stopped on purpose) |
+| `gke-ci-console.png` | The stage's console lines `gke-ci: token ok …`, `pushed milk10k-api:<tag>`, `deployed …`, `smoke and parity passed on GKE …` (credential values appear as `****`; crop to these lines) |
+| `gke-ci-pods.png` | `kubectl --context milk10k-gke -n milk10k get pods -o custom-columns='NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image' \| sed -E 's#[^[:space:]]*/(milk10k-api:)#\1#'`: 3 Pods on the build's tag, the image shown as `milk10k-api:<tag>` only |
+| `gke-ci-image.png` | `gcloud artifacts docker images list "us-central1-docker.pkg.dev/$GKE_PROJECT/milk10k/milk10k-api" --include-tags --format='table(package.basename(),tags,createTime)' --configuration=milk10k --project="$GKE_PROJECT" 2>/dev/null`: the build's tag (and the preflight tag) |
 
 ## Teardown
 

@@ -4,6 +4,9 @@
 // A failed deploy is not rolled back automatically (CI-D7): see ci/README.md for the manual rollback.
 // Then the same image goes to the local Kubernetes cluster with Helm (stage Kubernetes, scripts/k8s_deploy.sh): rolled
 // back by Helm if it fails; skipped as UNSTABLE when the cluster is not running.
+// Only when the build is started with DEPLOY_GKE=true: stage GKE deploy waits for an approval (the owner first writes a
+// 1-hour token on the host), then pushes to the registry and deploys to the GKE test cluster (scripts/gke_ci.sh;
+// deploy/README.md). Polling builds never wait and never touch GKE.
 pipeline {
     agent any
 
@@ -12,6 +15,12 @@ pipeline {
         timestamps()
         buildDiscarder(logRotator(numToKeepStr: '10'))
         disableConcurrentBuilds()
+    }
+
+    // Also declared in ci/jenkins/jobs.groovy, so the parameter exists from the first build after a restart.
+    parameters {
+        booleanParam(name: 'DEPLOY_GKE', defaultValue: false,
+            description: 'Also deploy this build to the GKE test cluster, after an approval. Off for every normal build; see deploy/README.md.')
     }
 
     environment {
@@ -170,6 +179,47 @@ pipeline {
             }
             post {
                 always { junit allowEmptyResults: true, testResults: 'reports/junit-parity-k8s.xml' }
+            }
+        }
+
+        stage('GKE deploy') {
+            // Opt-in. Runs also when the Kubernetes stage above was UNSTABLE (minikube stopped on purpose).
+            when { expression { return params.DEPLOY_GKE == true } }
+            // The approval wait (at most 15 min) holds this build's only executor; builds run one at a time anyway.
+            options { timeout(time: 45, unit: 'MINUTES') }
+            environment {
+                // ca, token and minted_at, mounted read-only from ci/secrets/gke (ci/compose.yaml).
+                GKE_CI_DIR = '/run/secrets/gke'
+            }
+            steps {
+                // Static values only (masked in the console); the token never becomes a Jenkins credential.
+                withCredentials([
+                    string(credentialsId: 'gke-project', variable: 'GKE_PROJECT'),
+                    string(credentialsId: 'gke-endpoint', variable: 'GKE_ENDPOINT'),
+                    string(credentialsId: 'gke-image-repo', variable: 'GKE_IMAGE_REPO'),
+                    string(credentialsId: 'gke-model-bucket', variable: 'GKE_MODEL_BUCKET'),
+                ]) {
+                    script {
+                        // Empty static values (no GKE session prepared): stop before anyone is asked to approve.
+                        sh 'scripts/gke_ci.sh check-static'
+                        def promptEpoch = sh(returnStdout: true, script: 'date -u +%s').trim()
+                        timeout(time: 15, unit: 'MINUTES') {
+                            input message: "Deploy milk10k-api:${env.API_IMAGE_TAG} to GKE? First run make gke-ci-token on the host.",
+                                ok: 'Deploy to GKE', submitter: 'admin'
+                        }
+                        // The token written after the prompt appeared, at most 10 minutes old.
+                        sh "scripts/gke_ci.sh check-token ${promptEpoch}"
+                        sh 'scripts/gke_ci.sh push "$API_IMAGE_TAG"'
+                        sh 'scripts/gke_ci.sh deploy "$API_IMAGE_TAG"'
+                        sh 'scripts/gke_ci.sh verify "$API_IMAGE_TAG"'
+                    }
+                }
+            }
+            post {
+                always {
+                    sh 'scripts/gke_ci.sh cleanup'
+                    junit allowEmptyResults: true, testResults: 'reports/junit-parity-gke.xml'
+                }
             }
         }
     }

@@ -483,6 +483,6 @@ def test_down_removes_the_ci_token_and_static_values_first(sandbox, tmp_path):
         (ci_dir / name).write_text("x", encoding="utf-8")
     result, calls = sandbox("down", KUBECTL_READY_RC="1")
     assert result.returncode == 0, result.stdout + result.stderr
-    assert not ci_dir.exists()
+    assert ci_dir.is_dir() and not any(ci_dir.iterdir())
     assert "CI token and static values removed" in result.stdout
     assert result.stdout.index("CI token and static values removed") < result.stdout.index("NOT uninstalled")

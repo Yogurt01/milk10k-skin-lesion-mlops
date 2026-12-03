@@ -160,12 +160,12 @@ deploy() {
 }
 
 test_api() {
-    local log port="" i base
+    local log port="" base
     log="$(mktemp)"
     kubectl --context "$CONTEXT" -n "$NAMESPACE" port-forward "svc/$RELEASE" ":8000" > "$log" 2>&1 &
     PF_PID=$!
     trap 'kill "$PF_PID" 2>/dev/null || true' EXIT
-    for i in $(seq 1 30); do
+    for _ in $(seq 1 30); do
         port="$(sed -n 's/^Forwarding from 127\.0\.0\.1:\([0-9][0-9]*\) -> 8000$/\1/p' "$log" | head -1)"
         [ -n "$port" ] && break
         sleep 1
@@ -185,8 +185,8 @@ expose() {
     [ -n "$cidr" ] || die "usage: scripts/gke.sh expose <your public IP>/32"
     hc -n "$NAMESPACE" upgrade "$RELEASE" "$CHART" --reuse-values --set service.type=LoadBalancer \
         --set "service.loadBalancerSourceRanges[0]=$cidr" --wait --timeout 10m
-    local ip="" i
-    for i in $(seq 1 60); do
+    local ip=""
+    for _ in $(seq 1 60); do
         ip="$(kc -n "$NAMESPACE" get svc "$RELEASE" -o jsonpath='{.status.loadBalancer.ingress[0].ip}')"
         [ -n "$ip" ] && break
         sleep "$WAIT_STEP"
@@ -214,8 +214,8 @@ unexpose() {
 
 wait_forwarding_rules() {
     # A list that fails is not an empty list: keep trying, and say so at the end.
-    local i rules
-    for i in $(seq 1 36); do
+    local rules
+    for _ in $(seq 1 36); do
         if rules="$(gc compute forwarding-rules list --format='value(name)' 2>/dev/null)"; then
             [ -z "$rules" ] && return 0
             log "waiting for the load balancer to be removed ..."
@@ -475,7 +475,7 @@ ci_token_clean() {
     if [ "${1:-}" = "--all" ]; then
         for f in "${CI_STATIC[@]}"; do rm -f "$CI_DIR/$f"; done
         rm -f "$CI_RENDER_DIR/ci-rbac-gke.yaml"
-        rmdir "$CI_DIR" 2>/dev/null || true   # only when empty: other files there are not ours
+        # The directory stays (empty, the user's, mode 700): Docker would create a missing bind-mount source as root.
         what="token and static values"
     fi
     log "CI $what removed from $(rel "$CI_DIR") (also fine when there was nothing to remove)"
