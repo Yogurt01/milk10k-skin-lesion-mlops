@@ -9,7 +9,7 @@ Kubernetes Engine cluster: the API with 3 replicas, Prometheus and Grafana from 
 Artifact Registry and the model package in Cloud Storage. Terraform creates and destroys the cloud resources; the
 whole test is meant to run for a few hours and then be removed, project included.
 
-**Status (2026-11-30): run once, end to end, then torn down and the project deleted.** Measured results are in
+**Status (2026-12-03): run twice, end to end, each time torn down and the project deleted; the second run deployed through Jenkins behind an approval ([Second session](#second-session-jenkins-deploys-to-gke-behind-an-approval-56-december)).** Measured results are in
 [First run](#first-run-2026-11-30-measured), the real cost in [Cost](#cost) (37,937 VND before credits, about $1.47;
 0 after the trial credit); what is still marked **[verify]** below was not settled by that run.
 
@@ -371,6 +371,7 @@ count as IPs too: the Prometheus target page and Grafana's instance selector sho
 | Prometheus + Grafana via Helm on GKE | `k8s/monitoring/values-kps-gke.yaml`, `gke-grafana-nodes.png`, `gke-grafana-pods.png` |
 | Image in Artifact Registry, model in Cloud Storage with Workload Identity (no key file) | `gke-verify-model.png`, `gke-pods.png`, `terraform/main.tf`; the push and the bucket upload in [First run](#first-run-2026-11-30-measured) (no image-list screenshot: the registry was destroyed before it was taken) |
 | Reachable from outside, restricted, no Ingress NGINX | `gke-loadbalancer.png` |
+| Jenkins deploys to GKE behind an approval, with a 1-hour token and no key | `ci/jenkins/`, `Jenkinsfile` (stage `GKE deploy`), `terraform/ci.tf`, `gke-ci-approval.png`, `gke-ci-stages.png`, `gke-ci-console.png`, `gke-ci-pods.png`, `gke-ci-image.png` |
 | Cost controlled and torn down | budget code (`terraform/budget.tf`), `gke-budget.png`, `gke-cost.png` (37,937 VND gross, about $1.47; 0 after credits), `gke-teardown.png`, `gke-project-deleted.png` |
 
 ## Second session: Jenkins deploys to GKE behind an approval (5–6 December)
@@ -424,7 +425,7 @@ at the prompt, then approve (that token can do everything your account can, for 
 | 9 | agent | `make gke-ci-rbac`: Role and RoleBinding for the CI service account, 14 can-i checks | | all as expected |
 | 10 | agent | `make gke-ci-static`, then `make ci-up` (Jenkins reads the static values) | | |
 | 11 | you | `make gke-ci-token`, then `make gke-ci-preflight TAG=<tag>`: with the **real** token, pods in `milk10k` readable, `kube-system` forbidden, a test tag `preflight-<UTC>` pushed (retries up to 5 minutes while IAM propagates) | your terminal | preflight passed |
-| 12 | you | Jenkins → `milk10k` → **Build with Parameters**, tick `DEPLOY_GKE`; **watch the build's Stage View** (Pipeline Overview) from the start: the stage `GKE deploy` asks "Deploy milk10k-api:<build>-<sha7> to GKE?" about **1 minute** after the build starts (screenshot) | http://127.0.0.1:8081 | |
+| 12 | you | Jenkins → `milk10k` → **Build with Parameters**, tick `DEPLOY_GKE`; **watch the build's Stage View** (Pipeline Overview) from the start: the stage `GKE deploy` asks "Deploy milk10k-api:<build>-<sha7> to GKE?" about **1 minute** after the build starts (72 s in the second session). There is **no popup**: the stage only shows a small blue **pause icon**; click it (or open the build's console) to see the prompt (screenshot) | http://127.0.0.1:8081 | |
 | 13 | you | Right away: `make gke-ci-token`, then click **Deploy to GKE**. The prompt waits **15 minutes**; missing them aborts the build (ABORTED, nothing pushed): start a new build. The token must also be at most 10 minutes old when you click | | |
 | 14 | pipeline | token check, push `<build>-<sha7>`, `helm upgrade --rollback-on-failure`, rollout status, smoke + parity on a GKE Pod (screenshots) | | stage green |
 | 15 | agent | `make gke-ci-token-clean` (the token) | | |
@@ -433,14 +434,33 @@ at the prompt, then approve (that token can do everything your account can, for 
 | 18 | you | Delete the project; check `DELETE_REQUESTED` | step 18 above | |
 | 19 | you | Local clean-up as after the first run: `terraform.tfstate*`, `~/.kube/gke_gcloud_auth_plugin_cache`, `gcloud auth application-default revoke`, the test account's login, `gcloud config configurations delete milk10k` | [Teardown](#teardown) item 6 | |
 
+**Second session (2026-12-03): measured.** T0 = 07:07:45 UTC (start of the apply).
+
+| What | Result |
+|---|---|
+| Pre-T0 Jenkins | catch-up build #21 on the pushed commit, 66.3 s, UNSTABLE (stage `GKE deploy` skipped); Jenkins stopped again |
+| Plan, apply | 22 to add, 0 change, 0 destroy; apply 10 min 39 s (cluster 8 min 29 s, node pool 1 min 38 s, the four CI resources 6–17 s each) |
+| Manual first release | push 52 s; model upload 487 s (2.8 MiB/s: this network was slower than on 30 Nov); `make gke-deploy` 112 s to 3/3 Ready, three "sha256 check passed: 18 files" |
+| `make gke-ci-rbac` | Role and RoleBinding applied; 12 of 14 checks as planned. Two checks of the script were wrong, not the rights: `can-i create pods/portforward` reads as "a pod named portforward" (rechecked with `--subresource=portforward`: yes; `--subresource=log`: yes; `--subresource=exec`: no), and the ServiceMonitor check said no because this cluster had no monitoring CRD (skipped on purpose). **Open:** the script's two checks still need fixing |
+| `make gke-ci-token` | token written, identity checked (tokeninfo named the CI service account) |
+| `make gke-ci-preflight` | passed with the real token: pods in `milk10k` readable, `kube-system` Forbidden, test tag pushed; **0 retries** (IAM had about 29 minutes since the apply) |
+| Build #22, `DEPLOY_GKE=true` | started 07:50:46, prompt 07:51:58 (72 s); approved 08:05:10 (13 min 12 s later, close to the 15-minute limit: the prompt is only a small pause icon); token check ok (about 59 min left); push of `22-881d700` 40.4 s; `helm upgrade` and rollout 4 min 36 s (three Pods replaced one at a time, each copying the model again); smoke 4/4 and parity max abs diff 2.55e-04 on a GKE Pod in 26.4 s; clean-up ran; build UNSTABLE (the Kubernetes stage, minikube stopped) with `GKE deploy` green; whole build 20 min 9 s |
+| Console of build #22 | none of the values was printed: project, control-plane endpoint, registry path, bucket, CI e-mail, owner e-mail and token 0 times each (counted with the real values; the one IPv4-looking string was a package version). Jenkins' own `****` masking was therefore **not measured**. `gke_ci.sh`'s mask printed the project as `<project>` in one Pod line |
+| Cluster afterwards | 3/3 Pods on `milk10k-api:22-881d700`, Helm revision 2 ("Upgrade complete") from Jenkins; the control plane accepted Jenkins' traffic (same public IP as the laptop) and the push through the host's Docker daemon worked |
+| Build #23, `DEPLOY_GKE=true` | prompt after about 1 minute (08:34:53) then "Rejected by admin" (Abort): ABORTED, nothing pushed or deployed, clean-up ran |
+| Model bucket before the teardown | 19 objects (manifest + 18 files) |
+| Teardown | `make gke-ci-token-clean`; IP checked; `make gke-down` (owner typed yes): `ci-token-clean --all`, release uninstalled ("kps: release: not found": expected, the monitoring stack was skipped), **22 destroyed**, kube context, cluster and user entries and the Docker helper removed, leftover check 0 for all 10 lists; project deleted by the owner: `DELETE_REQUESTED` at 09:13Z, about **T0 + 2 h 06 min** (billed time; the real cost comes from the bill) |
+| Jenkins after the teardown | restarted with the empty `ci/secrets/gke` (8 missing-file warnings in its log, credentials empty); build #24 with `DEPLOY_GKE=true` stopped at `check-static` ("static values empty") before any prompt: FAILURE, as designed; Jenkins stopped again |
+| Local clean-up | Terraform state, plan and `terraform.tfvars` removed; auth plugin cache removed; two local image tags with a registry path removed (one left from 30 Nov: `make gke-push` tags the local image and does not untag it); Docker config backup removed; owner revoked the test account and the Application Default Credentials and deleted the configuration `milk10k` |
+
 **Screenshots of the second session** (`PS1='$ '` and `export CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k GKE_PROJECT=…` in
 the terminal first; none may show a project ID, e-mail, IP or registry path):
 
 | File in `docs/images/` | What and how |
 |---|---|
-| `gke-ci-approval.png` | Jenkins, the build's Pipeline Overview while `GKE deploy` waits: the prompt "Deploy milk10k-api:<build>-<sha7> to GKE?" with **Deploy to GKE** / **Abort** |
+| `gke-ci-approval.png` | Jenkins, the build's Pipeline Overview while `GKE deploy` waits: the prompt "Deploy milk10k-api:<build>-<sha7> to GKE?" with **Deploy to GKE** / **Abort** (taken: the prompt of build #22, the build that deployed) |
 | `gke-ci-stages.png` | The finished build's Pipeline Overview: `GKE deploy` green, `Kubernetes` UNSTABLE (minikube stopped on purpose) |
-| `gke-ci-console.png` | The stage's console lines `gke-ci: token ok …`, `pushed milk10k-api:<tag>`, `deployed …`, `smoke and parity passed on GKE …` (credential values appear as `****`; crop to these lines) |
+| `gke-ci-console.png` | The stage's console lines `gke-ci: token ok …`, `pushed milk10k-api:<tag>`, `deployed …`, smoke, parity, `smoke and parity passed on GKE …`, as a filtered excerpt shown with `cat` (in the second session none of the credential values was printed in the console; Jenkins' `****` masking was not measured) |
 | `gke-ci-pods.png` | `kubectl --context milk10k-gke -n milk10k get pods -o custom-columns='NAME:.metadata.name,READY:.status.containerStatuses[0].ready,IMAGE:.spec.containers[0].image' \| sed -E 's#[^[:space:]]*/(milk10k-api:)#\1#'`: 3 Pods on the build's tag, the image shown as `milk10k-api:<tag>` only |
 | `gke-ci-image.png` | `gcloud artifacts docker images list "us-central1-docker.pkg.dev/$GKE_PROJECT/milk10k/milk10k-api" --include-tags --format='table(package.basename(),tags,createTime)' --configuration=milk10k --project="$GKE_PROJECT" 2>/dev/null`: the build's tag (and the preflight tag) |
 
