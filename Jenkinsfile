@@ -2,6 +2,7 @@
 // device. Runs on the Jenkins controller (ci/README.md). Trigger: pollSCM H/5 on main, set in the job definition
 // (ci/jenkins/jobs.groovy, P1-DEC-15). Docker commands go to the host daemon and touch milk10k resources only.
 // A failed deploy is not rolled back automatically (CI-D7): see ci/README.md for the manual rollback.
+// Terraform checks (stage Terraform, scripts/ci_tf_check.sh) run after the tests: fmt, validate, tflint, never plan or apply.
 // Then the same image goes to the local Kubernetes cluster with Helm (stage Kubernetes, scripts/k8s_deploy.sh): rolled
 // back by Helm if it fails; skipped as UNSTABLE when the cluster is not running.
 // Only when the build is started with DEPLOY_GKE=true: stage GKE deploy waits for an approval (the owner first writes a
@@ -69,6 +70,22 @@ pipeline {
                 stage('Hygiene') {
                     // P1-CI-08: no data, images, weights or secrets in the index or among untracked files.
                     steps { sh 'make hygiene' }
+                }
+            }
+        }
+
+        stage('Terraform') {
+            // Static checks of deploy/terraform (scripts/ci_tf_check.sh): fmt -check, init without a backend and with the
+            // committed lock file, validate, tflint. Never plan or apply; no credential is bound here.
+            options { timeout(time: 5, unit: 'MINUTES') }
+            steps {
+                script {
+                    def rc = sh(returnStatus: true, script: 'scripts/ci_tf_check.sh')
+                    if (rc == 3) {
+                        unstable('Terraform: the checks could not run (tool missing or download host unreachable); not a pass')
+                    } else if (rc != 0) {
+                        error("Terraform: checks failed (exit ${rc}, see the log)")
+                    }
                 }
             }
         }

@@ -48,6 +48,26 @@ RUN set -eux; \
     install -m 0755 "$tmp/linux-amd64/helm" /usr/local/bin/helm; \
     rm -rf "$tmp"
 
+# Terraform and tflint for the Terraform stage (fmt -check, init without a backend, validate, tflint; never plan or
+# apply, no cloud credentials). The same versions as on the host (deploy/README.md). sha256 values from the vendors'
+# checksum files: terraform_<v>_SHA256SUMS (its signature checked with HashiCorp's key C874 011F 0AB4 0511 0D02 1055
+# 3436 5D94 72D7 468F) and the tflint release's checksums.txt; checked again here.
+ARG TERRAFORM_VERSION=1.17.2
+ARG TERRAFORM_SHA256=e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b
+ARG TFLINT_VERSION=v0.66.0
+ARG TFLINT_SHA256=22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e
+RUN set -eux; \
+    tmp="$(mktemp -d)"; \
+    curl -fsSLo "$tmp/terraform.zip" "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"; \
+    echo "${TERRAFORM_SHA256}  $tmp/terraform.zip" | sha256sum -c -; \
+    unzip -q "$tmp/terraform.zip" terraform -d "$tmp"; \
+    install -m 0755 "$tmp/terraform" /usr/local/bin/terraform; \
+    curl -fsSLo "$tmp/tflint.zip" "https://github.com/terraform-linters/tflint/releases/download/${TFLINT_VERSION}/tflint_linux_amd64.zip"; \
+    echo "${TFLINT_SHA256}  $tmp/tflint.zip" | sha256sum -c -; \
+    unzip -q "$tmp/tflint.zip" tflint -d "$tmp"; \
+    install -m 0755 "$tmp/tflint" /usr/local/bin/tflint; \
+    rm -rf "$tmp"
+
 USER jenkins
 # Plugins at exact versions, dependencies included (ci/jenkins/plugins.txt); --latest false keeps them as listed.
 COPY --chown=jenkins:jenkins plugins.txt /usr/share/jenkins/ref/plugins.txt

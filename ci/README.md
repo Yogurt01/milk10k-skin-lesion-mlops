@@ -7,7 +7,7 @@ It is started on demand and is not part of `make up`. Research model, not a medi
 | Path | What |
 |---|---|
 | `compose.yaml` | The `jenkins` service: image, user, mounts, secrets, limits, UI on 127.0.0.1:8081 |
-| `jenkins/Dockerfile` | `jenkins/jenkins:2.580.2-lts-jdk21` (pinned by digest) plus, from Docker's apt repository (key fingerprint checked), Docker CLI 29.9.3, Buildx 0.39.0 and Compose 5.7.1; plus `make`, uv 0.12.5, kubectl v1.37.2 and Helm v4.3.2 (static binaries, sha256 pinned and checked). No python3 |
+| `jenkins/Dockerfile` | `jenkins/jenkins:2.580.2-lts-jdk21` (pinned by digest) plus, from Docker's apt repository (key fingerprint checked), Docker CLI 29.9.3, Buildx 0.39.0 and Compose 5.7.1; plus `make`, uv 0.12.5, kubectl v1.37.2, Helm v4.3.2, Terraform 1.17.2 and tflint 0.66.0 (static binaries, sha256 pinned and checked). No python3 |
 | `jenkins/plugins.txt` | 69 plugins at exact versions: 13 chosen (each with its reason) and their dependencies |
 | `jenkins/casc.yaml` | Configuration as Code: 1 executor, no inbound agent port, admin account, no anonymous access, the Grafana credential, the cluster kubeconfig (file credential), the job |
 | `jenkins/jobs.groovy` | Job DSL: the pipeline job `milk10k` (repository over public HTTPS, branch `main`, pollSCM `H/5 * * * *`) |
@@ -55,6 +55,7 @@ The job `milk10k` exists right after the start. There is no setup wizard and not
 |---|---|---|
 | Setup | `make setup` (serving venv; `UV_VENV_CLEAR=1`, so fresh every build) | install fails |
 | Test (parallel) | `make test-report` ‖ `make lint` ‖ `make hygiene` | a test fails, coverage < 90 %, ruff finds something, data/secrets in git |
+| Terraform | `scripts/ci_tf_check.sh`: `terraform fmt -check -recursive -diff`, `init -backend=false -lockfile=readonly` (provider from the committed lock file, cached under `JENKINS_HOME/caches/terraform`, nothing written into the workspace), `validate`, `tflint` (Google ruleset cached there too); never plan or apply, no credential | unformatted files, validate errors, tflint findings, a lock file that would change, the workspace changed: **red**; a tool missing or the download host unreachable on the first run: **UNSTABLE** (never green) |
 | Build | `docker build -t milk10k-api:<build>-<sha7> serving` (no registry) | build error |
 | Deploy | `fetch_model.sh --check` on the CI model copy, `docker compose up -d --no-build --wait` (Grafana password from the credential), attach to the stack network, wait for `/ready` | package changed, a service not healthy, `/ready` not 200 within 120 s |
 | Smoke | `make smoke` (`scripts/smoke_test.py` against `http://api:8000`) | any smoke check |
@@ -190,6 +191,11 @@ Docker socket (above), so this is not a boundary against a hostile pipeline. The
   `https://dl.k8s.io/release/<version>/bin/linux/amd64/kubectl.sha256` and
   `https://get.helm.sh/helm-<version>-linux-amd64.tar.gz.sha256sum`); keep kubectl within one minor version of the
   cluster.
+- **Terraform and tflint:** change the version **and** sha256 ARGs together, from the vendors' checksum files:
+  `https://releases.hashicorp.com/terraform/<version>/terraform_<version>_SHA256SUMS` (check its `.sig` with HashiCorp's
+  key, fingerprint `C874 011F 0AB4 0511 0D02 1055 3436 5D94 72D7 468F`) and the tflint release's `checksums.txt`; keep
+  them equal to the versions in `deploy/README.md` (the offline checks). The Terraform stage measured 15.1 s on its
+  first run (provider and ruleset downloaded into the cache) and 2.4 s afterwards.
 - **Jenkins:** change the tag **and** digest in `jenkins/Dockerfile`; check Java support on
   https://www.jenkins.io/doc/book/platform-information/support-policy-java/.
 - **Plugins:** resolve again with `jenkins-plugin-cli --plugins <the chosen names> --list` in the new image, replace

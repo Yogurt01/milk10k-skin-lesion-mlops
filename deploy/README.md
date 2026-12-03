@@ -160,6 +160,7 @@ None of these needs a Google Cloud account; they were run before the first apply
 | Check | Command | Result |
 |---|---|---|
 | Format, provider install, validation, lint | `make tf-check` | passed (Terraform 1.17.2, google provider 8.12.0, tflint 0.66.0 + Google ruleset 0.41.0); one deprecation warning (see above) |
+| The same checks in Jenkins | stage `Terraform` (`scripts/ci_tf_check.sh`, after the tests, every build) | fmt, init with the committed lock file, validate, tflint; red on a finding, UNSTABLE if the tools cannot run ([ci/README.md](../ci/README.md#the-pipeline)) |
 | The checks can fail | an unformatted file and an invalid machine type in a copy | `fmt -check` exit 3, tflint exit 2 |
 | Chart with the GKE values, schema check | `make gke-render` | 4 objects (ServiceAccount, Service, Deployment, ServiceMonitor), rendered twice (ClusterIP and LoadBalancer): kubeconform counts 8 resources in 2 files, 6 valid against the Kubernetes v1.34.12 schemas (newest published for kubeconform), 2 skipped (the ServiceMonitor is a CRD with no published schema), 0 invalid |
 | Monitoring with the GKE overlay | `helm template` of the pinned chart with both values files | renders; only the CoreDNS objects are gone; kubeconform: no invalid object |

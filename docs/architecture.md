@@ -232,9 +232,10 @@ flowchart LR
     setup --> tests["Unit tests: make test-report<br/>JUnit, coverage >= 90 %"]
     setup --> lint["Lint: make lint"]
     setup --> hyg["Hygiene: make hygiene<br/>no data, weights or secrets in git"]
-    tests --> build["Build: docker build<br/>milk10k-api:build-sha7, no registry"]
-    lint --> build
-    hyg --> build
+    tests --> tfcheck["Terraform: fmt -check, init with the committed lock file,<br/>validate, tflint; no plan, no credential<br/>red on a finding, UNSTABLE if the tools cannot run"]
+    lint --> tfcheck
+    hyg --> tfcheck
+    tfcheck --> build["Build: docker build<br/>milk10k-api:build-sha7, no registry"]
     build --> deploy["Deploy: fetch_model.sh --check, compose up --wait<br/>attach to milk10k_default, wait for /ready"]
     deploy --> smoke["Smoke: make smoke"]
     smoke --> parity["Parity: make sample from the read-only dataset<br/>make test-container, 6 lesions, tolerance 0.002"]
@@ -246,10 +247,10 @@ flowchart LR
 
     classDef implemented fill:#e6f4ea,stroke:#1e7e34,stroke-width:2px,color:#111111
     classDef planned fill:#ffffff,stroke:#666666,stroke-width:1px,stroke-dasharray:5 5,color:#111111
-    class push,poll,setup,tests,lint,hyg,build,deploy,smoke,parity,k8s,gkedeploy,post,tfapply,teardown implemented
+    class push,poll,setup,tests,lint,hyg,tfcheck,build,deploy,smoke,parity,k8s,gkedeploy,post,tfapply,teardown implemented
 ```
 
-Unit tests, lint and hygiene run as parallel stages; any failure skips every later stage, and the `post`
+Unit tests, lint and hygiene run as parallel stages, then the Terraform checks; any failure skips every later stage, and the `post`
 block still detaches the network and deletes the sample images. Each stage has its own timeout; one executor, no
 concurrent builds. The required path ends with parity against the deployed image; the Kubernetes stage (local
 cluster, no registry: the image is copied into the node) and the opt-in GKE stage are bonus items. The GKE stage ran
