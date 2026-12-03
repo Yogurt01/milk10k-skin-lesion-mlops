@@ -8,7 +8,7 @@ push to `main`; Prometheus has 4 alert rules. The API also runs as 3 replicas on
 chart (section 6, `make k8s-deploy`), and the pipeline deploys each build's image there (1 replica next to the Compose
 stack). Prometheus and Grafana run on that cluster from a pinned Helm chart (kube-prometheus-stack) and scrape each
 API Pod; checked with 1, 2 and 3 API replicas (3 replicas and monitoring together exceed the 16 GB laptop, so they run
-together only briefly, with Grafana stopped). The cloud part ran once, by hand from the laptop, on 2026-11-30: Terraform
+together only briefly, with Grafana stopped). The cloud part first ran by hand from the laptop on 2026-11-30: Terraform
 created a zonal GKE cluster, a registry and a private bucket, the same chart ran 3 replicas there with the model copied
 from the bucket through Workload Identity, kube-prometheus-stack scraped them, and everything was destroyed the same
 day ([deploy/README.md](../deploy/README.md)). A second run on 2026-12-03 deployed through the pipeline: its opt-in stage
