@@ -61,6 +61,8 @@ htmlcov/
 !.env.example
 # Jenkins secret files (make ci-secrets)
 ci/secrets/
+# Rendered at run time with the project ID inside (make gke-ci-rbac); never committed
+k8s/rendered/
 # Grafana admin password for the local cluster (make k8s-grafana-secret)
 k8s/secrets/
 *.pem

@@ -17,10 +17,18 @@
 #   scripts/gke.sh down                uninstall the releases (skipped if the cluster is unreachable), wait for the load
 #                                      balancer to go, terraform destroy, local clean-up, leftover check
 #   scripts/gke.sh leftovers           list everything billable that is left in the project; works without the state
+#   scripts/gke.sh ci-static           Jenkins GKE stage: project, endpoint, CA, image repo, bucket into ci/secrets/gke/
+#   scripts/gke.sh ci-token            mint a 1-hour token of the CI service account (impersonation) into ci/secrets/gke/
+#   scripts/gke.sh ci-token-clean [--all]  remove the token (--all: also the static values and the rendered RBAC)
+#   scripts/gke.sh ci-rbac             render + apply the CI Role/RoleBinding (admin context), then can-i yes/no checks
+#   scripts/gke.sh ci-preflight TAG    with the real CI token: pods in milk10k, kube-system forbidden, push of a test tag
 #
 # Settings (environment): GKE_PROJECT (default: Terraform output, needed by `leftovers` when the state is gone),
 # GKE_REGION (default us-central1), GKE_GCLOUD_CONFIG (gcloud configuration, default milk10k), KPS_CHART (from the
-# Makefile), REPLICAS (optional override). Never prints a credential. Research model, not a medical device.
+# Makefile), REPLICAS (optional override), GKE_CI_DIR (default ci/secrets/gke), GKE_CI_RENDER_DIR (default k8s/rendered).
+# Never prints a credential; the CI token only travels through files, stdin and variables, never as an argument.
+# Research model, not a medical device.
+{ set +x; } 2>/dev/null                  # no command trace, even when started with SHELLOPTS=xtrace (values below)
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -35,6 +43,13 @@ REGION="${GKE_REGION:-us-central1}"
 export CLOUDSDK_ACTIVE_CONFIG_NAME="${GKE_GCLOUD_CONFIG:-milk10k}"
 export CHECKPOINT_DISABLE=1              # no Terraform version check calls
 WAIT_STEP="${GKE_WAIT_STEP:-5}"          # seconds between polls (tests set 0)
+CI_DIR="${GKE_CI_DIR:-$ROOT/ci/secrets/gke}"            # mounted read-only into Jenkins as a directory
+CI_RENDER_DIR="${GKE_CI_RENDER_DIR:-$ROOT/k8s/rendered}" # gitignored: rendered files hold the project ID
+CI_STATIC=(project endpoint ca image_repo model_bucket)
+CI_RBAC_TEMPLATE="k8s/ci-rbac-gke.yaml.tmpl"
+TOKEN_LIFETIME=3600                      # an impersonated access token lives 1 hour (no --lifetime)
+RETRY_STEP="${GKE_RETRY_STEP:-5}"        # first backoff while IAM propagates; doubles (tests set 0)
+RETRY_MAX="${GKE_RETRY_MAX:-300}"        # give up after about 5 minutes of backoff
 
 die() { echo "gke: ERROR: $*" >&2; exit 1; }
 log() { echo "gke: $*"; }
@@ -278,6 +293,8 @@ down() {
     # The Terraform outputs disappear with the state: read the project first, the leftover check needs it.
     local p; p="$(project)"
     export GKE_PROJECT="$p"
+    # The Jenkins stage's token and static values first: they are useless without the cluster.
+    ci_token_clean --all
     # Kubernetes-created load balancers and disks are not in the Terraform state: remove them first, through the
     # cluster, or `terraform destroy` would leave them behind (still billed). A short timeout: the control plane
     # answers only your public IP (admin_cidrs), so a changed IP must not hang the teardown.
@@ -338,6 +355,236 @@ leftovers() {
     log "nothing billable found by these lists; last step: gcloud projects delete $p"
 }
 
+# --- Jenkins GKE stage: host side (deploy/README.md) --------------------------------------------------------------
+# The pipeline reads ci/secrets/gke/ through a read-only mount and never deletes anything there; these subcommands
+# write and remove its files. The token never appears as a process argument, in a trace or in any output.
+
+rel() { echo "${1#"$ROOT"/}"; }
+
+# Hide what must never reach a terminal, a log or a screenshot: e-mail addresses (the CI service account's e-mail
+# contains the project ID), the project ID itself (MASK_PROJECT) and IPv4 addresses (the control-plane endpoint).
+mask() {
+    local p="${MASK_PROJECT:-}"
+    case "$p" in *[!a-z0-9-]*) p="" ;; esac   # a project ID is [a-z0-9-] only, so it is safe inside the pattern
+    sed -E -e 's/[^][[:space:]"'"'"'<>()]+@[^][[:space:]"'"'"'<>()]+/<email>/g' \
+        -e "${p:+s/$p/<project>/g}" -e 's/[0-9]{1,3}(\.[0-9]{1,3}){3}/x.x.x.x/g'
+}
+
+# Run a command; print its output (stdout and stderr together) only through mask; keep its exit status.
+run_masked() {
+    local out rc=0
+    out="$("$@" 2>&1)" || rc=$?
+    [ -z "$out" ] || printf '%s\n' "$out" | mask
+    return "$rc"
+}
+
+ci_dir() { (umask 077; mkdir -p "$CI_DIR"); chmod 700 "$CI_DIR"; }
+
+# Write one value into ci/secrets/gke/<name>, in place (">" keeps the file, so a bind mount keeps seeing it), mode 600.
+# printf is a shell builtin: the value is never the argument of another process.
+ci_write() {
+    local f="$CI_DIR/$1"
+    (umask 077; printf '%s' "$2" > "$f")
+    chmod 600 "$f"
+}
+
+ci_static() {
+    local p repo="" bucket="" ep="" ca=""
+    p="$(project)"; MASK_PROJECT="$p"
+    repo="$(tf_out image_repository)" || true
+    bucket="$(tf_out model_bucket)" || true
+    ep="$(tf_out ci_endpoint)" || true
+    ca="$(tf_out ci_cluster_ca)" || true
+    [ -n "$repo" ] && [ -n "$bucket" ] && [ -n "$ep" ] && [ -n "$ca" ] \
+        || die "Terraform outputs missing (image_repository, model_bucket, ci_endpoint, ci_cluster_ca): run make tf-apply first"
+    ci_dir
+    ci_write project "$p"
+    ci_write endpoint "$ep"
+    ci_write ca "$ca"
+    ci_write image_repo "$repo"
+    ci_write model_bucket "$bucket"
+    log "CI static values written to $(rel "$CI_DIR") (${#CI_STATIC[@]} files, mode 600; no value printed)"
+}
+
+# Seconds the token has left, from minted_at (time-based: the primary expiry check).
+token_left() {
+    local minted now
+    minted="$(cat "$CI_DIR/minted_at" 2>/dev/null || true)"
+    case "$minted" in "" | *[!0-9]*) die "no valid $(rel "$CI_DIR")/minted_at: run make gke-ci-token" ;; esac
+    now="$(date -u +%s)"
+    echo $((TOKEN_LIFETIME - (now - minted)))
+}
+
+# Identity only (expiry is time-based): ask Google whose token it is and compare with the CI service account.
+# Warns when tokeninfo cannot be reached; stops (and removes the token) when it names another identity or rejects it.
+token_identity() {
+    local sa="$1" body code email
+    body="$(mktemp)"
+    code="$(curl -sS -o "$body" -w '%{http_code}' --max-time 10 \
+        --data-urlencode "access_token@$CI_DIR/token" https://oauth2.googleapis.com/tokeninfo 2>/dev/null)" || code="000"
+    if [ "$code" = "000" ]; then
+        rm -f "$body"; echo "identity NOT checked (tokeninfo unreachable)"; return 0
+    fi
+    if [ "$code" != "200" ]; then
+        rm -f "$body" "$CI_DIR/token" "$CI_DIR/minted_at"
+        die "tokeninfo rejected the new token (HTTP $code); token removed"
+    fi
+    email="$(python3 -c 'import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("email", ""))
+except ValueError:
+    print("")' "$body")"
+    rm -f "$body"
+    if [ "$email" = "$sa" ]; then
+        echo "identity checked"
+    elif [ -z "$email" ]; then
+        echo "identity NOT checked (no e-mail in the tokeninfo answer)"
+    else
+        rm -f "$CI_DIR/token" "$CI_DIR/minted_at"
+        die "the new token belongs to another identity, not the CI service account; token removed"
+    fi
+}
+
+ci_token() {
+    { set +x; } 2>/dev/null
+    local p sa="" err token now identity
+    [ -s "$CI_DIR/project" ] || die "no CI static values in $(rel "$CI_DIR"): run make gke-ci-static first"
+    p="$(cat "$CI_DIR/project")"; MASK_PROJECT="$p"
+    sa="$(tf_out ci_service_account)" || true
+    [ -n "$sa" ] || die "Terraform output ci_service_account missing: run make tf-apply first"
+    err="$(mktemp)"
+    # The token arrives on stdout into a variable: never an argument, never echoed. No --lifetime: 1 hour.
+    if ! token="$(gcloud --project "$p" --quiet auth print-access-token --impersonate-service-account="$sa" 2>"$err")"; then
+        mask < "$err" >&2; rm -f "$err"
+        die "could not mint the CI token (Token Creator binding missing, or IAM still propagating: try again in a minute)"
+    fi
+    rm -f "$err"
+    case "$token" in "" | *[[:space:]]*) die "gcloud returned no usable token" ;; esac
+    ci_dir
+    now="$(date -u +%s)"
+    ci_write token "$token"
+    ci_write minted_at "$now"
+    unset token
+    identity="$(token_identity "$sa")"
+    log "CI token written, expires $(date -u -d "@$((now + TOKEN_LIFETIME))" +%H:%M) UTC, $identity"
+}
+
+ci_token_clean() {
+    local what="token" f
+    rm -f "$CI_DIR/token" "$CI_DIR/minted_at"
+    if [ "${1:-}" = "--all" ]; then
+        for f in "${CI_STATIC[@]}"; do rm -f "$CI_DIR/$f"; done
+        rm -f "$CI_RENDER_DIR/ci-rbac-gke.yaml"
+        rmdir "$CI_DIR" 2>/dev/null || true   # only when empty: other files there are not ours
+        what="token and static values"
+    fi
+    log "CI $what removed from $(rel "$CI_DIR") (also fine when there was nothing to remove)"
+}
+
+# can-i as the CI identity, through the admin context (only a check of the RBAC rules, not of the real token).
+can_i() {
+    local want="$1" verb="$2" res="$3" ns="$4" got
+    if [ "$ns" = "-" ]; then
+        got="$(kc auth can-i "$verb" "$res" --as "$CI_SA" 2>/dev/null)" || true
+    else
+        got="$(kc auth can-i "$verb" "$res" -n "$ns" --as "$CI_SA" 2>/dev/null)" || true
+    fi
+    got="${got%%[[:space:]]*}"
+    printf '  can-i %-44s %-3s (expected %s)\n' "$verb $res$([ "$ns" = "-" ] || echo " in $ns")" "${got:-?}" "$want"
+    [ "$got" = "$want" ]
+}
+
+ci_rbac() {
+    local p out bad=0
+    p="$(project)"; MASK_PROJECT="$p"
+    CI_SA="$(tf_out ci_service_account)" || true
+    [ -n "$CI_SA" ] || die "Terraform output ci_service_account missing: run make tf-apply first"
+    case "$CI_SA" in *[!A-Za-z0-9@.-]*) die "unexpected characters in the CI service account name" ;; esac
+    (umask 077; mkdir -p "$CI_RENDER_DIR")
+    out="$CI_RENDER_DIR/ci-rbac-gke.yaml"
+    (umask 077; sed "s|<ci-service-account-email>|$CI_SA|" "$CI_RBAC_TEMPLATE" > "$out")
+    chmod 600 "$out"
+    if grep -q '<ci-service-account-email>' "$out"; then die "the RBAC template was not filled in"; fi
+    run_masked kc apply -f "$out"
+    log "can-i checks as the CI service account (RBAC rules only; make gke-ci-preflight tests the real token):"
+    can_i yes patch deployments "$NAMESPACE" || bad=1
+    can_i yes create services "$NAMESPACE" || bad=1
+    can_i yes create secrets "$NAMESPACE" || bad=1
+    can_i yes create serviceaccounts "$NAMESPACE" || bad=1
+    can_i yes list pods "$NAMESPACE" || bad=1
+    can_i yes get pods/log "$NAMESPACE" || bad=1
+    can_i yes create pods/portforward "$NAMESPACE" || bad=1
+    can_i yes patch servicemonitors.monitoring.coreos.com "$NAMESPACE" || bad=1
+    can_i no create pods "$NAMESPACE" || bad=1
+    can_i no create pods/exec "$NAMESPACE" || bad=1
+    can_i no list pods kube-system || bad=1
+    can_i no get secrets kube-system || bad=1
+    can_i no create namespaces - || bad=1
+    can_i no list nodes - || bad=1
+    [ "$bad" -eq 0 ] || die "the CI identity's rights differ from the plan (above)"
+    log "CI Role and RoleBinding applied in namespace $NAMESPACE (rendered file $(rel "$out"), gitignored)"
+}
+
+# Retry a command while access is refused (IAM and RBAC need a while to propagate): backoff RETRY_STEP, doubling,
+# up to RETRY_MAX seconds (at most 8 tries). Any other failure stops at once. Output only through mask.
+retry_access() {
+    local what="$1" delay="$RETRY_STEP" waited=0 try=1 out rc
+    shift
+    while :; do
+        rc=0; out="$("$@" 2>&1)" || rc=$?
+        if [ "$rc" -eq 0 ]; then RETRIES=$((RETRIES + try - 1)); return 0; fi
+        if ! printf '%s' "$out" | grep -qiE 'forbidden|unauthori[sz]ed|denied|permission|(^|[^0-9])40[13]([^0-9]|$)'; then
+            printf '%s\n' "$out" | mask >&2
+            die "$what failed (not an access error, so no retry)"
+        fi
+        if [ "$waited" -ge "$RETRY_MAX" ] || [ "$try" -ge 8 ]; then
+            printf '%s\n' "$out" | mask >&2
+            die "$what still refused after $waited s and $try tries: IAM or RBAC is not in place"
+        fi
+        log "$what refused (access still propagating?): try $((try + 1)) in $delay s"
+        sleep "$delay"
+        waited=$((waited + delay)); delay=$((delay * 2)); try=$((try + 1))
+    done
+}
+
+ci_docker_login() { docker login -u oauth2accesstoken --password-stdin "https://$1" < "$CI_DIR/token"; }
+
+ci_preflight() {
+    { set +x; } 2>/dev/null
+    local tag="${1:-}" f left repo host ptag rc out
+    need_tag "$tag"
+    for f in "${CI_STATIC[@]}" token minted_at; do
+        [ -s "$CI_DIR/$f" ] || die "missing $(rel "$CI_DIR")/$f: run make gke-ci-static and make gke-ci-token first"
+    done
+    MASK_PROJECT="$(cat "$CI_DIR/project")"
+    left="$(token_left)"
+    [ "$left" -ge 600 ] || die "the CI token has $((left / 60)) min left: mint a new one (make gke-ci-token)"
+    docker image inspect "milk10k-api:$tag" >/dev/null 2>&1 || die "local image milk10k-api:$tag not found"
+    RETRIES=0
+    CI_TMP="$(mktemp -d)"; chmod 700 "$CI_TMP"
+    trap 'rm -rf "$CI_TMP"' EXIT
+    # A kubeconfig made of the static values and the real token (never kubectl --token). The command substitutions
+    # run cat on file names; printf is a builtin, so the token is no process argument.
+    (umask 077; printf 'apiVersion: v1\nkind: Config\nclusters:\n- name: gke\n  cluster:\n    server: https://%s\n    certificate-authority-data: %s\nusers:\n- name: milk10k-ci\n  user:\n    token: %s\ncontexts:\n- name: ci\n  context:\n    cluster: gke\n    user: milk10k-ci\n    namespace: %s\ncurrent-context: ci\n' \
+        "$(cat "$CI_DIR/endpoint")" "$(cat "$CI_DIR/ca")" "$(cat "$CI_DIR/token")" "$NAMESPACE" > "$CI_TMP/kubeconfig")
+    retry_access "kubectl get pods -n $NAMESPACE" kubectl --kubeconfig "$CI_TMP/kubeconfig" get pods -n "$NAMESPACE" -o name
+    rc=0; out="$(kubectl --kubeconfig "$CI_TMP/kubeconfig" get pods -n kube-system -o name 2>&1)" || rc=$?
+    [ "$rc" -ne 0 ] || die "the CI identity can read namespace kube-system: too much access (check its IAM roles and RBAC)"
+    if ! printf '%s' "$out" | grep -qi 'forbidden'; then
+        printf '%s\n' "$out" | mask >&2
+        die "the kube-system check failed for another reason than Forbidden"
+    fi
+    repo="$(cat "$CI_DIR/image_repo")"; host="${repo%%/*}"
+    export DOCKER_CONFIG="$CI_TMP/docker"
+    mkdir -p "$DOCKER_CONFIG"
+    retry_access "docker login" ci_docker_login "$host"
+    ptag="preflight-$(date -u +%Y%m%dT%H%M%SZ)"
+    docker tag "milk10k-api:$tag" "$repo:$ptag"
+    retry_access "docker push of the test tag" docker push "$repo:$ptag"
+    docker image rm "$repo:$ptag" >/dev/null 2>&1 || true
+    log "CI preflight passed with the real token: pods in $NAMESPACE readable, kube-system forbidden, test tag $ptag pushed ($RETRIES retries while access propagated)"
+}
+
 cmd="${1:-}"; shift || true
 case "$cmd" in
     render) render ;;
@@ -353,5 +600,10 @@ case "$cmd" in
     unexpose) unexpose ;;
     down) down ;;
     leftovers) leftovers ;;
-    *) sed -n '2,22p' "$0" >&2; exit 2 ;;
+    ci-static) ci_static ;;
+    ci-token) ci_token ;;
+    ci-token-clean) ci_token_clean "${1:-}" ;;
+    ci-rbac) ci_rbac ;;
+    ci-preflight) ci_preflight "${1:-}" ;;
+    *) sed -n '2,30p' "$0" >&2; exit 2 ;;
 esac

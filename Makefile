@@ -34,7 +34,7 @@ TF_DIR := deploy/terraform
 TF = CHECKPOINT_DISABLE=1 terraform -chdir=$(TF_DIR)
 GKE = scripts/gke.sh
 
-.PHONY: help setup setup-notebooks test test-all test-report test-container smoke sample lint format hygiene serve fetch-model env export bench up down ci-secrets ci-up ci-kubeconfig ci-down k8s-deploy k8s-grafana-secret k8s-monitoring k8s-rules k8s-stop mlflow-import mlflow-ui tf-check tf-init tf-plan tf-apply gke-render gke-preflight gke-credentials gke-registry-login gke-push gke-model-upload gke-monitoring gke-deploy gke-test gke-expose gke-unexpose gke-down gke-leftovers
+.PHONY: help setup setup-notebooks test test-all test-report test-container smoke sample lint format hygiene serve fetch-model env export bench up down ci-secrets ci-up ci-kubeconfig ci-down k8s-deploy k8s-grafana-secret k8s-monitoring k8s-rules k8s-stop mlflow-import mlflow-ui tf-check tf-init tf-plan tf-apply gke-render gke-preflight gke-credentials gke-registry-login gke-push gke-model-upload gke-monitoring gke-deploy gke-test gke-expose gke-unexpose gke-down gke-leftovers gke-ci-static gke-ci-token gke-ci-token-clean gke-ci-rbac gke-ci-preflight
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -218,3 +218,20 @@ gke-down: ## Teardown: uninstall releases, wait for the load balancer to go, ter
 
 gke-leftovers: ## List billable resources left in the project (works without the state: GKE_PROJECT=<id>)
 	$(GKE) leftovers
+
+# Jenkins GKE stage, host side (scripts/gke.sh ci-*): files in ci/secrets/gke/ (mounted read-only into Jenkins).
+# Silent recipes: no value is ever echoed.
+gke-ci-static: ## CI: write project, endpoint, CA, image repo and bucket into ci/secrets/gke/ (before Jenkins starts)
+	@$(GKE) ci-static
+
+gke-ci-token: ## CI: mint a 1-hour token of the CI service account into ci/secrets/gke/ (while the build waits at input)
+	@$(GKE) ci-token
+
+gke-ci-token-clean: ## CI: remove the token (ALL=1: also the static values and the rendered RBAC); gke-down does ALL
+	@$(GKE) ci-token-clean $(if $(ALL),--all)
+
+gke-ci-rbac: ## CI: render and apply the CI Role/RoleBinding with the admin context, then can-i yes/no checks
+	@$(GKE) ci-rbac
+
+gke-ci-preflight: ## CI: check the real token from this host (pods, kube-system forbidden, push a test tag): TAG=<tag>
+	@$(GKE) ci-preflight $(TAG)

@@ -7,6 +7,10 @@ billing_account = "000000-000000-000000"
 # Your public IPv4 address with /32 (control plane access; the same value is used for the API's LoadBalancer).
 admin_cidrs = ["203.0.113.10/32"]
 
+# Your own Google account (the one logged in to the gcloud configuration milk10k): the only principal allowed to
+# mint the CI service account's 1-hour tokens (make gke-ci-token). No user: prefix.
+ci_token_creator = "you@example.com"
+
 # Budget in the billing account's currency (Billing > Account management shows it).
 budget_amount = 20
 # budget_currency = "USD"

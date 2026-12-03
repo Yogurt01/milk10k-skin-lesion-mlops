@@ -1,0 +1,55 @@
+# Rights of the Jenkins GKE stage inside the cluster (deploy/README.md): the CI service account of
+# deploy/terraform/ci.tf may upgrade the API chart in namespace milk10k and nothing else (no other namespace, no
+# namespaces, no nodes, no pod creation or exec). Same rules as the minikube Role in k8s/ci-rbac.yaml, plus
+# serviceaccounts: k8s/values-gke.yaml makes the chart create the API's ServiceAccount (Workload Identity).
+#
+# A template: the subject is the service account's e-mail, which contains the project ID, so it is filled in only at
+# run time (`make gke-ci-rbac` writes k8s/rendered/ci-rbac-gke.yaml, gitignored, and applies it with the admin
+# context). Never commit a rendered copy.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: ci-gke-deployer
+  namespace: milk10k
+  labels:
+    app.kubernetes.io/part-of: milk10k
+rules:
+  # The chart's Deployment; Helm applies it server-side (patch) and waits on it (watch).
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["replicasets"]
+    verbs: ["get", "list", "watch"]
+  # The chart's Service and ServiceAccount; Helm keeps its release history in Secrets of the release namespace.
+  - apiGroups: [""]
+    resources: ["services", "secrets", "serviceaccounts"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+  # Rollout status, logs on failure, and the port-forward for the smoke and parity tests.
+  - apiGroups: [""]
+    resources: ["pods", "pods/log", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/portforward"]
+    verbs: ["create"]
+  # The chart's ServiceMonitor (Prometheus Operator CRD), rendered only when that CRD exists in the cluster.
+  - apiGroups: ["monitoring.coreos.com"]
+    resources: ["servicemonitors"]
+    verbs: ["get", "list", "watch", "create", "update", "patch", "delete"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: ci-gke-deployer
+  namespace: milk10k
+  labels:
+    app.kubernetes.io/part-of: milk10k
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: ci-gke-deployer
+subjects:
+  # A Google service account is a User to GKE's RBAC.
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: <ci-service-account-email>

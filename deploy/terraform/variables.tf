@@ -30,6 +30,16 @@ variable "admin_cidrs" {
   }
 }
 
+variable "ci_token_creator" {
+  description = "E-mail of the Google account that may mint the CI service account's 1-hour tokens (your own login, without the user: prefix). Kept out of git."
+  type        = string
+
+  validation {
+    condition     = can(regex("^[^@:[:space:]]+@[^@:[:space:]]+\\.[^@:[:space:]]+$", var.ci_token_creator))
+    error_message = "ci_token_creator must be an e-mail address such as you@example.com (without the user: prefix)."
+  }
+}
+
 variable "region" {
   description = "Region for the registry and the bucket."
   type        = string

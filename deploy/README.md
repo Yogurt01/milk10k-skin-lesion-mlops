@@ -18,8 +18,10 @@ whole test is meant to run for a few hours and then be removed, project included
 | [`terraform/versions.tf`](terraform/versions.tf) | Terraform and google provider pins, local state, provider settings |
 | [`terraform/variables.tf`](terraform/variables.tf) | Inputs with checks (no world-open network, zonal location) |
 | [`terraform/main.tf`](terraform/main.tf) | APIs, registry, private model bucket, node identity, Workload Identity, cluster, node pool |
+| [`terraform/ci.tf`](terraform/ci.tf) | Identity of the Jenkins GKE stage: service account `milk10k-ci` (1-hour tokens by impersonation, no key), its three bindings |
 | [`terraform/budget.tf`](terraform/budget.tf) | Budget alert on the project |
-| [`terraform/outputs.tf`](terraform/outputs.tf) | Registry path, bucket name, cluster name (read by `scripts/gke.sh`) |
+| [`terraform/outputs.tf`](terraform/outputs.tf) | Registry path, bucket name, cluster name, CI service account, endpoint and CA (sensitive) (read by `scripts/gke.sh`) |
+| [`../k8s/ci-rbac-gke.yaml.tmpl`](../k8s/ci-rbac-gke.yaml.tmpl) | Role and RoleBinding of the CI service account in namespace `milk10k` (rendered at run time: the subject contains the project ID) |
 | [`terraform/terraform.tfvars.example`](terraform/terraform.tfvars.example) | Template of `terraform.tfvars` (gitignored: project and billing IDs, your IP) |
 | [`terraform/.terraform.lock.hcl`](terraform/.terraform.lock.hcl) | Provider hashes, committed so every init installs the same build |
 | [`terraform/.tflint.hcl`](terraform/.tflint.hcl) | tflint with the Google ruleset (static rules only) |
@@ -36,6 +38,7 @@ whole test is meant to run for a few hours and then be removed, project included
 | Artifact Registry repository `milk10k` (Docker, immutable tags) | The API image (about 640 MB) | 0.5 GB free, then $0.10/GB-month: cents |
 | Cloud Storage bucket `<project>-milk10k-model`, **private** | The model package (1.4 GB) for the Pods | cents per month |
 | Service account for the nodes (log/metric writer, registry reader) | Instead of the Compute Engine default account (Editor) | free |
+| Service account `milk10k-ci` for the Jenkins GKE stage: registry writer on the one repository, cluster viewer, Token Creator for your account only on it; RBAC in namespace `milk10k` | Jenkins on the laptop deploys with a 1-hour token minted while the build waits for approval; no key file | free |
 | Workload Identity binding: the API's Kubernetes ServiceAccount may read the bucket | No key file anywhere | free |
 | Budget with alerts at 25 / 50 / 90 / 100 % and on the forecast | Early warning (a budget never stops spending) | free |
 | Created by Kubernetes, not Terraform: a load balancer only while the API is exposed | The outside-the-cluster check | $0.025/h |
@@ -198,10 +201,10 @@ repository on your go. Times are estimates; the first run's are in brackets.
 | 2 | you | **Budget first**: Billing → Budgets & alerts → create; all projects, all services; about 10 USD **in the billing account's currency** (this run: 250,000 VND, about $9.7 at the rate implied by the bill); thresholds 25 / 50 / 90 / 100 %, all on actual spend; in the **Savings** group (Savings programs, Other savings; all ticked by default) untick every box so the alert follows the gross cost | console, see [the details](#steps-17-in-detail) | 5 min | $0 |
 | 3 | you | A project only for this test, **created in the console** (the gcloud login of step 4 comes after it), linked to the billing account | console: project picker → New project; check the link under Billing → My projects | 5 min | $0 |
 | 4 | you | Own gcloud configuration and logins, in a **separate terminal** (never with `!` inside Claude Code: the output contains your e-mail) | the five commands in [the details](#steps-17-in-detail) | 5 min | $0 |
-| 5 | you | Enable the 8 APIs; `services list --enabled` then shows about 41 APIs (defaults and dependencies), not 8 | the two commands in [the details](#steps-17-in-detail) | 3 min | $0 |
+| 5 | you | Enable the 9 APIs; `services list --enabled` then shows about 41 APIs (defaults and dependencies), not 9 | the two commands in [the details](#steps-17-in-detail) | 3 min | $0 |
 | 6 | you | **Read the quotas** (a measurement, not an assumption); stop below 8 CPUs, 100 GB SSD or 3 addresses | the two commands in [the details](#steps-17-in-detail) | 2 min | $0 |
-| 7 | you | `terraform.tfvars` from the example, mode 600: project ID, billing account, `admin_cidrs = ["<your IP>/32"]`, budget in the billing account's currency; **you type the values yourself in an editor** (no `echo`, no heredoc, never pasted) | `cd deploy/terraform && cp terraform.tfvars.example terraform.tfvars && chmod 600 terraform.tfvars` | 3 min | $0 |
-| 8 | agent | Preflight, init, plan (review the resource count: 17 to add), apply; the budget is created first (the cluster depends on it, so a failing budget stops the apply before any node exists) | first `curl -4` check of your IP (see [Your IP changed](#your-ip-changed)); `gcloud container get-server-config --configuration=milk10k --project="$GKE_PROJECT" --zone us-central1-a --format="value(channels)"` (the version question above); `make gke-preflight tf-init tf-plan`, then `make tf-apply`; **set the phone alarm for 3 hours later** | 10–15 min (first run: apply 9 min 48 s) | from here on about $0.29/h |
+| 7 | you | `terraform.tfvars` from the example, mode 600: project ID, billing account, `admin_cidrs = ["<your IP>/32"]`, budget in the billing account's currency, `ci_token_creator` (your Google account's e-mail, for the Jenkins GKE stage); **you type the values yourself in an editor** (no `echo`, no heredoc, never pasted) | `cd deploy/terraform && cp terraform.tfvars.example terraform.tfvars && chmod 600 terraform.tfvars` | 3 min | $0 |
+| 8 | agent | Preflight, init, plan (review the resource count: 22 to add since the CI identity was added; 17 in the first run), apply; the budget is created first (the cluster depends on it, so a failing budget stops the apply before any node exists) | first `curl -4` check of your IP (see [Your IP changed](#your-ip-changed)); `gcloud container get-server-config --configuration=milk10k --project="$GKE_PROJECT" --zone us-central1-a --format="value(channels)"` (the version question above); `make gke-preflight tf-init tf-plan`, then `make tf-apply`; **set the phone alarm for 3 hours later** | 10–15 min (first run: apply 9 min 48 s) | from here on about $0.29/h |
 | 9 | agent | Cluster access; second plan must show no changes | `make gke-credentials` (`kubectl --context milk10k-gke get nodes`), `make tf-plan` → "No changes"; by hand: `export CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k` first | 3 min | |
 | 10 | agent | Image to the registry | `make gke-registry-login gke-push TAG=<tag>` | 5–15 min (upload speed; first run 25 s) | |
 | 11 | agent | Model package to the private bucket | `make gke-model-upload` | 5–20 min (1.4 GB upload; first run 30 s) | |
@@ -254,14 +257,14 @@ gcloud auth application-default set-quota-project <project id>
 older ADC login on this machine. Check: `gcloud config list --configuration=milk10k` shows the project (hide the
 `account` line before pasting anything) and `gcloud config configurations list` still shows `default` as the active one.
 
-**5. APIs** (the eight of `locals.apis` in `terraform/main.tf`):
+**5. APIs** (the nine of `locals.apis` in `terraform/main.tf`):
 
 ```bash
-gcloud services enable artifactregistry.googleapis.com billingbudgets.googleapis.com cloudresourcemanager.googleapis.com compute.googleapis.com container.googleapis.com iam.googleapis.com serviceusage.googleapis.com storage.googleapis.com --configuration=milk10k --project=<project id>
+gcloud services enable artifactregistry.googleapis.com billingbudgets.googleapis.com cloudresourcemanager.googleapis.com compute.googleapis.com container.googleapis.com iam.googleapis.com iamcredentials.googleapis.com serviceusage.googleapis.com storage.googleapis.com --configuration=milk10k --project=<project id>
 gcloud services list --enabled --configuration=milk10k --project=<project id>
 ```
 
-The list shows about 41 APIs: the eight plus the defaults of a new project and their dependencies. A screenshot of it
+The list shows about 41 APIs: the nine plus the defaults of a new project and their dependencies. A screenshot of it
 (`gke-apis.png`, not taken in the first run) must be filtered to the relevant names.
 
 **6. Quotas** (a measurement: read them, do not assume them). Stop below 8 CPUs, 100 GB SSD or 3 addresses; upgrading the

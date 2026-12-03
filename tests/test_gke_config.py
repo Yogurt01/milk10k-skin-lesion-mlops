@@ -289,6 +289,9 @@ def sandbox(tmp_path):
         # One row per kube context: name, cluster, user. Deliberately not in gcloud's gke_<project>_... naming.
         KUBE_CONTEXTS="milk10k-gke cluster-a user-a\nminikube minikube minikube",
         KUBE_CURRENT="whatever-gcloud-named-it",
+        # `down` cleans the Jenkins GKE stage's files: never the real ci/secrets/gke of this checkout.
+        GKE_CI_DIR=str(tmp_path / "ci-gke"),
+        GKE_CI_RENDER_DIR=str(tmp_path / "rendered"),
     )
 
     def run(*args: str, **extra: str) -> tuple[subprocess.CompletedProcess, list[str]]:
@@ -471,3 +474,15 @@ def test_leftovers_still_reports_a_failed_list_as_an_error_with_its_message(sand
     assert result.returncode != 0
     assert re.search(r"forwarding rules\s+ERROR \(could not list\)", result.stdout)
     assert "some lists failed" in result.stderr
+
+
+def test_down_removes_the_ci_token_and_static_values_first(sandbox, tmp_path):
+    ci_dir = tmp_path / "ci-gke"
+    ci_dir.mkdir(mode=0o700)
+    for name in ("token", "minted_at", "project", "endpoint", "ca", "image_repo", "model_bucket"):
+        (ci_dir / name).write_text("x", encoding="utf-8")
+    result, calls = sandbox("down", KUBECTL_READY_RC="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not ci_dir.exists()
+    assert "CI token and static values removed" in result.stdout
+    assert result.stdout.index("CI token and static values removed") < result.stdout.index("NOT uninstalled")

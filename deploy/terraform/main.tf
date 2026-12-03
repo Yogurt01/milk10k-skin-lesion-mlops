@@ -16,6 +16,7 @@ locals {
     "compute.googleapis.com",
     "container.googleapis.com",
     "iam.googleapis.com",
+    "iamcredentials.googleapis.com", # 1-hour tokens of the CI service account by impersonation (ci.tf)
     "serviceusage.googleapis.com",
     "storage.googleapis.com",
   ])
