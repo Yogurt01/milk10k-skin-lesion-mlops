@@ -395,9 +395,11 @@ Polling builds never wait and never touch GKE (the stage is skipped).
   stopped for memory, so the Kubernetes stage reports UNSTABLE as designed and the whole build ends **UNSTABLE**
   with the GKE stage green.
 
-**Before the session:** the commits with this stage are on GitHub `main` (the job reads its Jenkinsfile from there;
-a build started before that runs the old pipeline). When Jenkins starts it may first run a catch-up build of `main`
-(about 1–2 minutes); the parameterized build waits behind it.
+**Before the session (nothing billable yet):** the commits with this stage are on GitHub `main`
+(`git rev-list --count origin/main..HEAD` is 0; the job reads its Jenkinsfile from there, a build started before that
+runs the old pipeline). Then, still before T0, `make ci-up` with the **empty** `ci/secrets/gke`: Jenkins polls and
+runs a catch-up build of the new commits (about 1–2 minutes, UNSTABLE with minikube stopped); let it finish, then
+`make ci-down`. A later restart without new commits starts no catch-up build, so no billed time is spent on one.
 
 At most **3 hours from T0**; the stop rules of the first run apply (any failure not explained and fixed in
 20 minutes: teardown; the owner says "stop": teardown). **Fallback:** if impersonation fails and cannot be fixed in
@@ -413,7 +415,7 @@ at the prompt, then approve (that token can do everything your account can, for 
 | 4 | you | Read the quotas again (stop below 8 CPUs, 100 GB SSD, 3 addresses) | step 6 | stop rule |
 | 5 | you | `terraform.tfvars` with the new project ID, billing account, `admin_cidrs`, budget, `ci_token_creator` | step 7 | |
 | 6 | agent | `curl -4` IP check by eye; `make gke-preflight tf-init tf-plan`: **22 to add** | | **you approve the plan** |
-| 7 | agent | `make tf-apply`; write down **T0**; phone alarm for T0 + 3 h | | |
+| 7 | agent | **T0 = the moment `make tf-apply` starts** (write it down); phone alarm for T0 + 3 h | | |
 | 8 | agent | `make gke-credentials`, `make gke-registry-login gke-push TAG=<tag>`, `make gke-model-upload`, `make gke-deploy TAG=<tag>` (the first, manual release; the monitoring stack is skipped to save time) | | 3/3 Ready |
 | 9 | agent | `make gke-ci-rbac`: Role and RoleBinding for the CI service account, 14 can-i checks | | all as expected |
 | 10 | agent | `make gke-ci-static`, then `make ci-up` (Jenkins reads the static values) | | |
