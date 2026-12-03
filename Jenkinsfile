@@ -11,7 +11,8 @@ pipeline {
     agent any
 
     options {
-        timeout(time: 60, unit: 'MINUTES')
+        // The whole build, including the GKE stage's approval wait (each stage has its own, shorter timeout).
+        timeout(time: 90, unit: 'MINUTES')
         timestamps()
         buildDiscarder(logRotator(numToKeepStr: '10'))
         disableConcurrentBuilds()

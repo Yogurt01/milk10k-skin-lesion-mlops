@@ -70,6 +70,12 @@ def test_approval_waits_at_most_15_minutes_for_admin_only():
     assert "GKE_" not in message  # no static value (project, registry path) in the prompt
 
 
+def test_pipeline_timeout_leaves_room_for_the_approval_and_the_gke_stage():
+    options = JENKINSFILE[JENKINSFILE.index("    options {") : JENKINSFILE.index("    parameters {")]
+    assert "timeout(time: 90, unit: 'MINUTES')" in options
+    assert "options { timeout(time: 45, unit: 'MINUTES') }" in gke_stage()
+
+
 def test_cleanup_runs_in_post_always():
     assert re.search(r"post \{\s*always \{\s*sh 'scripts/gke_ci.sh cleanup'", gke_stage())
 

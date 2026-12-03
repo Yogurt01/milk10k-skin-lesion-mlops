@@ -391,7 +391,11 @@ Polling builds never wait and never touch GKE (the stage is skipped).
   after `gke-ci-static` and restarted after the clean-up. With an empty directory (the normal state) Jenkins starts
   normally: each missing file gives one warning in its log and an empty credential, and the stage stops before its
   prompt.
-- The approval wait holds Jenkins' only executor (at most 15 minutes; then the build is aborted). minikube stays
+- Timing (measured 2026-12-03 in test builds with fake values): the stages before `GKE deploy` took 62.5 s in all
+  (new Jenkinsfile, Docker build cached, minikube stopped), and the prompt followed the stage's start by 0.3–0.4 s, so
+  the prompt appears about 1 minute after the build starts; a changed image or an empty uv cache makes it later.
+  The approval wait holds Jenkins' only executor (at most 15 minutes; then the build is aborted). The whole build
+  may take 90 minutes, each stage has its own shorter timeout (the GKE stage 45 minutes). minikube stays
   stopped for memory, so the Kubernetes stage reports UNSTABLE as designed and the whole build ends **UNSTABLE**
   with the GKE stage green.
 
@@ -420,8 +424,8 @@ at the prompt, then approve (that token can do everything your account can, for 
 | 9 | agent | `make gke-ci-rbac`: Role and RoleBinding for the CI service account, 14 can-i checks | | all as expected |
 | 10 | agent | `make gke-ci-static`, then `make ci-up` (Jenkins reads the static values) | | |
 | 11 | you | `make gke-ci-token`, then `make gke-ci-preflight TAG=<tag>`: with the **real** token, pods in `milk10k` readable, `kube-system` forbidden, a test tag `preflight-<UTC>` pushed (retries up to 5 minutes while IAM propagates) | your terminal | preflight passed |
-| 12 | you | Jenkins → `milk10k` → **Build with Parameters**, tick `DEPLOY_GKE`; wait until the stage `GKE deploy` asks "Deploy milk10k-api:<build>-<sha7> to GKE?" (screenshot) | http://127.0.0.1:8081 | |
-| 13 | you | **Within 10 minutes:** `make gke-ci-token`, then click **Deploy to GKE** | | |
+| 12 | you | Jenkins → `milk10k` → **Build with Parameters**, tick `DEPLOY_GKE`; **watch the build's Stage View** (Pipeline Overview) from the start: the stage `GKE deploy` asks "Deploy milk10k-api:<build>-<sha7> to GKE?" about **1 minute** after the build starts (screenshot) | http://127.0.0.1:8081 | |
+| 13 | you | Right away: `make gke-ci-token`, then click **Deploy to GKE**. The prompt waits **15 minutes**; missing them aborts the build (ABORTED, nothing pushed): start a new build. The token must also be at most 10 minutes old when you click | | |
 | 14 | pipeline | token check, push `<build>-<sha7>`, `helm upgrade --rollback-on-failure`, rollout status, smoke + parity on a GKE Pod (screenshots) | | stage green |
 | 15 | agent | `make gke-ci-token-clean` (the token) | | |
 | 16 | agent | `make ci-down`, `make gke-ci-token-clean ALL=1`, `make ci-up` (Jenkins with the empty directory: the static values leave its memory), or leave Jenkins stopped | | `ls -A ci/secrets/gke` empty |
