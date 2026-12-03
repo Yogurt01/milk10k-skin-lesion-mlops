@@ -116,6 +116,8 @@ push() {
     docker image inspect "milk10k-api:$tag" >/dev/null || die "local image milk10k-api:$tag not found"
     docker tag "milk10k-api:$tag" "$repo:$tag"
     docker push "$repo:$tag"
+    # The registry-path tag was only needed for the push; milk10k-api:TAG stays (the image is not deleted).
+    docker image rm "$repo:$tag" >/dev/null 2>&1 || true
     gc artifacts docker images list "$repo" --include-tags --format='table(package.basename(),tags,createTime)'
 }
 
@@ -482,16 +484,25 @@ ci_token_clean() {
 }
 
 # can-i as the CI identity, through the admin context (only a check of the RBAC rules, not of the real token).
+# A subresource is written resource/sub (pods/log) but passed as --subresource: `can-i create pods/portforward` would
+# mean "a pod named portforward" (seen on the real cluster). Counts go to CANI_TOTAL, CANI_MATCHED, CANI_SKIPPED.
+CANI_TOTAL=0; CANI_MATCHED=0; CANI_SKIPPED=0
+can_i_label() { echo "$1 $2$([ "$3" = "-" ] || echo " in $3")"; }
 can_i() {
-    local want="$1" verb="$2" res="$3" ns="$4" got
-    if [ "$ns" = "-" ]; then
-        got="$(kc auth can-i "$verb" "$res" --as "$CI_SA" 2>/dev/null)" || true
-    else
-        got="$(kc auth can-i "$verb" "$res" -n "$ns" --as "$CI_SA" 2>/dev/null)" || true
-    fi
+    local want="$1" verb="$2" res="$3" ns="$4" got args
+    args=("$verb" "${res%%/*}")
+    [ "$res" = "${res%%/*}" ] || args+=("--subresource=${res#*/}")
+    [ "$ns" = "-" ] || args+=(-n "$ns")
+    CANI_TOTAL=$((CANI_TOTAL + 1))
+    got="$(kc auth can-i "${args[@]}" --as "$CI_SA" 2>/dev/null)" || true
     got="${got%%[[:space:]]*}"
-    printf '  can-i %-44s %-3s (expected %s)\n' "$verb $res$([ "$ns" = "-" ] || echo " in $ns")" "${got:-?}" "$want"
-    [ "$got" = "$want" ]
+    printf '  can-i %-44s %-3s (expected %s)\n' "$(can_i_label "$verb" "$res" "$ns")" "${got:-?}" "$want"
+    [ "$got" = "$want" ] || return 1
+    CANI_MATCHED=$((CANI_MATCHED + 1))
+}
+can_i_skip() {
+    CANI_TOTAL=$((CANI_TOTAL + 1)); CANI_SKIPPED=$((CANI_SKIPPED + 1))
+    printf '  can-i %-44s skipped: %s\n' "$(can_i_label "$1" "$2" "$3")" "$4"
 }
 
 ci_rbac() {
@@ -506,6 +517,7 @@ ci_rbac() {
     chmod 600 "$out"
     if grep -q '<ci-service-account-email>' "$out"; then die "the RBAC template was not filled in"; fi
     run_masked kc apply -f "$out"
+    log "CI Role and RoleBinding applied in namespace $NAMESPACE (rendered file $(rel "$out"), gitignored)"
     log "can-i checks as the CI service account (RBAC rules only; make gke-ci-preflight tests the real token):"
     can_i yes patch deployments "$NAMESPACE" || bad=1
     can_i yes create services "$NAMESPACE" || bad=1
@@ -514,15 +526,21 @@ ci_rbac() {
     can_i yes list pods "$NAMESPACE" || bad=1
     can_i yes get pods/log "$NAMESPACE" || bad=1
     can_i yes create pods/portforward "$NAMESPACE" || bad=1
-    can_i yes patch servicemonitors.monitoring.coreos.com "$NAMESPACE" || bad=1
+    # The chart renders its ServiceMonitor only when the CRD exists (no monitoring stack: nothing to check).
+    if kc get crd servicemonitors.monitoring.coreos.com >/dev/null 2>&1; then
+        can_i yes patch servicemonitors.monitoring.coreos.com "$NAMESPACE" || bad=1
+    else
+        can_i_skip patch servicemonitors.monitoring.coreos.com "$NAMESPACE" "no ServiceMonitor CRD"
+    fi
     can_i no create pods "$NAMESPACE" || bad=1
     can_i no create pods/exec "$NAMESPACE" || bad=1
     can_i no list pods kube-system || bad=1
     can_i no get secrets kube-system || bad=1
     can_i no create namespaces - || bad=1
     can_i no list nodes - || bad=1
-    [ "$bad" -eq 0 ] || die "the CI identity's rights differ from the plan (above)"
-    log "CI Role and RoleBinding applied in namespace $NAMESPACE (rendered file $(rel "$out"), gitignored)"
+    local checked=$((CANI_TOTAL - CANI_SKIPPED))
+    [ "$bad" -eq 0 ] || die "the CI identity's rights differ from the plan (above): $CANI_MATCHED of $checked checks matched, $CANI_SKIPPED skipped"
+    log "can-i: $CANI_MATCHED of $checked checks matched the plan, $CANI_SKIPPED skipped"
 }
 
 # Retry a command while access is refused (IAM and RBAC need a while to propagate): backoff RETRY_STEP, doubling,

@@ -224,16 +224,19 @@ esac
 exit 0""",
     "kubectl": """case "$*" in
   *"auth can-i"*)
-    verb=""; res=""; ns="-"; prev=""; after=0
+    # Like the real kubectl: "pods/portforward" is TYPE/NAME (a pod named portforward); a subresource needs
+    # --subresource. The answer is for "verb resource[/subresource] namespace".
+    verb=""; res=""; ns="-"; sub=""; prev=""; after=0
     for a in "$@"; do
-      if [ "$after" = 1 ]; then
-        if [ -z "$verb" ]; then verb="$a"; elif [ -z "$res" ]; then res="$a"; fi
+      case "$a" in --subresource=*) sub="${a#--subresource=}";; esac
+      if [ "$after" = 1 ] && [ "${a#-}" = "$a" ] && [ "$prev" != "-n" ] && [ "$prev" != "--as" ]; then
+        if [ -z "$verb" ]; then verb="$a"; elif [ -z "$res" ]; then res="${a%%/*}"; fi
       fi
       if [ "$a" = "can-i" ]; then after=1; fi
       if [ "$prev" = "-n" ]; then ns="$a"; fi
       prev="$a"
     done
-    key="$verb $res $ns"
+    key="$verb $res${sub:+/$sub} $ns"
     case "$key" in
       "patch deployments milk10k"|"create services milk10k"|"create secrets milk10k"|"create serviceaccounts milk10k"|\\
       "list pods milk10k"|"get pods/log milk10k"|"create pods/portforward milk10k"|\\
@@ -246,6 +249,10 @@ exit 0""",
   *" apply -f "*)
     echo "role.rbac.authorization.k8s.io/ci-gke-deployer created in $FAKE_PROJECT"
     exit 0;;
+  *"get crd servicemonitors.monitoring.coreos.com"*)
+    if [ -n "${CRD_PRESENT:-}" ]; then exit 0; fi
+    echo 'Error from server (NotFound): customresourcedefinitions "servicemonitors.monitoring.coreos.com" not found' >&2
+    exit 1;;
   *--kubeconfig*)
     kc=""; prev=""
     for a in "$@"; do if [ "$prev" = "--kubeconfig" ]; then kc="$a"; fi; prev="$a"; done
@@ -439,11 +446,29 @@ def test_ci_rbac_renders_into_the_ignored_dir_applies_and_checks(box, xtrace):
     assert mode(rendered) == 0o600
     assert len(re.findall(r"^  can-i ", result.stdout, re.M)) == 14
     assert "kubectl --context milk10k-gke apply -f" in box.calls()
+    # Without the monitoring stack there is no ServiceMonitor CRD: that check is skipped and says so.
+    skipped = r"^  can-i patch servicemonitors\.monitoring\.coreos\.com in milk10k +skipped: no ServiceMonitor CRD$"
+    assert re.search(skipped, result.stdout, re.M)
+    assert result.stdout.rstrip().splitlines()[-1] == "gke: can-i: 13 of 13 checks matched the plan, 1 skipped"
+    # Subresources go through --subresource (pods/portforward would mean "a pod named portforward").
+    assert "auth can-i create pods --subresource=portforward -n milk10k" in box.calls()
+    assert "auth can-i get pods --subresource=log -n milk10k" in box.calls()
+    assert "pods/portforward" not in box.calls() and "pods/log" not in box.calls()
+
+
+def test_ci_rbac_checks_the_servicemonitor_when_its_crd_exists(box):
+    result = box.run("ci-rbac", CRD_PRESENT="1")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "skipped" not in result.stdout.replace("0 skipped", "")
+    assert re.search(r"^  can-i patch servicemonitors\.monitoring\.coreos\.com in milk10k +yes \(expected yes\)$",
+                     result.stdout, re.M)  # fmt: skip
+    assert result.stdout.rstrip().splitlines()[-1] == "gke: can-i: 14 of 14 checks matched the plan, 0 skipped"
 
 
 def test_ci_rbac_fails_when_a_right_differs_from_the_plan(box):
     result = box.run("ci-rbac", CANI_FLIP="list pods kube-system")
     assert result.returncode != 0 and "differ from the plan" in result.stderr
+    assert "12 of 13 checks matched, 1 skipped" in result.stderr
     assert_nothing_shown(box, result)
 
 
@@ -489,3 +514,13 @@ def test_ci_preflight_refuses_an_old_or_missing_token(box):
     result = box.run("ci-preflight", "1-abcdef0")
     assert result.returncode != 0 and "missing" in result.stderr
     assert "kubectl" not in box.calls().split("ci-preflight")[-1]
+
+
+def test_push_removes_the_local_registry_tag_and_keeps_the_local_image(box):
+    result = box.run("push", "1-abcdef0")
+    assert result.returncode == 0, result.stdout + result.stderr
+    calls = box.calls().splitlines()
+    push = calls.index(f"docker push {FAKE_REPO}:1-abcdef0")
+    untag = calls.index(f"docker image rm {FAKE_REPO}:1-abcdef0")
+    assert calls.index(f"docker tag milk10k-api:1-abcdef0 {FAKE_REPO}:1-abcdef0") < push < untag
+    assert not [c for c in calls if c.startswith("docker image rm milk10k-api:")]  # the local image stays
