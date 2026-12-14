@@ -1,7 +1,7 @@
 // MILK10k pipeline: test → build → deploy → smoke → parity → kubernetes (P1-CI-03..08, P1-CI-10). Research model, not a medical
-// device. Runs on the Jenkins controller (ci/README.md). Triggers: pollSCM H/5 on main, set in the job definition
-// (ci/jenkins/jobs.groovy, P1-DEC-15) and repeated below, plus a daily scheduled build (cron, below). Docker commands
-// go to the host daemon and touch milk10k resources only.
+// device. Runs on the Jenkins controller (ci/README.md). Triggers: pollSCM H/5 on main (P1-DEC-15) and a daily
+// scheduled build (cron), declared below and in the job definition (ci/jenkins/jobs.groovy). Docker commands go to the
+// host daemon and touch milk10k resources only.
 // A failed deploy is not rolled back automatically (CI-D7): see ci/README.md for the manual rollback.
 // Terraform checks (stage Terraform, scripts/ci_tf_check.sh) run after the tests: fmt, validate, tflint, never plan or apply.
 // Then the same image goes to the local Kubernetes cluster with Helm (stage Kubernetes, scripts/k8s_deploy.sh): rolled
@@ -22,8 +22,9 @@ pipeline {
 
     // A scheduled full build (tests, deploy, smoke test, parity, Kubernetes) once a day between 02:00 and 02:59 on
     // Jenkins' clock (UTC in this container). It runs only when the machine and Jenkins are on: a scheduled check, not
-    // continuous monitoring. pollSCM is the same as in ci/jenkins/jobs.groovy, repeated here so that this block keeps
-    // the push trigger.
+    // continuous monitoring. Both triggers are declared here and in ci/jenkins/jobs.groovy with the same specs: Job DSL
+    // rewrites the job at every `make ci-up` from jobs.groovy, and a build then sets the job's triggers from this
+    // block, so listing both in each place keeps the job the same whichever of the two wrote it last.
     triggers {
         pollSCM('H/5 * * * *')
         cron('H 2 * * *')
