@@ -129,6 +129,31 @@ and [uv](https://docs.astral.sh/uv/) for the tests. Step-by-step commands, and t
 from (Ubuntu 26.04 LTS, 16 GB RAM, 16 CPU threads, Docker 29.9.3, Compose v5.7.1):
 [docs/install-ubuntu.md](docs/install-ubuntu.md).
 
+### Memory budget: what runs together and what runs separately
+
+Measured on the reference machine (16 GB RAM, 14 GiB usable; the desktop with a browser and an editor was open, so
+"available" is what was left for the project). Memory is `docker stats` unless a row says otherwise; "available" is
+`free` on the host at the same time.
+
+| Configuration | Memory of the project | Host available | Runs together? | Source |
+|---|---|---|---|---|
+| Compose: API alone (1 container, limit 3 GiB) | 1.80 GiB idle; 2.15 GiB under 2 parallel requests | n/a | part of the stack below | [measurements §10](docs/serving_measurements.md#10-monitoring-stack-metrics-dashboards-traces-m6b-2026-11-15) |
+| Compose: API + Prometheus, Grafana, cAdvisor, node-exporter, Jaeger | 2.16 GiB idle, 2.47 GiB under 2 parallel requests | 6.0 GiB idle, 5.7 GiB under load | yes: the whole stack fits next to the desktop | [measurements §10](docs/serving_measurements.md#10-monitoring-stack-metrics-dashboards-traces-m6b-2026-11-15) |
+| Jenkins alone (limit 2 GiB, swap 0) | 541 MiB idle; 1,300 MiB peak during a build (1,141 MiB anonymous) | not recorded (Jenkins alone) | see the next row | measurement notes, 2026-11-19 |
+| Compose stack + Jenkins | 563 MiB for Jenkins idle with the stack up; the stack's own total with Jenkins running is not recorded | 5.4 GiB idle; at least 5.36 GiB during a build | yes, on this machine, with other applications closed | measurement notes, 2026-11-19 |
+| minikube, 1 API replica (node container capped at 8 GiB) | 2.65 GiB | 9.3 GiB | alone; Compose and Jenkins stopped | guide run from a fresh clone, 2026-11-26 |
+| minikube, 1 replica + Prometheus and Grafana (Helm) | 3.73 to 3.86 GiB | 8.2 to 8.3 GiB | alone; the supported monitoring run | guide run from a fresh clone, 2026-11-26 |
+| minikube, 3 API replicas | 6.34 GiB (5.12 GiB peak during the deployment) | 5.5 GiB | alone; Compose and Jenkins stopped | guide run from a fresh clone, 2026-11-26 |
+| minikube, 3 replicas + monitoring | does not fit: memory ran out, swap rose to 3.9 of 4.0 GiB and the kernel killed the small monitoring Pods | 1.2 GiB | no | measurement notes, 2026-11-25 |
+| minikube + Compose + Jenkins | does not fit: swap reached 2.9 GiB in one pipeline run | n/a | no | measurement notes, 2026-11-21 |
+
+Rows that name "measurement notes" or a guide run come from the author's measurement records (kept outside this
+repository), with the date of the run; the numbers are not repeated in the guides.
+
+What this means: Compose and Jenkins can run together; the Kubernetes cluster runs on its own (stop Compose and
+Jenkins first, `make k8s-stop` when done) with 1 replica when the monitoring is installed, and with 3 replicas only
+without it. The GKE runs use the cloud's memory, not the laptop's.
+
 ### Get the code
 
 ```bash
@@ -146,6 +171,9 @@ make up      # creates .env (random Grafana password) if missing, downloads the 
 curl -s localhost:8000/ready
 make down    # stops it (Prometheus and Grafana data volumes are kept; `docker compose down -v` removes them)
 ```
+
+`make up` runs `docker compose up -d --build --wait` after creating `.env` and fetching the model package; `make down` runs
+`docker compose down` (checked in the [Makefile](Makefile) targets `up` and `down`).
 
 | Service | URL (127.0.0.1 only) | What |
 |---|---|---|
@@ -274,7 +302,7 @@ Allowed values come from the model package's `tabular_encoding.json`.
 | Bonus: Cloud 10% (GKE with Terraform) | Terraform in [deploy/terraform/](deploy/terraform/) (APIs, image registry, private model bucket, node and CI service accounts with no key file, zonal Standard cluster with 2 nodes, budget alert; local state) and the guide with the measured results [deploy/README.md](deploy/README.md). Run twice by hand, each time torn down and the project deleted. 30 Nov: 17 resources; the same Helm chart with 3 replicas, the model copied from the private bucket through Workload Identity and checked by sha256 in every Pod; smoke and parity on GKE; Prometheus and Grafana with kube-prometheus-stack; the API reached from outside only through a load balancer limited to one address; cost from the bill about 38k VND ($1.47) before credits. 3 Dec: 22 resources; Jenkins deployed a build to GKE after an approval, with a 1-hour impersonated token: push, Helm upgrade, smoke and parity on a GKE Pod ([deploy/README.md](deploy/README.md#second-session-jenkins-deploys-to-gke-behind-an-approval-56-december)); cost from the Cloud Billing report (grouped by service, account currency VND): about 19k VND before credit (Compute Engine 13,051; Kubernetes Engine 5,232; Networking 1,049; Artifact Registry 0; total 19,332), 0 after credit (shown as "Other savings" in the report). The Terraform code is checked in Jenkins on every build ([ci/README.md](ci/README.md#the-pipeline)) | <a href="docs/images/gke-pods.png"><img src="docs/images/gke-pods.png" alt="GKE, 30 November: deployment milk10k-api 3 of 3, three Pods running on the two nodes, no restarts" width="240"></a><br><a href="docs/images/gke-ci-stages.png"><img src="docs/images/gke-ci-stages.png" alt="Jenkins build 22 started with DEPLOY_GKE: the GKE deploy stage green after the approval; Kubernetes unstable because minikube was stopped" width="240"></a><br><a href="docs/images/gke-teardown.png"><img src="docs/images/gke-teardown.png" alt="After make gke-down: the leftover check finds 0 clusters, VMs, disks, forwarding rules, registries and buckets" width="240"></a><br><a href="docs/images/gke-project-deleted.png"><img src="docs/images/gke-project-deleted.png" alt="The test project after deletion: lifecycle state DELETE_REQUESTED" width="240"></a> |
 | Extra (not graded): MLflow run history | Imported after training, not tracked live: [scripts/mlflow_import.py](scripts/mlflow_import.py) reads the recorded history in [training/results/](training/results/) into a local MLflow store (37 runs; the per-epoch curves of the 15 fold runs, nested under their seed runs). Model version 1 is tagged release 1.0.0 and points at the GitHub Release; no weights are copied. `make mlflow-import`, then `make mlflow-ui` (127.0.0.1 only, on demand): [Run history in MLflow](#notebooks) | <a href="docs/images/mlflow-runs.png"><img src="docs/images/mlflow-runs.png" alt="MLflow 3.18.0, experiment milk10k-run-history, run P1a-kg-noiseoff-s42: description says it was imported after training and MLflow did not track the runs live, created by milk10k-import, status Finished, 11 metrics and the OOF file reference" width="240"></a><br><a href="docs/images/mlflow-model-version.png"><img src="docs/images/mlflow-model-version.png" alt="MLflow model registry: model milk10k with the disclaimer and the CC BY-NC 4.0 licence, version 1 tagged release 1.0.0 with the GitHub Release URL, the manifest sha256 and OOF score 0.6505" width="240"></a> |
 
-Screenshots from the reference machine (2026-11-20, 2026-11-21, 2026-11-25 and 2026-11-27); click one for the full size.
+Screenshots from the reference machine, added to the repository on 2026-11-20, 2026-11-21, 2026-11-26, 2026-11-27, 2026-11-30 and 2026-12-03 (the dates of the commits that added them); click one for the full size.
 
 ## Troubleshooting
 

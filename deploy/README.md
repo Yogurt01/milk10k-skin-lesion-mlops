@@ -82,7 +82,7 @@ prices from Google's pricing pages; disk and external IP prices could not be rea
 | **Forgotten for 30 days** | **about $210–230**. On a Free Trial that was never upgraded, the $300 credit would run out after about 39 days; then Google stops the resources and nothing is charged to the card. On an upgraded (paid) account the card is charged after the credit. |
 
 Alternatives priced the same way: the same nodes on Spot about $0.18/h (can be preempted during the demo);
-Autopilot with the same Pod requests about $0.26–0.29/h **[verify]**; a regional cluster with one node per zone
+Autopilot with the same Pod requests about $0.26/h by calculation (3 API Pods of 1.5 vCPU and 2.5 GiB plus the monitoring requests: 4.9 vCPU and 8.5 GiB at $0.0445 per vCPU-hour and $0.0049225 per GiB-hour in `us-central1`; the rates come from search results quoting Google's pricing page and were not re-read on the page; Autopilot's minimum Pod sizes and system Pods are not included, and no Autopilot cluster was run, so this is not verified yet); a regional cluster with one node per zone
 about $0.51/h (12 vCPU, the whole all-regions limit, and the fee is not covered).
 
 **Measured: the first run (2026-11-30), read from the bill on 2026-12-01.** Billing → Reports for the project, grouped by

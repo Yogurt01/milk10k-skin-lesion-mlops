@@ -10,7 +10,9 @@ version = "0.1.0"
 description = "Torch-free ONNX Runtime serving of the MILK10k final-P1a-kg model (research use only, not a medical device)"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "Code: see the repository README; model package: CC BY-NC 4.0 (MILK study team), non-commercial" }
+# SPDX expression for the code in this package (the repository's LICENSE). The model package it loads is not part of it
+# and is licensed separately (CC BY-NC 4.0, "MILK study team", non-commercial): see the repository README.
+license = "MIT"
 # Exact pins live in requirements.txt (compiled from requirements.in); these are the import-level requirements.
 # Core (preprocessing + ONNX Runtime predictor):
 dependencies = ["numpy", "onnxruntime", "opencv-python-headless"]

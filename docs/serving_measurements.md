@@ -135,8 +135,9 @@ and the full ONNX ensemble matches the reference within 2.55e-4 on the 3 intact 
 
 Estimates (est.) scale the measured per-member numbers linearly. With the RAM already in use on this laptop during
 the runs (≈ 10 GiB), three full-ensemble replicas plus the monitoring stack do not fit at the same time; either other
-applications are closed, the parts run separately (hardware budget, P1-CON-05), or memory is shared across replicas
-(not yet measured).
+applications are closed, the parts run separately (the measured memory budget of Compose, Jenkins and minikube is in the
+[README](../README.md#memory-budget-what-runs-together-and-what-runs-separately); three replicas with monitoring did not fit), or memory is
+shared across replicas (not measured).
 
 ## 7. Concurrency through the API (P1-API-05, 2026-11-14)
 
@@ -190,7 +191,7 @@ The upload limit (`MAX_UPLOAD_MB`) bounds the compressed size only. A small PNG 
 OpenCV 5.0.0 (`opencv-python-headless` 5.0.0.93):
 - **When the cap is read:** OpenCV reads `OPENCV_IO_MAX_IMAGE_PIXELS` once, when `cv2` is imported. Set after the import, it had no effect.
 - **What happens above the cap:** `cv2.imdecode` *raises* `cv2.error` (`validateInputImageSize`) instead of returning `None`, before allocating the image.
-- **Exact default cap:** not measured. A 400 M-pixel image decoded and a 1.2 G-pixel image was rejected **[verify]**.
+- **Exact default cap:** 2^30 = 1,073,741,824 pixels (measured 2026-12-15, OpenCV 5.0.0, grayscale decode, `OPENCV_IO_MAX_IMAGE_PIXELS` unset): a 32768 × 32768 PNG (exactly 2^30) decoded in 1.33 s (peak RSS 2,102 MiB); 32769 × 32768 (2^30 + 32,768) raised `cv2.error` before allocating (peak RSS 55 MiB). The 400 M-pixel and 1.2 G-pixel rows below are consistent with it.
 
 `milk10k_serving.preprocess` now sets the variable before importing `cv2` (default 25,000,000 pixels). Every MILK10k
 image is at most 600 × 450 = 270,000 pixels (`training/results/tables/01_image_sizes.csv`, 11,438 images).
