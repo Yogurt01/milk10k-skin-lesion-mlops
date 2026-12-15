@@ -2,7 +2,7 @@
 
 > **Research model, not a medical device.** Its output is not a diagnosis and must not be used for clinical decisions.
 
-Status as of 2026-12-03: the API, its model package and the monitoring stack run with one command (`make up`); a
+Status as of 2026-12-15: the API, its model package and the monitoring stack run with one command (`make up`); a
 local Jenkins, configured as code, runs the pipeline test → build → deploy → smoke → parity → Kubernetes on every
 push to `main`; Prometheus has 4 alert rules. The API also runs as 3 replicas on a local minikube cluster from a Helm
 chart (section 6, `make k8s-deploy`), and the pipeline deploys each build's image there (1 replica next to the Compose
@@ -15,12 +15,14 @@ day ([deploy/README.md](../deploy/README.md)). A second run on 2026-12-03 deploy
 `GKE deploy` (build parameter `DEPLOY_GKE`, off for every normal build) waited for an approval, then pushed the build's
 image to Artifact Registry and upgraded the chart on GKE with a 1-hour access token of a CI service account, minted by
 the owner at the prompt (no key file), and passed smoke and parity on a GKE Pod; then everything was destroyed again.
+An optional nginx reverse proxy (official image, owner's extension) runs in two Compose profiles next to the published
+API: `proxy` (`make up-proxy`) and `lb` (`make up-lb`, a second API replica). It adds edge limits (body size, timeouts,
+a rate limit on `/predict`) and an HTTP cache for `GET /openapi.json` only; the default stack is unchanged.
 The diagrams are derived from the code and are updated whenever a part is added.
 
 Styling in every diagram:
 - **Solid** box or arrow: implemented.
 - **Dashed**: planned.
-- **Orange, dotted**: optional extension beyond the course requirements, planned after the required items.
 
 ## 1. Components
 
@@ -29,7 +31,8 @@ flowchart LR
     client(["Client<br/>curl, serving/client.py"])
 
     subgraph serving["Serving"]
-        nginx["nginx reverse proxy<br/>official image in Compose<br/>optional extension"]
+        nginx["nginx 1.30 reverse proxy, 127.0.0.1:8080<br/>Compose profiles proxy and lb<br/>limits, rate limit, GET /openapi.json cache"]
+        api2["Compose service api-2, profile lb<br/>same image and model mount<br/>DNS alias api"]
         subgraph container["API container, Compose service api"]
             api["FastAPI app, api.py<br/>/health /ready /predict<br/>request id, concurrency limit"]
             metrics["/metrics endpoint, metrics.py"]
@@ -66,8 +69,10 @@ flowchart LR
     end
 
     client -->|"HTTP 127.0.0.1:8000, make up or make serve"| api
-    client -.->|optional| nginx
-    nginx -.-> api
+    client -->|"HTTP 127.0.0.1:8080, make up-proxy or make up-lb"| nginx
+    nginx -->|"api:8000 through Docker DNS, re-resolved every 10 s"| api
+    nginx -->|"profile lb: second replica"| api2
+    pkg -->|read-only bind mount| api2
     api --> pred
     pred --> ort
     pkg -->|"read-only bind mount /models, sha256 verified, loaded once at startup"| ort
@@ -102,11 +107,9 @@ flowchart LR
 
     classDef implemented fill:#e6f4ea,stroke:#1e7e34,stroke-width:2px,color:#111111
     classDef planned fill:#ffffff,stroke:#666666,stroke-width:1px,stroke-dasharray:5 5,color:#111111
-    classDef ext fill:#fff4e5,stroke:#b35c00,stroke-width:1px,stroke-dasharray:2 4,color:#111111
-    class api,pred,ort,pkg,release,repo,metrics,tracing,prom,graf,nodeexp,cadv,jaeger,host,jenkins,compose,mk,kps,registry,tf,gke,gcs,kpsg implemented
+    class api,pred,ort,pkg,release,repo,metrics,tracing,prom,graf,nodeexp,cadv,jaeger,host,jenkins,compose,mk,kps,registry,tf,gke,gcs,kpsg,nginx,api2 implemented
     style container fill:#f3faf5,stroke:#1e7e34,stroke-width:2px,color:#111111
     style obs fill:#f3faf5,stroke:#1e7e34,stroke-width:2px,color:#111111
-    class nginx ext
 ```
 
 | Component | Status | Evidence |
@@ -121,12 +124,12 @@ flowchart LR
 | Prometheus, node-exporter, cAdvisor | implemented | [`monitoring/prometheus/`](../monitoring/prometheus/) (scrape config, 4 alert rules with promtool unit tests in `alert-rules.test.yml`: ApiDown incl. a missing target, ApiModelNotReady, ApiHighErrorRate, ApiHighLatencyP95); all 4 targets up. node-exporter and cAdvisor only on the internal network, host folders read-only; cAdvisor also reads the Docker and containerd sockets to name containers, which gives it control over Docker (accepted for a local stack) |
 | Grafana (machine resources and API dashboard) | implemented; dashboard checked by eye (2026-11-15) | [`monitoring/grafana/`](../monitoring/grafana/): provisioned datasource and one dashboard (host, containers, API rows; every panel query returns data through the Prometheus API). Admin password only from `.env`; analytics and update checks off |
 | Jaeger v2 via the OTLP exporter | implemented; UI and span tags checked by eye (2026-11-15) | [`tracing.py`](../serving/src/milk10k_serving/tracing.py): OTLP/HTTP to `jaeger:4318` when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, FastAPI instrumentation (probes and `/metrics` excluded), stage spans; [`monitoring/jaeger/config.yaml`](../monitoring/jaeger/config.yaml) (in-memory, 10,000 traces) |
-| nginx (reverse proxy, load balancing in a Compose profile, GET-only cache exercise) | optional extension, planned after the required items | Official `nginx` image in Compose only, never the retired community Ingress NGINX on Kubernetes |
+| nginx (reverse proxy, load balancing in a Compose profile, GET-only cache exercise) | implemented, optional extension (Compose profiles `proxy` and `lb`, 2026-12-15) | [`nginx/nginx.conf`](../nginx/nginx.conf) and the `nginx` and `api-2` services in [`compose.yaml`](../compose.yaml); `make up-proxy` / `make up-lb`. Official `nginx:1.30.9-alpine-slim` by digest, run as uid 101 with no capabilities, 127.0.0.1:8080, 128 MiB limit including a 64 MiB tmpfs for upload temp files and the cache. Body limit 21 MiB (the API's own), timeouts 5 s / 60 s, `/predict` limited to 10 requests/s per client (burst 20, then 429 with Retry-After), nginx's own errors as JSON, `/metrics` not proxied, `X-Request-ID` passed through or set. Cache on `GET /openapi.json` only (1 min, `X-Cache-Status`); `/predict` is never cached. Uploads are buffered in the tmpfs, never on disk; about 3 maximum-size uploads fit in flight (more get a JSON 500), real uploads are far smaller. Profile `lb`: `api-2` shares the DNS name `api`, nginx resolves it through Docker's DNS at request time, so requests reach both replicas (not in strict alternation); Prometheus scrapes both. Never the retired community Ingress NGINX on Kubernetes |
 | GitHub repository | implemented | Public repository |
 | Jenkins in Compose | implemented | [`ci/`](../ci/README.md): `jenkins/jenkins:2.580.2-lts-jdk21` by digest + Docker CLI, Buildx, Compose, make, uv; 69 pinned plugins; JCasC + Job DSL (no setup wizard, no anonymous access, UI on 127.0.0.1:8081); host Docker socket (root-equivalent, documented); `make ci-up` / `make ci-down`. [`Jenkinsfile`](../Jenkinsfile): section 3 |
 | Image registry | implemented for the GKE tests (run 2026-11-30 and 2026-12-03, then destroyed); used by the pipeline only in its opt-in stage `GKE deploy` | Artifact Registry repository created by Terraform (immutable tags). By hand: `make gke-push` through gcloud's credential helper. From Jenkins: `scripts/gke_ci.sh push` with `docker login --password-stdin` and the CI service account's 1-hour token, in a temporary Docker config. Normal builds need no registry: they tag `milk10k-api:<build>-<sha7>` locally and keep the newest 3 |
 | API image | implemented | [`serving/Dockerfile`](../serving/Dockerfile): pinned `python:3.12.16-slim-trixie` (tag + digest), pinned requirements then the package with its `api` extra, no torch, uid 10001, healthcheck on `/ready` with the Python standard library, uvicorn without `--workers` |
-| Docker Compose stack | implemented (api + 5 monitoring services) | [`compose.yaml`](../compose.yaml), `make up` / `make down`: images pinned by tag + digest, model mounted read-only, UIs on 127.0.0.1 only, internal network `monitoring` for scrapes and OTLP, every service `cap_drop: ALL` + `no-new-privileges` + a memory limit without swap + json-file log rotation (10 MB × 3), Prometheus starts with the API without waiting for its health, so an API that cannot load its model still shows up in monitoring (`milk10k_model_ready` 0); Grafana waits for a healthy Prometheus; checked with one command from a fresh clone |
+| Docker Compose stack | implemented (api + 5 monitoring services; nginx and a second API replica in optional profiles) | [`compose.yaml`](../compose.yaml), `make up` / `make down`: images pinned by tag + digest, model mounted read-only, UIs on 127.0.0.1 only, internal network `monitoring` for scrapes and OTLP, every service `cap_drop: ALL` + `no-new-privileges` + a memory limit without swap + json-file log rotation (10 MB × 3), Jaeger's `/tmp` on a tmpfs (no anonymous volume per recreate), Prometheus starts with the API without waiting for its health, so an API that cannot load its model still shows up in monitoring (`milk10k_model_ready` 0); Grafana waits for a healthy Prometheus; checked with one command from a fresh clone |
 | Compose deploy by the pipeline | implemented | Deploy stage: `docker compose up -d --no-build --wait` with `API_IMAGE_TAG`, model from the CI copy (read-only), Grafana password from a Jenkins credential; then smoke test and HTTP parity against `http://api:8000`. No automatic rollback: a failed deploy is rolled back by hand ([ci/README.md](../ci/README.md)) |
 | minikube with a Helm chart, 3 replicas | implemented; checked with 3 replicas | [`k8s/`](../k8s/README.md): Helm chart `milk10k-api` (Deployment + ClusterIP Service, `replicaCount: 3`, a ServiceMonitor when the cluster has the CRD), local values, namespace; image loaded into the node with a pinned tag; model from the host folder, read-only, sha256-checked by an init container; section 6. The pipeline's Kubernetes stage deploys each build with [`scripts/k8s_deploy.sh`](../scripts/k8s_deploy.sh) (1 replica, rollback on failure; [ci/README.md](../ci/README.md#the-kubernetes-stage)) |
 | kube-prometheus-stack via Helm, local cluster | implemented; checked with 1, 2 and 3 API replicas (3 only briefly, Grafana stopped: memory) | [`k8s/monitoring/`](../k8s/monitoring/): chart 93.10.0 pinned by OCI digest, values file with only the changed keys (no Alertmanager, no control-plane scrapes minikube cannot serve, 1 day retention, memory limits), Grafana login from a gitignored file via a Secret, UIs by port-forward on 127.0.0.1; the API chart's ServiceMonitor (one target per Pod, job `api`), the API dashboard as a ConfigMap, the 4 alert rules as a PrometheusRule generated from `alert-rules.yml`; section 6 |
@@ -167,6 +170,7 @@ sequenceDiagram
     end
 
     C->>U: POST /predict (multipart form)
+    Note over C,U: Optional, through nginx (profiles proxy and lb, 127.0.0.1:8080): 413 above 21 MiB and 429 above 10 requests/s come from nginx itself. nginx reads the whole body first, and closes the API connection when its client leaves
     U->>U: OpenTelemetry server span starts (only when tracing is on)
     U->>U: request_context middleware: request id from X-Request-ID or generated
     opt Content-Length above 2 x MAX_UPLOAD_MB + 1 MB
@@ -193,6 +197,9 @@ sequenceDiagram
         Q-->>C: 503 with Retry-After 1 (busy, /ready stays 200, busy counter +1)
     else slot free, or one frees up while queued
         Q-->>U: slot held until the prediction finishes
+    end
+    opt the client disconnected while queued (a listener saw http.disconnect)
+        Note over U,Q: slot released at once, no prediction: status 499 only in the access log and /metrics (nobody receives it)
     end
     Note over U,T: From here the work runs in a threadpool thread (span context carried over)
     U->>R: derm_image, then clinical_image if sent (span validate_input, with the next step)
