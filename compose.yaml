@@ -2,6 +2,8 @@
 # password if it is missing, fetches and verifies the model package, then `docker compose up -d --build --wait`);
 # `make down` stops it. Settings: .env (template .env.example; never committed).
 # UIs, all on 127.0.0.1 only: API :8000, Prometheus :9090, Grafana :3000, Jaeger :16686.
+# Optional profiles (owner's extension, P1-NGX): `proxy` adds nginx on 127.0.0.1:8080 in front of the API
+# (`make up-proxy`); `lb` adds nginx and a second API replica, api-2 (`make up-lb`). The default stack is unchanged.
 # Research model, not a medical device. Model package: CC BY-NC 4.0, non-commercial ("MILK study team").
 name: milk10k
 
@@ -33,7 +35,7 @@ volumes:
   grafana-data:
 
 services:
-  api:
+  api: &api-service
     <<: *hardening
     # No container_name and no fixed hostname, so the service can run as 2+ replicas later (the [EXT] nginx profile);
     # Prometheus finds every replica through DNS service discovery. Only the published host port would move.
@@ -75,6 +77,58 @@ services:
           # with headroom; see the Decision log (memory limit).
           memory: ${API_MEMORY_LIMIT:-3g}
     memswap_limit: ${API_MEMORY_LIMIT:-3g}
+
+  # Profile `lb` only (P1-NGX-03): a second API replica, same image, model mount, limits and healthcheck as `api`, no
+  # host port. The network alias `api` puts it under the same DNS name, so requests through nginx reach both replicas
+  # (not in strict alternation) and Prometheus' DNS discovery scrapes both.
+  api-2:
+    <<: *api-service
+    profiles: [lb]
+    ports: []  # no host port (api keeps 127.0.0.1:8000)
+    networks:
+      default:
+        aliases: [api]
+      monitoring:
+        aliases: [api]
+
+  # Profiles `proxy` and `lb` only (P1-NGX-01..04): reverse proxy in front of the API, config in nginx/nginx.conf.
+  # The official image as its `nginx` user (uid 101) with no capabilities; it listens on 8080 inside the container.
+  nginx:
+    <<: *hardening
+    image: nginx:1.30.9-alpine-slim@sha256:2192246648c6f5e77d39051cc572201eca0eb006a4bad0347eeab4768415b682
+    profiles: [proxy, lb]
+    user: "101:101"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    # tmpfs bytes count against the memory limit below. /var/cache/nginx holds the upload temp files (nginx reads
+    # every /predict body before passing it on; up to 21 MiB each), the proxy temp files and the /openapi.json cache.
+    tmpfs:
+      - /var/cache/nginx:size=64m,uid=101,gid=101,mode=0700
+      - /tmp:size=1m,uid=101,gid=101,mode=0700
+    ports:
+      - "127.0.0.1:${NGINX_PORT:-8080}:8080"
+    networks: [default]
+    # Healthy API first: the API's healthcheck is /ready (model loaded), so the first /openapi.json nginx caches is the
+    # complete schema with the allowed metadata values.
+    depends_on:
+      api:
+        condition: service_healthy
+      api-2:
+        condition: service_healthy
+        required: false
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/nginx-health"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+      start_interval: 1s
+    deploy:
+      resources:
+        limits:
+          # 64 MiB of temp tmpfs + nginx's own memory (measured: see README, memory budget)
+          memory: ${NGINX_MEMORY_LIMIT:-128m}
+    memswap_limit: ${NGINX_MEMORY_LIMIT:-128m}
 
   prometheus:
     <<: *hardening
@@ -234,6 +288,10 @@ services:
     command: ["--config=file:/etc/jaeger/config.yaml"]
     volumes:
       - ./monitoring/jaeger/config.yaml:/etc/jaeger/config.yaml:ro
+    # The image declares VOLUME /tmp: without a mount there, every recreate left a new anonymous volume that `make down`
+    # keeps (P1-DCK-08). A tmpfs instead; it counts against the memory limit only when used.
+    tmpfs:
+      - /tmp:size=64m
     # UI on the host (127.0.0.1); OTLP/HTTP 4318 only on the internal network (the API sends to jaeger:4318).
     ports:
       - "127.0.0.1:${JAEGER_UI_PORT:-16686}:16686"

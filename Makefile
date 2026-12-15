@@ -34,7 +34,7 @@ TF_DIR := deploy/terraform
 TF = CHECKPOINT_DISABLE=1 terraform -chdir=$(TF_DIR)
 GKE = scripts/gke.sh
 
-.PHONY: help setup setup-notebooks test test-all test-report test-container smoke sample lint format hygiene serve fetch-model env export bench up down ci-secrets ci-up ci-kubeconfig ci-down k8s-deploy k8s-grafana-secret k8s-monitoring k8s-rules k8s-stop mlflow-import mlflow-ui tf-check tf-init tf-plan tf-apply gke-render gke-preflight gke-credentials gke-registry-login gke-push gke-model-upload gke-monitoring gke-deploy gke-test gke-expose gke-unexpose gke-down gke-leftovers gke-ci-static gke-ci-token gke-ci-token-clean gke-ci-rbac gke-ci-preflight
+.PHONY: help setup setup-notebooks test test-all test-report test-container smoke sample lint format hygiene serve fetch-model env export bench up up-proxy up-lb down ci-secrets ci-up ci-kubeconfig ci-down k8s-deploy k8s-grafana-secret k8s-monitoring k8s-rules k8s-stop mlflow-import mlflow-ui tf-check tf-init tf-plan tf-apply gke-render gke-preflight gke-credentials gke-registry-login gke-push gke-model-upload gke-monitoring gke-deploy gke-test gke-expose gke-unexpose gke-down gke-leftovers gke-ci-static gke-ci-token gke-ci-token-clean gke-ci-rbac gke-ci-preflight
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-16s %s\n", $$1, $$2}'
@@ -104,8 +104,15 @@ env: ## Create .env from .env.example with a random Grafana admin password (an e
 up: env fetch-model ## Compose stack: .env, fetch + verify the model, build, start, wait until every service is healthy
 	docker compose up -d --build --wait
 
-down: ## Stop the Compose stack; removes its containers and networks (keeps the Prometheus and Grafana volumes)
-	docker compose down
+up-proxy: env fetch-model ## As up, plus nginx in front of the API on 127.0.0.1:8080 (profile proxy)
+	docker compose --profile proxy up -d --build --wait
+
+up-lb: env fetch-model ## As up-proxy, plus a second API replica behind nginx (profile lb; about 2 GiB more)
+	docker compose --profile lb up -d --build --wait
+
+down: ## Stop the Compose stack, nginx and api-2 included; removes containers and networks (keeps the volumes)
+	@# Without the profiles, `docker compose down` leaves the containers of the proxy and lb profiles running.
+	docker compose --profile proxy --profile lb down
 
 ci-secrets: env ## Jenkins secrets in ci/secrets/ (gitignored, mode 600): random admin password once; Grafana password from .env
 	python3 ci/make_secrets.py
