@@ -21,7 +21,9 @@ parseable multipart; 500 generic message for unexpected errors (no stack trace i
 Concurrency (P1-API-05): `/health`, `/ready` and the `get_predictor` dependency are `async def` and never block, so
 they never wait for the threadpool. `/predict` waits for a slot of the `PredictionLimiter` in the event loop (a waiting
 request holds no thread) and only then runs the blocking work in the threadpool, so at most
-`MAX_CONCURRENT_PREDICTIONS` threads do inference. Overload is not "not ready": `/ready` stays 200.
+`MAX_CONCURRENT_PREDICTIONS` threads do inference. Overload is not "not ready": `/ready` stays 200. A request whose
+client disconnected while it was queued is not predicted once it gets its slot (P1-API-12): the slot is released at
+once and the request is logged and counted with status 499 (nginx's "client closed request"; nobody receives it).
 """
 
 import asyncio
@@ -60,6 +62,7 @@ FORM_FIELDS = {"dermoscopic_image": "derm_image", "clinical_image": "clinical_im
 # `sex` and `fitzpatrick_type` were never missing, so their missing code is untrained and stays a 422 (P1-API-11).
 OPTIONAL_METADATA = ("age_approx", "anatomical_site_general")
 RETRY_AFTER_BUSY = "1"  # seconds; one prediction takes ~0.7 s on 4 threads (docs/serving_measurements.md)
+CLIENT_CLOSED_REQUEST = 499  # nginx's status for a client that closed the connection before the response
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -422,9 +425,16 @@ async def predict(
     limiter: PredictionLimiter = request.app.state.limiter
     # Span for the time spent waiting for a slot (ended when the slot is acquired or the request is rejected).
     wait_span = request.app.state.tracer.start_span("queue_wait")
+    # Listens for the client's disconnect while the request waits (P1-API-12). `request.is_disconnected()` alone does
+    # not see it through the middleware's wrapped receive, so a task waits for the message instead.
+    disconnect = asyncio.create_task(_client_disconnected(request))
     try:
         async with limiter.slot():  # waits in the event loop; 503 at once if the queue is full
             wait_span.end()
+            if _client_gone(disconnect):
+                logger.info("client disconnected while queued: prediction skipped")
+                return Response(status_code=CLIENT_CLOSED_REQUEST)  # leaving the block releases the slot
+            disconnect.cancel()
             response = await run_in_threadpool(
                 _predict_blocking,
                 request.app.state.settings,
@@ -438,10 +448,33 @@ async def predict(
                 stage=request.app.state.stage,
             )
     finally:
+        disconnect.cancel()
         if wait_span.is_recording():  # still open: rejected (503 busy) before a slot was free
             wait_span.end()
     request.app.state.metrics.p_malignant.observe(response.p_malignant)
     return response
+
+
+async def _client_disconnected(request: Request) -> bool:
+    """True once the client has disconnected. The body is already read when /predict runs, so the next message
+    the server can send is the disconnect; for a connected client this waits until it is cancelled."""
+    return (await request.receive())["type"] == "http.disconnect"
+
+
+def _client_gone(listener: asyncio.Task) -> bool:
+    """Whether the disconnect listener has seen the client leave. A listener that failed or was cancelled counts as
+    "not disconnected" (logged once at DEBUG), so the prediction runs as before; reading its exception here also
+    keeps asyncio from reporting it as never retrieved."""
+    if not listener.done():
+        return False
+    if listener.cancelled():
+        logger.debug("disconnect listener was cancelled: client treated as connected")
+        return False
+    error = listener.exception()
+    if error is not None:
+        logger.debug("disconnect listener failed (%s): client treated as connected", type(error).__name__)
+        return False
+    return listener.result()
 
 
 def _predict_blocking(

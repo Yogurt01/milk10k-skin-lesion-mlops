@@ -8,8 +8,10 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx2
 import pytest
+from prometheus_client.parser import text_string_to_metric_families
 
-from milk10k_serving.api import RETRY_AFTER_BUSY, create_app
+from milk10k_serving import api
+from milk10k_serving.api import CLIENT_CLOSED_REQUEST, RETRY_AFTER_BUSY, create_app
 from milk10k_serving.settings import Settings
 
 from .fakes import VALID_FORM, FakeEnsemble, image_bytes, make_predictor
@@ -147,8 +149,8 @@ def _raw_post(base: str) -> socket.socket:
 
 
 def test_capacity_is_fully_back_after_queued_clients_disconnect():
-    """Queued clients that disconnect do not leak slots. (Observed 2026-11-14, not asserted here: they stay queued
-    until a slot frees and their predictions still run; see qa.md M13.)"""
+    """Queued clients that disconnect do not leak slots. They stay queued until a slot frees; their predictions are
+    then skipped (P1-API-12, asserted in the test below; before that fix they still ran, see qa.md M13)."""
     ensemble = BlockingEnsemble()
     app = _app(ensemble, running=1, queued=2)
     limiter = app.state.limiter
@@ -169,4 +171,95 @@ def test_capacity_is_fully_back_after_queued_clients_disconnect():
         ensemble.release.set()
         statuses = [f.result().status_code for f in again]
     assert overflow.status_code == 503 and statuses == [200, 200, 200]
+    assert (limiter.running, limiter.waiting) == (0, 0)
+
+
+def test_a_client_that_disconnected_while_queued_is_not_predicted(monkeypatch, caplog):
+    """P1-API-12: a queued request whose client is gone gets its slot, skips the prediction (logged and counted as
+    499) and frees the slot at once; a queued request whose client is still connected is predicted as before."""
+    seen = []  # one entry per finished disconnect listener: True = the client disconnected
+    listen = api._client_disconnected
+
+    async def spy(request):
+        gone = await listen(request)
+        seen.append(gone)
+        return gone
+
+    monkeypatch.setattr(api, "_client_disconnected", spy)
+    caplog.set_level("INFO", logger="milk10k_serving")
+    ensemble = BlockingEnsemble()
+    app = _app(ensemble, running=1, queued=2)
+    limiter = app.state.limiter
+    with live_server(app) as base, ThreadPoolExecutor(4) as pool:
+        first = pool.submit(_post, base)
+        _wait_until(lambda: ensemble.active == 1, "1 running")
+        gone = _raw_post(base)
+        _wait_until(lambda: limiter.waiting == 1, "the disconnecting client queued")
+        stays = pool.submit(_post, base)
+        _wait_until(lambda: limiter.waiting == 2, "2 queued")
+        gone.close()
+        _wait_until(lambda: seen == [True], "the server to see the disconnect")
+        ensemble.release.set()
+        assert first.result().status_code == 200
+        kept = stays.result()
+        _wait_until(lambda: limiter.running == 0 and limiter.waiting == 0, "all slots free")
+        metrics = httpx2.get(base + "/metrics", timeout=TIMEOUT).text
+        # capacity is fully back: 1 running and 2 queued again, the next request is rejected
+        ensemble.release.clear()
+        again = [pool.submit(_post, base) for _ in range(3)]
+        _wait_until(lambda: ensemble.active == 1 and limiter.waiting == 2, "1 running and 2 queued again")
+        overflow = _post(base)
+        ensemble.release.set()
+        statuses = [f.result().status_code for f in again]
+    assert kept.status_code == 200 and "p_malignant" in kept.json()  # the connected queued client was predicted
+    assert len(ensemble.calls) == 2 + 3  # first + the connected one, then the 3 again: never the gone client
+    skip_message = "client disconnected while queued: prediction skipped"
+    skipped_lines = [r for r in caplog.records if r.getMessage() == skip_message]
+    assert len(skipped_lines) == 1 and skipped_lines[0].levelname == "INFO"  # once per skipped request
+    assert f"path=/predict status={CLIENT_CLOSED_REQUEST}" in caplog.text  # the access line
+    predict_counts = {
+        sample.labels["status"]: sample.value
+        for family in text_string_to_metric_families(metrics)
+        for sample in family.samples
+        if sample.name == "milk10k_http_requests_total" and sample.labels["route"] == "/predict"
+    }
+    # before the overflow request: 2 predicted, 1 skipped, and no 5xx series (the 5xx alert never sees a skip)
+    assert predict_counts == {"200": 2.0, str(CLIENT_CLOSED_REQUEST): 1.0}
+    assert overflow.status_code == 503 and statuses == [200, 200, 200]
+    assert (limiter.running, limiter.waiting) == (0, 0)
+
+
+def test_a_failed_disconnect_listener_lets_the_prediction_run(monkeypatch, caplog):
+    """P1-API-12: if the listener's receive() raises while the request is queued, the client counts as connected:
+    the request is predicted as before (200) and the failure is logged once at DEBUG."""
+    failures = []
+    listen = api._client_disconnected
+
+    async def failing_receive():
+        failures.append(1)
+        raise OSError("receive failed")
+
+    async def spy(request):
+        request._receive = failing_receive  # the listener's receive() raises
+        return await listen(request)
+
+    monkeypatch.setattr(api, "_client_disconnected", spy)
+    caplog.set_level("DEBUG", logger="milk10k_serving")
+    ensemble = BlockingEnsemble()
+    settings = Settings(max_concurrent_predictions=1, max_queued_predictions=1, log_level="DEBUG")
+    app = create_app(settings, loader=lambda: make_predictor(ensemble))  # the app sets its own log level
+    limiter = app.state.limiter
+    with live_server(app) as base, ThreadPoolExecutor(2) as pool:
+        first = pool.submit(_post, base)
+        _wait_until(lambda: ensemble.active == 1, "1 running")
+        queued = pool.submit(_post, base)
+        _wait_until(lambda: limiter.waiting == 1 and failures == [1], "the queued request's listener to fail")
+        ensemble.release.set()
+        statuses = [first.result().status_code, queued.result().status_code]
+        body = queued.result().json()
+    assert statuses == [200, 200] and "p_malignant" in body
+    assert len(ensemble.calls) == 2  # the queued request was predicted
+    failed = [r for r in caplog.records if r.getMessage().startswith("disconnect listener failed")]
+    assert len(failed) == 1 and failed[0].levelname == "DEBUG"
+    assert "prediction skipped" not in caplog.text
     assert (limiter.running, limiter.waiting) == (0, 0)
