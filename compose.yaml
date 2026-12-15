@@ -2,7 +2,7 @@
 # password if it is missing, fetches and verifies the model package, then `docker compose up -d --build --wait`);
 # `make down` stops it. Settings: .env (template .env.example; never committed).
 # UIs, all on 127.0.0.1 only: API :8000, Prometheus :9090, Grafana :3000, Jaeger :16686.
-# Optional profiles (owner's extension, P1-NGX): `proxy` adds nginx on 127.0.0.1:8080 in front of the API
+# Optional extension (P1-NGX), as Compose profiles: `proxy` adds nginx on 127.0.0.1:8080 in front of the API
 # (`make up-proxy`); `lb` adds nginx and a second API replica, api-2 (`make up-lb`). The default stack is unchanged.
 # Research model, not a medical device. Model package: CC BY-NC 4.0, non-commercial ("MILK study team").
 name: milk10k

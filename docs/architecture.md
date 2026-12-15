@@ -15,7 +15,7 @@ day ([deploy/README.md](../deploy/README.md)). A second run on 2026-12-03 deploy
 `GKE deploy` (build parameter `DEPLOY_GKE`, off for every normal build) waited for an approval, then pushed the build's
 image to Artifact Registry and upgraded the chart on GKE with a 1-hour access token of a CI service account, minted by
 the owner at the prompt (no key file), and passed smoke and parity on a GKE Pod; then everything was destroyed again.
-An optional nginx reverse proxy (official image, owner's extension) runs in two Compose profiles next to the published
+An nginx reverse proxy (official image, optional extension) runs in two Compose profiles next to the published
 API: `proxy` (`make up-proxy`) and `lb` (`make up-lb`, a second API replica). It adds edge limits (body size, timeouts,
 a rate limit on `/predict`) and an HTTP cache for `GET /openapi.json` only; the default stack is unchanged.
 The diagrams are derived from the code and are updated whenever a part is added.

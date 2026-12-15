@@ -139,7 +139,7 @@ Measured on the reference machine (16 GB RAM, 14 GiB usable; the desktop with a 
 |---|---|---|---|---|
 | Compose: API alone (1 container, limit 3 GiB) | 1.80 GiB idle; 2.15 GiB under 2 parallel requests | n/a | part of the stack below | [measurements §10](docs/serving_measurements.md#10-monitoring-stack-metrics-dashboards-traces-m6b-2026-11-15) |
 | Compose: API + Prometheus, Grafana, cAdvisor, node-exporter, Jaeger | 2.16 GiB idle, 2.47 GiB under 2 parallel requests | 6.0 GiB idle, 5.7 GiB under load | yes: the whole stack fits next to the desktop | [measurements §10](docs/serving_measurements.md#10-monitoring-stack-metrics-dashboards-traces-m6b-2026-11-15) |
-| Compose stack + nginx (profile `proxy`) | nginx 14.9 MiB idle, at most 16.8 MiB under 2 parallel requests through nginx; peak 83.5 MiB of its 128 MiB limit with three 21 MiB uploads at once (63.0 MiB of it the upload temp files); the 7 containers 2.74 GiB idle, 2.75 GiB under load (API 2.25 GiB after the upload tests) | 6.4 GiB idle, 6.3 GiB under load | yes | measurement notes, 2026-12-15 |
+| Compose stack + nginx (profile `proxy`) | nginx 4.7 MiB idle, at most 16.8 MiB under 2 parallel requests through nginx; peak 83.5 MiB of its 128 MiB limit with three 21 MiB uploads at once (63.0 MiB of it the upload temp files); the 7 containers 2.74 GiB idle, 2.75 GiB under load (API 2.25 GiB after the upload tests) | 6.4 GiB idle, 6.3 GiB under load | yes | measurement notes, 2026-12-15 |
 | Compose stack + nginx + a second API replica (profile `lb`) | 4.53 GiB idle (APIs 2.01 and 2.03 GiB, nginx 14.6 MiB); at most 4.86 GiB under 2 parallel requests through nginx (APIs 2.18 and 2.19 GiB) | 4.9 GiB idle, at least 4.6 GiB under load | yes, without Jenkins (not measured with it) | measurement notes, 2026-12-15 |
 | Jenkins alone (limit 2 GiB, swap 0) | 541 MiB idle; 1,300 MiB peak during a build (1,141 MiB anonymous); 419 to 431 MiB idle right after a start | 8.7 to 8.8 GiB idle right after a start | yes, alone or with Compose (next row) | measurement notes, 2026-11-19; start figures 2026-12-15 |
 | Compose stack + Jenkins | 563 MiB for Jenkins idle with the stack up; idle after a pipeline build: the stack's 6 containers 2.40 to 2.41 GiB (API 2.01 GiB) and Jenkins 830 to 847 MiB | 5.4 GiB idle; at least 5.36 GiB during a build; 6.2 to 6.3 GiB idle after a build | yes, on this machine, with other applications closed | measurement notes, 2026-11-19; after-build figures 2026-12-15 |
@@ -174,7 +174,7 @@ curl -s localhost:8000/ready
 make down    # stops it (Prometheus and Grafana data volumes are kept; `docker compose down -v` removes them)
 ```
 
-Optional (owner's extension): nginx in front of the API, next to it; the API stays on port 8000. nginx buffers each
+Optional extension: nginx in front of the API, next to it; the API stays on port 8000. nginx buffers each
 upload in a 64 MiB tmpfs (memory, so images are never written to disk): about 3 maximum-size (21 MiB) uploads fit in
 flight, more get a 500; real uploads are far smaller.
 
@@ -195,7 +195,7 @@ and `down`).
 | Prometheus | http://localhost:9090 | scrapes the API, node-exporter, cAdvisor and itself; alert rules at `/alerts` |
 | Grafana | http://localhost:3000 | dashboard "MILK10k: machine resources and API"; user `admin`, password = `GRAFANA_ADMIN_PASSWORD` in `.env` |
 | Jaeger | http://localhost:16686 | traces of `/predict` (service `milk10k-api`) |
-| nginx (optional) | http://localhost:8080 | only with `make up-proxy` or `make up-lb`: the API's paths except `/metrics`; 413 above 21 MiB, 429 above 10 requests/s on `/predict`; `GET /openapi.json` cached for 1 minute (`X-Cache-Status`), `/predict` never cached; in profile `lb` requests reach both API replicas (not in strict alternation). Config: [nginx/nginx.conf](nginx/nginx.conf) |
+| nginx (optional) | http://localhost:8080 | only with `make up-proxy` or `make up-lb`: the API's paths except `/metrics`; 413 above 21 MiB, 429 above 10 requests/s with a burst of 20 on `/predict`; `GET /openapi.json` cached for 1 minute (`X-Cache-Status`), `/predict` never cached; in profile `lb` requests reach both API replicas (not in strict alternation). Config: [nginx/nginx.conf](nginx/nginx.conf) |
 
 - **Model download:** `make up` runs `scripts/fetch_model.sh`, which downloads the model package from the GitHub Release [`model-v1.0.0`](https://github.com/Yogurt01/milk10k-skin-lesion-mlops/releases/tag/model-v1.0.0) into `artifacts/model_package/final-P1a-kg-onnx/`. Interrupted downloads resume; files already verified are skipped.
 - **Model files:** the model package (CC BY-NC 4.0, non-commercial) is not in the image. Compose mounts it read-only.
