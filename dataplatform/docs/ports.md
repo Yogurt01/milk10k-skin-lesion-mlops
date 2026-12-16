@@ -1,0 +1,50 @@
+# Host ports
+
+Phase 1 and phase 2 can be installed side by side, so their host ports must not clash. Container-internal ports stay at the image defaults; only the host side of a mapping is chosen here. Like phase 1, every mapping binds to `127.0.0.1`.
+
+## Used by phase 1
+
+| Host port | Service | Source |
+|---:|---|---|
+| 8000 | API (FastAPI) | `compose.yaml`, `API_PORT` |
+| 8080 | nginx reverse proxy (optional profile) | `compose.yaml`, `NGINX_PORT` |
+| 3000 | Grafana | `compose.yaml`, `GRAFANA_PORT` |
+| 9090 | Prometheus | `compose.yaml`, `PROMETHEUS_PORT` |
+| 16686 | Jaeger UI | `compose.yaml`, `JAEGER_UI_PORT` |
+| 8081 | Jenkins | `ci/compose.yaml`, `JENKINS_PORT` |
+| 5000 | MLflow UI (on demand, `make mlflow-ui`) | `Makefile`, `MLFLOW_PORT` |
+
+## Phase 2 defaults that would clash
+
+These tools listen on the port below inside their container. Publishing them with the same host port would collide with phase 1, so phase 2 never uses these host ports.
+
+| Container default | Services |
+|---:|---|
+| 8080 | Trino, Airflow, Spark master UI, Kafka UI |
+| 8081 | Flink UI, Schema Registry |
+
+## Reserved for phase 2: 18000-18999
+
+One block of 100 per stage: `18<stage digit><two digits>`. The host side is always a variable with this default (for example `${MINIO_API_PORT:-18110}`), so a clash can be fixed in `.env` without editing the Compose file.
+
+This table is a plan. It is checked against real services in stage S1 and amended as services are added.
+
+| Host port | Container port | Service | Stage |
+|---:|---:|---|---|
+| 18010 | 5432 | clinic-db (PostgreSQL, OLTP source) | S2 / S3 |
+| 18110 | 9000 | MinIO S3 API | S1 |
+| 18111 | 9001 | MinIO console | S1 |
+| 18112 | 5432 | Iceberg catalog (PostgreSQL) | S1 |
+| 18113 | 8080 | Trino | S1 |
+| 18210 | 8080 | Spark master UI | S2 |
+| 18211 | 7077 | Spark master | S2 |
+| 18310 | 9092 | Kafka (host listener) | S3 |
+| 18311 | 8080 | Kafka UI | S3 |
+| 18312 | 8081 | Schema Registry | S3 |
+| 18313 | 8083 | Kafka Connect (Debezium) REST | S3 |
+| 18314 | 8081 | Flink UI | S3 |
+| 18410 | 8080 | Airflow UI | S4 |
+| 18610 | 6379 | Redis (Feast online store) | S6 |
+| 18611 | 6566 | Feast feature server | S6 |
+
+Free for later additions: the rest of each block, and 18700-18999 (S5 port-forwards, S7, S8).

@@ -1,0 +1,5 @@
+# Phase 2 data platform. Compose project name is fixed here; phase 1 uses "milk10k".
+# Services are added stage by stage, each under its own profile (see ../README.md).
+name: milk10k-data
+
+services: {}
