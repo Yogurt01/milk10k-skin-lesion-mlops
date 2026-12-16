@@ -353,6 +353,9 @@ dev = [
 spark = [
     { name = "pyspark" },
 ]
+test = [
+    { name = "pytest" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -371,6 +374,7 @@ dev = [
     { name = "ruff", specifier = "==0.17.4" },
 ]
 spark = [{ name = "pyspark", specifier = "==4.1.4" }]
+test = [{ name = "pytest", specifier = "==9.2.0" }]
 
 [[package]]
 name = "mistune"

@@ -22,10 +22,10 @@ DATASET ?= isic2018_task3_train
 
 SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
 # Phase 2 Python environment (uv project in this folder; never phase 1's serving/.venv).
-UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --no-emit-project --no-header -q
+UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --group test --no-emit-project --no-header -q
 TRINO_EXEC = $(COMPOSE) exec -T trino trino --catalog lake
 
-.PHONY: reports-dir bronze-change-test gx gx-fail gx-results gx-docs catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
+.PHONY: reports-dir bronze-change-test gx gx-fail gx-results gx-docs catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test test-image help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -101,8 +101,15 @@ check-lock: ## Fail when uv.lock is stale or spark/requirements.txt differs from
 		|| { echo "spark/requirements.txt differs from uv.lock: run make -C dataplatform lock" >&2; exit 1; }
 	@echo "uv.lock and spark/requirements.txt are in sync"
 
-test: ## Host tests of the phase 2 code (uv environment dataplatform/.venv)
+test: ## Host tests of the phase 2 code (uv environment dataplatform/.venv); Spark tests are skipped here
 	uv run --project . pytest -q
+
+# The same tests inside the job image, plus the Spark ones (Java 17, Iceberg jars, local Hadoop catalog in /tmp).
+# This folder is mounted read-only; no cache or bytecode is written into it.
+test-image: ## All phase 2 tests inside the Spark job image, Spark tests included (no running services needed)
+	$(COMPOSE) run --rm --no-deps -v "$(CURDIR):/work:ro" -w /work -e PYTHONDONTWRITEBYTECODE=1 \
+		-e PYTHONPATH=/opt/spark/python/lib/pyspark.zip:/opt/spark/python/lib/py4j-0.10.9.9-src.zip \
+		--entrypoint python spark -m pytest -q -p no:cacheprovider
 
 clinic-seed: check-data ## Seed clinic-db with the SYNTHETIC records (fixed seed; nothing written when unchanged)
 	$(COMPOSE) run --rm --no-deps clinic-seed --dataset $(DATASET)
