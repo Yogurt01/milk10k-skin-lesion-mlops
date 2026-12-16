@@ -50,3 +50,15 @@ def test_label_sets_match_the_diagnosis_map_codes():
 
     assert set(suites.HAM7) == set(batch_rules.HAM7)
     assert set(suites.MILK11) == set(batch_rules.MILK11)
+
+
+def test_gate_exit_code_is_zero_only_when_every_table_passes():
+    import run_checkpoint as gate
+
+    passed = {f"silver_{t}": [{"success": True}, {"success": True}] for t in gate.TABLES}
+    assert gate.exit_code(passed) == 0
+    for table in gate.TABLES:  # one failed expectation in any table, first or last, fails the gate
+        one_failed = {**passed, f"silver_{table}": [{"success": True}, {"success": False}]}
+        assert gate.exit_code(one_failed) == 1
+    assert gate.exit_code({k: v for k, v in passed.items() if k != "silver_image_stats"}) == 2  # a table missing
+    assert gate.exit_code({**passed, "silver_image_stats": []}) == 2  # a checkpoint without results

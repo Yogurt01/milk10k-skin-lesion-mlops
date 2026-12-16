@@ -20,6 +20,15 @@ from pathlib import Path
 sys.path.insert(0, "/opt/dataplatform/jobs")
 
 TABLES = ("isic_images", "clinic_observations", "image_clinical", "image_stats")
+PASSED, FAILED, ERROR = 0, 1, 2
+
+
+def exit_code(suites: dict[str, list[dict]]) -> int:
+    """The gate's contract (orchestration): 0 only when every checkpoint ran and every expectation passed;
+    1 when any expectation of any table failed; 2 when a table's checkpoint produced no results."""
+    if set(suites) != {f"silver_{t}" for t in TABLES} or any(not rows for rows in suites.values()):
+        return ERROR
+    return PASSED if all(r["success"] for rows in suites.values() for r in rows) else FAILED
 
 
 def frames(spark, namespace: str) -> dict:
@@ -132,7 +141,8 @@ def run(namespace: str, reports: Path) -> int:
             for validation_result in result.run_results.values():
                 rows += [describe(r) for r in validation_result.results]
             summary["suites"][suite.name] = rows
-        summary["success"] = all(r["success"] for rows in summary["suites"].values() for r in rows)
+        code = exit_code(summary["suites"])
+        summary["success"] = code == PASSED
 
         width = max(len(s) for s in summary["suites"])
         print(f"{'suite':<{width}}  expectations  failed")
@@ -161,7 +171,7 @@ def run(namespace: str, reports: Path) -> int:
                 }
             )
         )
-        return 0 if summary["success"] else 1
+        return code
     finally:
         spark.stop()
 
@@ -176,7 +186,7 @@ def main() -> int:
     except Exception:  # the checkpoint could not run: configuration or runtime error, not a data problem
         traceback.print_exc()
         print(json.dumps({"gx": args.namespace, "error": True}))
-        return 2
+        return ERROR
 
 
 if __name__ == "__main__":
