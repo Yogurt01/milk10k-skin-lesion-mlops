@@ -25,7 +25,7 @@ SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
 UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --no-emit-project --no-header -q
 TRINO_EXEC = $(COMPOSE) exec -T trino trino --catalog lake
 
-.PHONY: reports-dir silver clinic-seed clinic-reseed clinic-check lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
+.PHONY: reports-dir gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -128,3 +128,11 @@ reports-dir: ## Create DP_REPORTS_DIR (outside the repo) and let the job contain
 	test -n "$$dir" || { echo "set DP_REPORTS_DIR in dataplatform/.env (see .env.example)" >&2; exit 1; }; \
 	mkdir -p "$$dir" && setfacl -m u:$(JOB_UID):rwx,d:u:$(JOB_UID):rwx,d:u:$$(id -u):rwx "$$dir" \
 		&& echo "reports folder ready (job user uid $(JOB_UID) may write)"
+
+image-stats: ## Compute image statistics for new silver images (MinIO objects, 4 local cores); nothing when unchanged
+	$(SPARK_RUN) --master 'local[4]' /opt/dataplatform/jobs/image_stats.py
+
+gold: ## Build the gold feature tables (versioned, insert-only; nothing written when features are unchanged)
+	$(SPARK_RUN) /opt/dataplatform/jobs/gold.py
+
+batch: silver image-stats gold ## Silver, image statistics, then gold (clinic-db seeded, batch profile up)
