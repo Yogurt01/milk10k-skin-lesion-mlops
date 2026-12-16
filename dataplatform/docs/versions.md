@@ -1,0 +1,47 @@
+# Pinned versions (lake stage)
+
+Checked on 2026-12-16 against the registries and release pages below. Images are pinned by **index digest** (multi-arch manifest list), so the same reference works on amd64 and arm64; the amd64 manifest digest is listed for checking with `docker inspect`. Jars are pinned by version and checksum.
+
+## Container images
+
+| Component | Version | Pinned reference | Source |
+|---|---|---|---|
+| MinIO server | `RELEASE.2026-12-14T00-10-59Z` (from `minio --version`; image built 2026-12-15) | `cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c` (amd64 `sha256:a27aa0c25e345469d280f6d9019d4ec9391542584b97ea3ef75ea1a25a8b5e64`) | <https://images.chainguard.dev/directory/image/minio/versions> (tag `latest`) |
+| MinIO client (bucket init) | not stamped: `mc --version` prints `DEVELOPMENT.GOGET`; image built 2026-12-15 | `cgr.dev/chainguard/minio-client@sha256:22eb4134f7aeea47620be87eb369e39734a19aa4bd7914d58391e70c7b483dd0` (amd64 `sha256:533e1779571ac2dcae80e7a758ede7ed2a8876b2e30ee65da6270c5c2c9d38a7`) | <https://images.chainguard.dev/directory/image/minio-client/versions> (tag `latest`) |
+| Trino | 484 (latest stable; released 2026-10-16, image 2026-11-30; Java 25 in the image) | `trinodb/trino@sha256:0d22d9d4333a49dbb3194118d9a14e6726ed90f7eb76afdfe883df90a8b6ece1` (tag `484`; amd64 `sha256:53ae4217c7cf8447d620ac5d84c3d1f5b1f60677d1fd369ee5b6572fb08bceae`) | <https://github.com/trinodb/trino/releases/tag/484>, <https://hub.docker.com/r/trinodb/trino/tags> |
+| Spark (base of the job image) | 4.1.4, Scala 2.13, Java 17 (17.0.21), Python 3, Ubuntu 22.04 | `spark@sha256:040e86d283e691901993de44750ba6a37226272f6c551700b4e6a7389959e52f` (tag `4.1.4-scala2.13-java17-python3-ubuntu`; amd64 `sha256:c2a5af8e5bf90d2093a057dd6712eaa11884aa47e8544987cff7d92fd885b36a`) | <https://hub.docker.com/_/spark> (Docker Official Image), <https://dlcdn.apache.org/spark/> |
+| PostgreSQL (Iceberg JDBC catalog) | 18.7 on Alpine 3.25 | `postgres@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d` (tag `18.7-alpine3.25`) | <https://hub.docker.com/_/postgres> (Docker Official Image) |
+
+Digests were read with `docker buildx imagetools inspect <image>:<tag>`; image users with `docker buildx imagetools inspect --format '{{json .Image}}'`: MinIO and mc run as UID `65532`, Trino as `trino`, Spark as `spark`. No Bitnami images.
+
+## Jars (added to the Spark job image)
+
+| Jar | Version | Bytes | Published checksum (Maven Central) | Source |
+|---|---|---:|---|---|
+| `iceberg-spark-runtime-4.1_2.13` | 1.12.0 | 48,309,426 | sha512 `ac1e2cb00970309f0c6bf241fabf334aef373c1f3e3b443181d429d5f2c0903ace47df9cfc1d55c95807a096cf405ae0a8868831b9e9eb5696dfdb6380587f38` | <https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-spark-runtime-4.1_2.13/1.12.0/> |
+| `iceberg-aws-bundle` (S3FileIO and the AWS SDK v2) | 1.12.0 | 69,034,612 | sha512 `b01456f80142c8837004e31329a0f40db8a9d44917a4a694cb7d8d6d3a68cb20c61e6f7788fa1bdcb95c0edf724322b49667d6f9ef60fc9cc46da5c24ce5c7de` | <https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-aws-bundle/1.12.0/> |
+| `postgresql` (JDBC driver) | 42.7.15 | 1,223,422 | sha1 `b914f940d45e3a661e9faab38b0091f432b65c27` (Maven publishes no sha256/sha512 for it; the sha256 is computed and pinned when the image is built) | <https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.15/> |
+
+Trino needs no extra jar: Trino 484 bundles Iceberg **1.12.0** (`dep.iceberg.version` in its `pom.xml` at tag 484, <https://github.com/trinodb/trino/blob/484/pom.xml>) and the PostgreSQL driver (runtime dependency of `plugin/trino-iceberg`). Both engines therefore use the same Iceberg library version.
+
+## Why these versions
+
+- **Trino 484, not 483:** 484 is the newest GitHub release (2026-10-16) and Docker tag. Note: Maven Central lists `trino-server` only up to 476 (Trino stopped publishing it there), so the GitHub release list and Docker Hub are the sources of truth.
+- **Iceberg 1.12.0:** newest release (2026-09-30, <https://github.com/apache/iceberg/releases/tag/apache-iceberg-1.12.0>); 1.11.0 is the previous one.
+- **Spark 4.1.4, not 4.2 or 4.3:** Spark 4.3.0 and 4.2.1 exist, but Iceberg 1.12.0 publishes Spark runtimes only for 3.5, 4.0 and 4.1 (Maven Central returns 404 for `iceberg-spark-runtime-4.2_2.13` and `-4.3_2.13`; <https://iceberg.apache.org/multi-engine-support/> lists 4.1 as maintained since 1.11.0). 4.1.4 is the newest 4.1 patch release. Java 17 rather than 21: it is the default variant of the official 4.1.4 image.
+- **PostgreSQL 18.7, not 19.0:** 19.0 is also published (`postgres:19.0-alpine3.25@sha256:c11abae8b93955fd349fc6aa13cb13b950b8dd7a9317ed11d48f87446a2e641b`). The catalog holds a few rows; the mature 18.x line is the safer pick. Open for the owner to change.
+- **MinIO from Chainguard (D7):** only `latest` and `latest-dev` are free; every dated tag needs a subscription, so the digest of today's `latest` is pinned. The server image is not shell-less: it contains `bash`, coreutils and `mc`. The client image `minio-client:latest` has no shell (checked: `docker run --entrypoint /bin/sh` fails).
+
+## Chainguard free tier and digests (spec Q5, still partly unverified)
+
+Read on 2026-12-16:
+
+- Pulling by digest is the documented way to pin a build: "A digest identifies one build and keeps identifying that same build even after the tag that pointed to it has moved on" (<https://www.chainguard.dev/docs/chainguard/containers/troubleshooting/container-version-troubleshooting.md>). A pinned digest "stops receiving patches" (same page).
+- **Not found:** any retention promise for old digests of free images. Free containers "are limited to the latest build of a given image" (container categories page, <https://www.chainguard.dev/docs/chainguard/containers/concepts/container-categories>, read through a summary, not verbatim). Risk: a pinned digest may stop being pullable; mitigation below.
+- **Mirroring:** the Starter (self-serve) plan says "The self-serve plans' terms don't allow mirroring Chainguard images into a repository manager, such as JFrog Artifactory" (<https://www.chainguard.dev/docs/chainguard/containers/reference/starter.md>). Nothing found for anonymous free pulls copied to Google Artifact Registry. Working assumption for S5: pull from `cgr.dev` directly, do not mirror.
+- **Rate limits:** unauthenticated access is "subject to applicable rate limits and usage restrictions", no numbers given (<https://www.chainguard.dev/legal/terms-of-use>, section 5.1).
+- Mitigation: the digest is recorded here and in the Compose file; the image stays in the local Docker cache. If a pull by digest fails later, re-pin to the then-current `latest` digest, record the change here, and re-run the lake checks.
+
+## Local tooling at the time of pinning
+
+Docker Engine 29.10.2, Docker Compose v5.8.1.
