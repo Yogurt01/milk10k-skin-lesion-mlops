@@ -25,7 +25,7 @@ SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
 UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --no-emit-project --no-header -q
 TRINO_EXEC = $(COMPOSE) exec -T trino trino --catalog lake
 
-.PHONY: reports-dir gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
+.PHONY: reports-dir catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -136,3 +136,8 @@ gold: ## Build the gold feature tables (versioned, insert-only; nothing written 
 	$(SPARK_RUN) /opt/dataplatform/jobs/gold.py
 
 batch: silver image-stats gold ## Silver, image statistics, then gold (clinic-db seeded, batch profile up)
+
+catalyst: reports-dir ## Compare join plans and timings with and without broadcast; writes docs/catalyst-joins.md
+	$(SPARK_RUN) --driver-memory 2g /opt/dataplatform/jobs/catalyst_joins.py
+	@dir=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env); cp "$$dir/catalyst-joins.md" docs/catalyst-joins.md \
+		&& echo "copied to docs/catalyst-joins.md"
