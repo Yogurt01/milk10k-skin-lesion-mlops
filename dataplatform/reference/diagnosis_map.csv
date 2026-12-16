@@ -1,0 +1,9 @@
+map_version,diagnosis_1,diagnosis_2,diagnosis_3,diagnosis_ham7,diagnosis_milk11,rationale
+1,Benign,Benign melanocytic proliferations,Nevus,nv,NV,Melanocytic nevus: HAM10000 class nv; MILK10k class NV.
+1,Malignant,Malignant melanocytic proliferations (Melanoma),"Melanoma, NOS",mel,MEL,Melanoma: HAM10000 class mel; MILK10k class MEL.
+1,Benign,Benign epidermal proliferations,Pigmented benign keratosis,bkl,BKL,"HAM10000 bkl groups solar lentigo, seborrheic keratosis and lichen-planus-like keratosis, labelled pigmented benign keratosis by ISIC; MILK10k class BKL."
+1,Malignant,Malignant adnexal epithelial proliferations - Follicular,Basal cell carcinoma,bcc,BCC,Basal cell carcinoma: HAM10000 class bcc; MILK10k class BCC.
+1,Malignant,Malignant epidermal proliferations,"Squamous cell carcinoma, NOS",akiec,AKIEC,"HAM10000 groups Bowen's disease (intraepidermal carcinoma) with actinic keratosis as akiec; these 197 images are that group, so AKIEC rather than SCCKA (owner decision 2026-12-17). The ISIC text stays in diagnosis_3."
+1,Benign,Benign soft tissue proliferations - Vascular,,vasc,VASC,"HAM10000 vasc (angiomas, angiokeratomas, pyogenic granulomas, haemorrhage); ISIC gives no diagnosis_3 for these images, so the row matches on diagnosis_2 with an empty diagnosis_3; MILK10k class VASC."
+1,Indeterminate,Indeterminate epidermal proliferations,Solar or actinic keratosis,akiec,AKIEC,Actinic (solar) keratosis: HAM10000 akiec; MILK10k AKIEC (actinic keratosis / intraepidermal carcinoma).
+1,Benign,Benign soft tissue proliferations - Fibro-histiocytic,Dermatofibroma,df,DF,Dermatofibroma: HAM10000 class df; MILK10k class DF.

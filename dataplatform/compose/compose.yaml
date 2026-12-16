@@ -4,13 +4,15 @@
 # (plan in ../docs/ports.md). Credentials come from dataplatform/.env only; `make up PROFILE=lake` checks them.
 name: milk10k-data
 
+x-postgres-image: &postgres-image postgres@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+x-job-image: &job-image milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12
 x-minio-image: &minio-image cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c
 
 services:
   # ---------------------------------------------------------------- lake: object storage, table catalog, SQL
   minio:
     image: *minio-image
-    profiles: [lake]
+    profiles: [lake, batch]
     user: "65532:65532"
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
@@ -42,7 +44,7 @@ services:
 
   minio-init:
     image: *minio-image
-    profiles: [lake]
+    profiles: [lake, batch]
     user: "65532:65532"
     entrypoint: ["bash", "/init/init.sh"]
     environment:
@@ -58,8 +60,8 @@ services:
     restart: "no"
 
   catalog-db:
-    image: postgres@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
-    profiles: [lake]
+    image: *postgres-image
+    profiles: [lake, batch]
     command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
     environment:
       POSTGRES_DB: iceberg_catalog
@@ -80,7 +82,7 @@ services:
 
   trino:
     image: trinodb/trino@sha256:0d22d9d4333a49dbb3194118d9a14e6726ed90f7eb76afdfe883df90a8b6ece1
-    profiles: [lake]
+    profiles: [lake, batch]
     environment:
       CATALOG_DB_USER: ${CATALOG_DB_USER:-}
       CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-}
@@ -113,7 +115,7 @@ services:
   spark:
     build:
       context: ../spark
-    image: milk10k-data/spark:4.1.4-iceberg1.12.0
+    image: *job-image
     profiles: [lake-jobs]
     environment:
       CATALOG_DB_USER: ${CATALOG_DB_USER:-}
@@ -122,17 +124,72 @@ services:
       AWS_SECRET_ACCESS_KEY: ${LAKE_S3_SECRET_KEY:-}
       AWS_REGION: us-east-1
       S3_ENDPOINT: http://minio:9000
+      # read-only clinic-db account (JDBC reads); the owner account is never given to Spark
+      CLINIC_READER_USER: ${CLINIC_READER_USER:-}
+      CLINIC_READER_PASSWORD: ${CLINIC_READER_PASSWORD:-}
     volumes:
       - ../spark/jobs:/opt/dataplatform/jobs:ro
       - ../ingest:/opt/dataplatform/ingest:ro
+      - ../reference:/opt/dataplatform/reference:ro
+      - ../quality:/opt/dataplatform/quality:ro
+      - type: bind
+        source: ${DP_REPORTS_DIR:-./dp-reports-dir-not-set}
+        target: /reports
+        bind:
+          create_host_path: false
       - type: bind
         source: ${DP_DATA_DIR:-./dp-data-dir-not-set}
         target: /source
         read_only: true
         bind:
           create_host_path: false
-    mem_limit: 2g
+    mem_limit: 3g
+
+  # ---------------------------------------------------------------- batch: synthetic OLTP source
+  # SYNTHETIC outpatient records keyed to real ISIC ids (docs/batch-design.md, section 2). The stream stage adds
+  # the continuous writer and logical replication; wal_level stays at the default here.
+  clinic-db:
+    image: *postgres-image
+    profiles: [batch, stream]
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
+    environment:
+      POSTGRES_DB: clinic
+      POSTGRES_USER: ${CLINIC_DB_USER:-}
+      POSTGRES_PASSWORD: ${CLINIC_DB_PASSWORD:-}
+      # read by initdb/02-reader-role.sh (psql \getenv) to create the read-only role
+      CLINIC_READER_USER: ${CLINIC_READER_USER:-}
+      CLINIC_READER_PASSWORD: ${CLINIC_READER_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${CLINIC_DB_PORT:-18010}:5432"
+    volumes:
+      - clinic-db-data:/var/lib/postgresql
+      - ../clinic-db/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d clinic"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+    restart: unless-stopped
+
+  # One-shot seed of clinic-db (owner account), on the job image; never started by `make up`.
+  clinic-seed:
+    image: *job-image
+    profiles: [batch-jobs]
+    entrypoint: ["python3", "/opt/dataplatform/clinic/seed.py"]
+    environment:
+      CLINIC_DB_USER: ${CLINIC_DB_USER:-}
+      CLINIC_DB_PASSWORD: ${CLINIC_DB_PASSWORD:-}
+    volumes:
+      - ../clinic:/opt/dataplatform/clinic:ro
+      - type: bind
+        source: ${DP_DATA_DIR:-./dp-data-dir-not-set}
+        target: /source
+        read_only: true
+        bind:
+          create_host_path: false
 
 volumes:
   minio-data:
   catalog-db-data:
+  clinic-db-data:

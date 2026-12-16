@@ -14,6 +14,7 @@ none, nothing is written and no snapshot is created. Changed rows are updated (i
 
 Usage (in the Spark job image, through `make -C dataplatform ingest`):
     spark-submit bronze_isic.py --dataset isic2018_task3_train [--source-root /source] [--ingest-dir ...]
+        [--namespace lake.bronze]   (another namespace only for tests: bronze_change_test.py)
 """
 
 from __future__ import annotations
@@ -21,11 +22,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
+from lake_merge import record_hash, upsert
 from lake_session import lake_session
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -39,8 +42,6 @@ MANIFEST_FILE = "manifest.csv"
 META_JSON = "manifest.meta.json"
 METADATA_FILE = "isic_metadata_collection66.csv"
 KEYS = ["dataset_id", "isic_id"]
-SEPARATOR = "\x1f"  # unit separator: cannot occur in the CSV values
-NULL_MARK = "\x00"
 
 TABLE_PROPERTIES = "TBLPROPERTIES ('format-version' = '2', 'write.parquet.compression-codec' = 'zstd')"
 
@@ -138,11 +139,6 @@ def _string_field(name: str) -> dict:
     return {"name": name, "type": "string", "nullable": True, "metadata": {}}
 
 
-def record_hash(columns: list[str]):
-    parts = [F.coalesce(F.col(c).cast("string"), F.lit(NULL_MARK)) for c in columns]
-    return F.sha2(F.concat_ws(SEPARATOR, *parts), 256)
-
-
 def with_target_schema(spark: SparkSession, frame: DataFrame, table: str) -> DataFrame:
     """Re-create the frame with the table's column order and nullability; a NULL in a required column fails here."""
     schema = spark.table(table).schema
@@ -157,53 +153,17 @@ def check_unique_keys(frame: DataFrame, name: str) -> None:
         raise SystemExit(f"{name}: {rows - distinct} duplicate (dataset_id, isic_id) keys in the source")
 
 
-def snapshot_ids(spark: SparkSession, table: str) -> list[int]:
-    rows = spark.sql(f"SELECT snapshot_id FROM {table}.snapshots ORDER BY committed_at").collect()
-    return [row.snapshot_id for row in rows]
-
-
-def upsert(spark: SparkSession, table: str, source: DataFrame, run_id: str) -> dict:
-    """Merge the rows that are new or changed; write nothing when there are none."""
-    before = snapshot_ids(spark, table)
-    target = spark.table(table).select(*KEYS, "record_hash")
-    # localCheckpoint cuts the lineage to the target table: Spark 4.1 cannot plan a MERGE whose source still
-    # references the target ("No plan for TableReference"), and the delta must not change while it is merged.
-    delta = source.join(target, on=[*KEYS, "record_hash"], how="left_anti").localCheckpoint(eager=True)
-    changed = delta.join(target.select(*KEYS), on=KEYS, how="left_semi").count()
-    total_delta = delta.count()
-    inserted = total_delta - changed
-    if total_delta:
-        view = f"bronze_delta_{run_id.replace('-', '')}"
-        delta.createOrReplaceTempView(view)
-        assignments = ", ".join(f"t.{c} = s.{c}" for c in source.columns if c != "ingested_at")
-        spark.sql(
-            f"MERGE INTO {table} t USING {view} s "
-            "ON t.dataset_id = s.dataset_id AND t.isic_id = s.isic_id "
-            f"WHEN MATCHED THEN UPDATE SET {assignments} "
-            "WHEN NOT MATCHED THEN INSERT *"
-        )
-    after = snapshot_ids(spark, table)
-    return {
-        "table": table,
-        "source_rows": source.count(),
-        "inserted": inserted,
-        "updated": changed,
-        "unchanged": source.count() - total_delta,
-        "merge": "written" if total_delta else "skipped (no new or changed rows)",
-        "table_rows": spark.table(table).count(),
-        "snapshots_before": len(before),
-        "snapshots_after": len(after),
-        "current_snapshot_before": before[-1] if before else None,
-        "current_snapshot_after": after[-1] if after else None,
-    }
-
-
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--dataset", required=True, help="dataset_id = folder name under the source root")
     parser.add_argument("--source-root", type=Path, default=Path("/source"))
     parser.add_argument("--ingest-dir", type=Path, default=Path("/opt/dataplatform/ingest"))
+    parser.add_argument("--namespace", default=NAMESPACE, help="Iceberg namespace (lake.<name>); tests only")
     args = parser.parse_args()
+    if not re.fullmatch(r"lake\.[a-z][a-z0-9_]*", args.namespace):
+        raise SystemExit(f"--namespace must look like lake.<name>, got {args.namespace!r}")
+    images_table = IMAGES.replace(NAMESPACE, args.namespace, 1)
+    metadata_table = METADATA.replace(NAMESPACE, args.namespace, 1)
 
     sys.path.insert(0, str(args.ingest_dir))
     from releases import release_for  # standard library only; dataset_releases.csv sits next to it
@@ -215,12 +175,12 @@ def main() -> int:
         raise SystemExit(f"{META_JSON} names {meta['source_dataset']!r}, the release file {release.source_dataset!r}")
 
     run_id = str(uuid.uuid4())
-    run_at = datetime.now(timezone.utc).replace(microsecond=0)  # noqa: UP017 (the job image runs Python 3.10)
+    run_at = datetime.now(UTC).replace(microsecond=0)
     spark = lake_session("bronze-isic")
     try:
-        spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {NAMESPACE}")
-        spark.sql(IMAGES_DDL)
-        spark.sql(METADATA_DDL)
+        spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {args.namespace}")
+        spark.sql(IMAGES_DDL.replace(IMAGES, images_table, 1))
+        spark.sql(METADATA_DDL.replace(METADATA, metadata_table, 1))
 
         def convention(frame: DataFrame, source_file: str, hashed: list[str]) -> DataFrame:
             frame = frame.withColumn("dataset_id", F.lit(args.dataset)).withColumn(
@@ -256,7 +216,7 @@ def main() -> int:
             "attribution",
         )
         images = convention(images, MANIFEST_FILE, [*images.columns, "dataset_id", "event_timestamp"])
-        images = with_target_schema(spark, images, IMAGES)
+        images = with_target_schema(spark, images, images_table)
 
         # metadata, from the ISIC metadata CSV (typed; a value that does not convert stops the job)
         raw_meta = read_csv_as_strings(spark, package / METADATA_FILE)
@@ -281,12 +241,12 @@ def main() -> int:
             ]
         )
         metadata = convention(metadata, METADATA_FILE, [*metadata.columns, "dataset_id", "event_timestamp"])
-        metadata = with_target_schema(spark, metadata, METADATA)
+        metadata = with_target_schema(spark, metadata, metadata_table)
 
         results = []
-        for table, frame in ((IMAGES, images), (METADATA, metadata)):
+        for table, frame in ((images_table, images), (metadata_table, metadata)):
             check_unique_keys(frame, table)
-            results.append(upsert(spark, table, frame, run_id))
+            results.append(upsert(spark, table, frame, KEYS, run_id))
 
         manifest_rows = manifest.count()
         summary = {
@@ -297,7 +257,9 @@ def main() -> int:
             "tables": results,
         }
         print(json.dumps(summary, indent=2, default=str))
-        dataset_rows = [spark.table(t).filter(F.col("dataset_id") == args.dataset).count() for t in (IMAGES, METADATA)]
+        dataset_rows = [
+            spark.table(t).filter(F.col("dataset_id") == args.dataset).count() for t in (images_table, metadata_table)
+        ]
         if any(rows != manifest_rows for rows in dataset_rows):
             print(f"bronze rows {dataset_rows} differ from the manifest ({manifest_rows})", file=sys.stderr)
             return 1

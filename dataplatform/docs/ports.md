@@ -31,13 +31,14 @@ This table is a plan, amended as services are added. Checked for S1 on 2026-12-1
 
 | Host port | Container port | Service | Stage |
 |---:|---:|---|---|
-| 18010 | 5432 | clinic-db (PostgreSQL, OLTP source) | S2 / S3 |
+| 18010 | 5432 | clinic-db (PostgreSQL, OLTP source; checked 2026-12-17) | S2 / S3 |
 | 18110 | 9000 | MinIO S3 API | S1 |
 | 18111 | 9001 | MinIO console | S1 |
 | 18112 | 5432 | Iceberg catalog (PostgreSQL) | S1 |
 | 18113 | 8080 | Trino | S1 |
 | 18210 | 8080 | Spark master UI | S2 |
 | 18211 | 7077 | Spark master | S2 |
+| 18212 | - | GX Data Docs (host static server on demand, `make gx-docs`, `GX_DOCS_PORT`) | S2 |
 | 18310 | 9092 | Kafka (host listener) | S3 |
 | 18311 | 8080 | Kafka UI | S3 |
 | 18312 | 8081 | Schema Registry | S3 |

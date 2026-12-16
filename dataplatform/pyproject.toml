@@ -1,0 +1,34 @@
+# Phase 2 Python environment (uv project). Phase 1's serving/.venv is never used for phase 2.
+#   uv sync --project dataplatform          host environment in dataplatform/.venv (tests, editor)
+#   make -C dataplatform lock               re-lock and export spark/requirements.txt (hashed) for the job image
+#   make -C dataplatform check-lock         fail when spark/requirements.txt differs from the lock
+# Versions and reasons: docs/versions.md. No [tool.ruff] section: the repository's root settings apply.
+[project]
+name = "milk10k-dataplatform"
+version = "0.1.0"
+description = "Phase 2 data platform jobs (Spark job image and host-side tests)"
+requires-python = "==3.12.*"   # same minor as the job image's Python and phase 1
+dependencies = [
+    "boto3==1.45.1",
+    "great-expectations==1.25.0",
+    "pillow==13.0.0",
+    # numpy, pandas and pyarrow are kept at releases from the time of Spark 4.1 (pandas 3 is not used).
+    "numpy==2.3.5",
+    "pandas==2.3.3",
+    "pyarrow==22.0.0",
+    "psycopg[binary]==3.3.10",
+]
+
+[dependency-groups]
+# PySpark ships inside the Spark image (/opt/spark/python); the PyPI wheel of the same version is for the host only.
+spark = ["pyspark==4.1.4"]
+# test: also exported into the job image (make test-image runs the same tests there, plus the Spark ones).
+test = ["pytest==9.2.0"]
+dev = [{ include-group = "test" }, "ruff==0.17.4"]
+
+[tool.uv]
+package = false
+default-groups = ["dev", "test", "spark"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
