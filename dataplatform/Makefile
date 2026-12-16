@@ -15,6 +15,7 @@ COMPOSE = docker compose -p $(PROJECT) -f compose/compose.yaml $(ENV_FILE)
 
 # Variables that must be set (non-empty) in .env before a profile starts. Values are never printed.
 REQUIRED_lake := MINIO_ROOT_USER MINIO_ROOT_PASSWORD LAKE_S3_ACCESS_KEY LAKE_S3_SECRET_KEY CATALOG_DB_USER CATALOG_DB_PASSWORD
+REQUIRED_batch := $(REQUIRED_lake) CLINIC_DB_USER CLINIC_DB_PASSWORD CLINIC_READER_USER CLINIC_READER_PASSWORD DP_REPORTS_DIR
 
 # Package folder under DP_DATA_DIR to ingest (its dataset_id; must have a row in ingest/dataset_releases.csv).
 DATASET ?= isic2018_task3_train
@@ -24,7 +25,7 @@ SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
 UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --no-emit-project --no-header -q
 TRINO_EXEC = $(COMPOSE) exec -T trino trino --catalog lake
 
-.PHONY: lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
+.PHONY: reports-dir silver clinic-seed clinic-reseed clinic-check lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -102,3 +103,28 @@ check-lock: ## Fail when uv.lock is stale or spark/requirements.txt differs from
 
 test: ## Host tests of the phase 2 code (uv environment dataplatform/.venv)
 	uv run --project . pytest -q
+
+clinic-seed: check-data ## Seed clinic-db with the SYNTHETIC records (fixed seed; nothing written when unchanged)
+	$(COMPOSE) run --rm --no-deps clinic-seed --dataset $(DATASET)
+
+clinic-reseed: check-data ## Reload clinic-db from the seed even when unchanged (reproducibility check)
+	$(COMPOSE) run --rm --no-deps clinic-seed --dataset $(DATASET) --force
+
+clinic-check: ## Row counts and table checksums of clinic-db; prove the Spark account is read-only
+	$(COMPOSE) run --rm --no-deps clinic-seed --check
+	@$(COMPOSE) exec -T clinic-db sh -c 'PGPASSWORD="$$CLINIC_READER_PASSWORD" psql -h 127.0.0.1 -U "$$CLINIC_READER_USER" -d clinic -qAt \
+		-c "SELECT '"'"'read-only account: '"'"' || count(*) || '"'"' patients readable'"'"' FROM clinic.patients" \
+		-c "INSERT INTO clinic.patients (patient_id, fitzpatrick_skin_type) VALUES ('"'"'PT_999999'"'"', 1)" 2>&1' \
+		| sed 's/^ERROR: */write refused: /'
+
+silver: reports-dir ## Build the silver tables from bronze and clinic-db (JDBC); prints dedup and reconciliation counts
+	$(SPARK_RUN) /opt/dataplatform/jobs/silver.py
+
+# The job containers run as uid 185 (user spark of the Spark image): an ACL gives that user (and, by default ACL, the
+# host user) write access to DP_REPORTS_DIR without opening it to everyone. The path is never printed.
+JOB_UID := 185
+reports-dir: ## Create DP_REPORTS_DIR (outside the repo) and let the job containers write to it
+	@dir=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env 2>/dev/null); \
+	test -n "$$dir" || { echo "set DP_REPORTS_DIR in dataplatform/.env (see .env.example)" >&2; exit 1; }; \
+	mkdir -p "$$dir" && setfacl -m u:$(JOB_UID):rwx,d:u:$(JOB_UID):rwx,d:u:$$(id -u):rwx "$$dir" \
+		&& echo "reports folder ready (job user uid $(JOB_UID) may write)"

@@ -26,6 +26,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from lake_merge import record_hash, upsert
 from lake_session import lake_session
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
@@ -39,8 +40,6 @@ MANIFEST_FILE = "manifest.csv"
 META_JSON = "manifest.meta.json"
 METADATA_FILE = "isic_metadata_collection66.csv"
 KEYS = ["dataset_id", "isic_id"]
-SEPARATOR = "\x1f"  # unit separator: cannot occur in the CSV values
-NULL_MARK = "\x00"
 
 TABLE_PROPERTIES = "TBLPROPERTIES ('format-version' = '2', 'write.parquet.compression-codec' = 'zstd')"
 
@@ -138,11 +137,6 @@ def _string_field(name: str) -> dict:
     return {"name": name, "type": "string", "nullable": True, "metadata": {}}
 
 
-def record_hash(columns: list[str]):
-    parts = [F.coalesce(F.col(c).cast("string"), F.lit(NULL_MARK)) for c in columns]
-    return F.sha2(F.concat_ws(SEPARATOR, *parts), 256)
-
-
 def with_target_schema(spark: SparkSession, frame: DataFrame, table: str) -> DataFrame:
     """Re-create the frame with the table's column order and nullability; a NULL in a required column fails here."""
     schema = spark.table(table).schema
@@ -155,47 +149,6 @@ def check_unique_keys(frame: DataFrame, name: str) -> None:
     distinct = frame.select(*KEYS).distinct().count()
     if rows != distinct:
         raise SystemExit(f"{name}: {rows - distinct} duplicate (dataset_id, isic_id) keys in the source")
-
-
-def snapshot_ids(spark: SparkSession, table: str) -> list[int]:
-    rows = spark.sql(f"SELECT snapshot_id FROM {table}.snapshots ORDER BY committed_at").collect()
-    return [row.snapshot_id for row in rows]
-
-
-def upsert(spark: SparkSession, table: str, source: DataFrame, run_id: str) -> dict:
-    """Merge the rows that are new or changed; write nothing when there are none."""
-    before = snapshot_ids(spark, table)
-    target = spark.table(table).select(*KEYS, "record_hash")
-    # localCheckpoint cuts the lineage to the target table: Spark 4.1 cannot plan a MERGE whose source still
-    # references the target ("No plan for TableReference"), and the delta must not change while it is merged.
-    delta = source.join(target, on=[*KEYS, "record_hash"], how="left_anti").localCheckpoint(eager=True)
-    changed = delta.join(target.select(*KEYS), on=KEYS, how="left_semi").count()
-    total_delta = delta.count()
-    inserted = total_delta - changed
-    if total_delta:
-        view = f"bronze_delta_{run_id.replace('-', '')}"
-        delta.createOrReplaceTempView(view)
-        assignments = ", ".join(f"t.{c} = s.{c}" for c in source.columns if c != "ingested_at")
-        spark.sql(
-            f"MERGE INTO {table} t USING {view} s "
-            "ON t.dataset_id = s.dataset_id AND t.isic_id = s.isic_id "
-            f"WHEN MATCHED THEN UPDATE SET {assignments} "
-            "WHEN NOT MATCHED THEN INSERT *"
-        )
-    after = snapshot_ids(spark, table)
-    return {
-        "table": table,
-        "source_rows": source.count(),
-        "inserted": inserted,
-        "updated": changed,
-        "unchanged": source.count() - total_delta,
-        "merge": "written" if total_delta else "skipped (no new or changed rows)",
-        "table_rows": spark.table(table).count(),
-        "snapshots_before": len(before),
-        "snapshots_after": len(after),
-        "current_snapshot_before": before[-1] if before else None,
-        "current_snapshot_after": after[-1] if after else None,
-    }
 
 
 def main() -> int:
@@ -286,7 +239,7 @@ def main() -> int:
         results = []
         for table, frame in ((IMAGES, images), (METADATA, metadata)):
             check_unique_keys(frame, table)
-            results.append(upsert(spark, table, frame, run_id))
+            results.append(upsert(spark, table, frame, KEYS, run_id))
 
         manifest_rows = manifest.count()
         summary = {
