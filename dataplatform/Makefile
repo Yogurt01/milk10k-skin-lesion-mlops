@@ -1,6 +1,8 @@
 # Phase 2 data platform tasks. Run from the repo root: make -C dataplatform up PROFILE=lake
 # Run `make -C dataplatform help` for the list. One stage stack runs at a time (see README.md).
 SHELL := /bin/bash
+# No "Entering/Leaving directory" lines: they print the absolute path of the checkout.
+MAKEFLAGS += --no-print-directory
 .DEFAULT_GOAL := help
 
 PROJECT := milk10k-data
