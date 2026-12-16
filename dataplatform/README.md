@@ -34,7 +34,7 @@ From the repository root:
 
 ```bash
 make -C dataplatform help                  # list the targets
-make -C dataplatform config                # validate the Compose file (starts nothing)
+make -C dataplatform config                # validate the Compose file (starts nothing, prints no secrets)
 make -C dataplatform up PROFILE=lake       # start the services of one profile
 make -C dataplatform status                # show the project's containers
 make -C dataplatform down PROFILE=lake     # stop and remove them (volumes are kept)
@@ -42,7 +42,7 @@ make -C dataplatform down PROFILE=lake     # stop and remove them (volumes are k
 
 All targets use the Compose project name `milk10k-data`, so they never touch the phase 1 stack (`milk10k`). `PROFILE` must be one of the names above. Settings come from `dataplatform/.env`, created from `dataplatform/.env.example`; host ports are in [docs/ports.md](docs/ports.md).
 
-No profile has services yet: they are added with their stage.
+Profile `lake` has its services (MinIO, the Iceberg catalog database, Trino; Spark jobs run on demand); the other profiles get theirs with their stage, and `up` starts nothing for them yet. Design: [docs/lake-design.md](docs/lake-design.md); versions: [docs/versions.md](docs/versions.md).
 
 ## Data
 

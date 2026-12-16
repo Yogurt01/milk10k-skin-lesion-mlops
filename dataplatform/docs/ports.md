@@ -27,7 +27,7 @@ These tools listen on the port below inside their container. Publishing them wit
 
 One block of 100 per stage: `18<stage digit><two digits>`. The host side is always a variable with this default (for example `${MINIO_API_PORT:-18110}`), so a clash can be fixed in `.env` without editing the Compose file.
 
-This table is a plan. It is checked against real services in stage S1 and amended as services are added.
+This table is a plan, amended as services are added. Checked for S1 on 2026-12-16: MinIO (18110, 18111), the Iceberg catalog database (18112) and Trino (18113) run on these ports (`docker compose ps`); the Spark job container publishes no port.
 
 | Host port | Container port | Service | Stage |
 |---:|---:|---|---|

@@ -1,8 +1,17 @@
 # Lake design: MinIO + Iceberg + Trino
 
-Status: **proposal for review** (2026-12-16). Nothing below is built yet. Versions and digests are in [versions.md](versions.md); host ports follow [ports.md](ports.md).
+Status: **approved by the owner with changes** (2026-12-16; the decisions are listed in section 0). Built step by step on branch `data-lake`. Versions and digests are in [versions.md](versions.md); host ports follow [ports.md](ports.md).
 
 Goal of the stage: a queryable lakehouse on the local sample (ISIC 2018 Task 3 training, 10,015 images): raw image objects in MinIO, bronze Iceberg tables for the image objects and the ISIC metadata, written by Spark, read by Trino, sharing one Iceberg JDBC catalog on PostgreSQL (D3).
+
+## 0. Owner decisions on the proposal (2026-12-16)
+
+1. `event_timestamp`: option A (dataset release time, UTC), read from the committed reference file `dataplatform/ingest/dataset_releases.csv`; no date in code (section 5).
+2. `bronze.isic_image_objects` is partitioned by `dataset_id` only; `bronze.isic_metadata` by `dataset_id` + `diagnosis_1`; the pruning evidence comes from `isic_metadata` (section 4).
+3. PostgreSQL 18.7 as pinned.
+4. Fallback order: JDBC catalog → Iceberg REST catalog (time-boxed, 2 h active) → Delta Lake + Hive Metastore (section 11).
+5. MinIO: `minio-init` creates a non-root user `lake` whose policy allows read/write on the buckets `raw` and `lakehouse` only; Trino and Spark use only that user; the root credentials are used only by `minio-init`. `minio-init` runs on the MinIO server image (same digest), which has `bash` and `mc` (section 1).
+6. The course-notes update is outside this stage.
 
 ```mermaid
 flowchart LR
@@ -31,9 +40,9 @@ flowchart LR
 | Service | Image | Runs | Host port (default, `.env` variable) | Volume | User |
 |---|---|---|---|---|---|
 | `minio` | Chainguard `minio` by digest | `server /data --console-address :9001` | 18110 → 9000 S3 API (`MINIO_API_PORT`), 18111 → 9001 console (`MINIO_CONSOLE_PORT`) | named `minio-data` → `/data` | 65532 (image default, also set explicitly) |
-| `minio-init` | Chainguard `minio-client` by digest | one-shot: `mb --ignore-existing lake/raw lake/lakehouse`, exits 0 | none | none | 65532 |
+| `minio-init` | Chainguard `minio` by digest (same as `minio`; it contains `bash` and `mc`) | one-shot script `dataplatform/minio/init.sh`: buckets `raw` and `lakehouse`, policy `lake-readwrite` (`dataplatform/minio/lake-policy.json`), user `lake` with that policy; re-runnable, exits 0 | none | none | 65532 |
 | `catalog-db` | `postgres` 18.7-alpine by digest | PostgreSQL, database `iceberg_catalog`; init script creates the catalog tables (schema V1) | 18112 → 5432 (`CATALOG_DB_PORT`) | named `catalog-db-data` | `postgres` (official entrypoint drops root) |
-| `trino` | `trinodb/trino` 484 by digest | single node (coordinator also schedules work) | 18113 → 8080 (`TRINO_PORT`) | config bind-mounted read-only from `dataplatform/trino/` | `trino` |
+| `trino` | `trinodb/trino` 484 by digest | single node (coordinator also schedules work) | 18113 → 8080 (`TRINO_PORT`) | config bind-mounted read-only from `dataplatform/trino/etc/` (catalog files in `etc/catalog/`) | `trino` |
 | `spark` | built from `dataplatform/spark/Dockerfile` (official Spark 4.1.4 by digest + 3 jars with pinned checksums + `boto3` pinned) | one-shot jobs only, `docker compose run --rm` from make targets | none (Spark UI not published) | `DP_DATA_DIR` read-only at `/source`; `dataplatform/ingest` and `dataplatform/spark/jobs` read-only | `spark` |
 
 - All host ports bind to `127.0.0.1`, as in phase 1.
@@ -41,7 +50,7 @@ flowchart LR
 - Start order: `minio` healthy → `minio-init` completed successfully; `catalog-db` healthy; `trino` starts after `catalog-db` is healthy and `minio-init` has completed.
 - Health checks: MinIO: the server image has `bash`, so the check is a `bash` `/dev/tcp` GET of `/minio/health/live` (no credentials, no extra binary). PostgreSQL: `pg_isready`. Trino: the image's `/usr/lib/trino/bin/health-check` script (to confirm in the build step).
 - **MinIO non-root volume:** the image ships `/data` with mode `0777` and `/data/.minio.sys` owned by `65532:65532` (checked with `docker export`). Docker copies the mount point's ownership, mode and content into an empty named volume on first use, so `minio-data` at `/data` is writable by UID 65532 without a root chown container. Proof in the build step: `docker inspect` (user, digest) and a write test (`mc mb`, upload). Fallback if it fails: a one-shot chown with the same pinned image run as root, documented.
-- Credentials: `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD`, `CATALOG_DB_USER`, `CATALOG_DB_PASSWORD` come from `dataplatform/.env` only (`.env.example` gets the names with empty values). Trino reads them with `${ENV:...}` in its catalog file; Spark jobs read them from the environment inside the container; `mc` gets its target as `MC_HOST_lake` built from the same variables. No secret appears on a command line.
+- Credentials: `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` (used only by `minio-init`), `LAKE_S3_ACCESS_KEY` (= `lake`), `LAKE_S3_SECRET_KEY` (the `lake` user, used by Trino, Spark and the upload script), `CATALOG_DB_USER`, `CATALOG_DB_PASSWORD` come from `dataplatform/.env` only (`.env.example` gets the names with empty values). Trino reads them with `${ENV:...}` in its catalog file; Spark jobs read them from the environment inside the container; `mc` gets its targets as `MC_HOST_<alias>` variables built inside the init script, and the `lake` secret is passed to `mc admin user add` on standard input. No secret appears on a command line.
 
 ## 2. Buckets and object keys
 
@@ -63,7 +72,7 @@ Both engines run the **same Iceberg library (1.12.0)**: Spark through `iceberg-s
 | JDBC schema version | `V1` (adds the `iceberg_type` column, views) | `jdbc.schema-version=V1` (Iceberg's default is V0) | `iceberg.jdbc-catalog.schema-version=V1` (Trino's default is V1) |
 | Database | `jdbc:postgresql://catalog-db:5432/iceberg_catalog` | `type=jdbc`, `uri=...`, `jdbc.user`, `jdbc.password` | `iceberg.catalog.type=jdbc`, `iceberg.jdbc-catalog.driver-class=org.postgresql.Driver`, `iceberg.jdbc-catalog.connection-url=...`, `iceberg.jdbc-catalog.connection-user`, `iceberg.jdbc-catalog.connection-password` |
 | Warehouse | `s3://lakehouse/warehouse` | `warehouse=s3://lakehouse/warehouse` | `iceberg.jdbc-catalog.default-warehouse-dir=s3://lakehouse/warehouse` |
-| S3 endpoint, path style | `http://minio:9000`, path-style on, region `us-east-1` | `io-impl=org.apache.iceberg.aws.s3.S3FileIO`, `s3.endpoint=http://minio:9000`, `s3.path-style-access=true`, `client.region=us-east-1`; keys from `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in the container environment (or `s3.access-key-id` / `s3.secret-access-key`) | `fs.s3.enabled=true` (legacy name `fs.native-s3.enabled`), `s3.endpoint=http://minio:9000`, `s3.path-style-access=true`, `s3.region=us-east-1`, `s3.aws-access-key`, `s3.aws-secret-key` |
+| S3 endpoint, path style | `http://minio:9000`, path-style on, region `us-east-1` | `io-impl=org.apache.iceberg.aws.s3.S3FileIO`, `s3.endpoint=http://minio:9000`, `s3.path-style-access=true`, `client.region=us-east-1`; keys of the `lake` user from `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` in the container environment (or `s3.access-key-id` / `s3.secret-access-key`); HTTP client: Iceberg 1.12.0 default `http-client.type=apache` (alternative `urlconnection`, to be set only if S3FileIO calls to MinIO fail) | `fs.s3.enabled=true` (legacy name `fs.native-s3.enabled`), `s3.endpoint=http://minio:9000`, `s3.path-style-access=true`, `s3.region=us-east-1`, `s3.aws-access-key`, `s3.aws-secret-key` |
 
 Other Spark settings: `spark.sql.extensions=org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions` (MERGE INTO, CALL procedures), `spark.sql.defaultCatalog=lake`, `spark.sql.session.timeZone=UTC`. Table format version: both default to Iceberg v2 (Iceberg `TableMetadata.DEFAULT_TABLE_FORMAT_VERSION = 2`; Trino `format_version` default 2); the bronze DDL sets `format-version=2` explicitly.
 
@@ -94,7 +103,7 @@ Namespace `lake.bronze`. Bronze keeps the source values; the only changes are em
 | `licence`, `licence_level`, `attribution` | string | per record (D13) |
 | convention columns | | section 5 |
 
-Partition spec: `identity(dataset_id), bucket(8, isic_id)`. On the sample this gives 8 partitions (one dataset); an equality filter on `isic_id` (the join key Feast and silver use) reads 1 of 8 files.
+Partition spec: `identity(dataset_id)` (owner decision 2). One partition on the sample; one per package once S7 adds packages.
 
 ### 4.2 `lake.bronze.isic_metadata` (one row per image, from `isic_metadata_collection66.csv`)
 
@@ -144,7 +153,7 @@ Archive data have no acquisition time (the metadata CSV and the ISIC API return 
 | Cost | A one-line, sourced entry per dataset; someone must look up the date for every new package (S7). Every row of a package has the same timestamp, so no time spread in bronze. | Nothing to look up. |
 | Risk | The chosen date is a convention (day precision; an earlier challenge release date may exist but is not citable here). | Silent leakage in point-in-time joins once data are reloaded. |
 
-Recommendation: **Option A**. A variant, if per-image dates are ever needed: the archive's per-image upload time, which the public API does not return today.
+Decision (owner, 2026-12-16): **Option A**. The release instants live in `dataplatform/ingest/dataset_releases.csv` (`dataset_id`, `release_timestamp` in ISO 8601 UTC, `source`), one row per package; the ingest reads `event_timestamp` from it and fails if the package has no row. Sample row: `isic2018_task3_train`, `2018-08-14T00:00:00Z`, Crossref record of doi 10.1038/sdata.2018.161. A variant, if per-image dates are ever needed: the archive's per-image upload time, which the public API does not return today.
 
 Time zone rule: all timestamps are stored as UTC instants (`timestamptz`); Spark sessions set `spark.sql.session.timeZone=UTC`; no `timestamp without time zone` columns in any layer. Bronze is not partitioned by time (one value per dataset); silver/gold tables fed by streams may use `day(event_timestamp)`.
 
@@ -179,7 +188,7 @@ If the measured peak passes 5 GB: lower Trino to `-Xmx1G` first, then stop Trino
 ```text
 dataplatform/trino/
 ├── etc/            config.properties, jvm.config, node.properties, log.properties
-├── catalog/        lake.properties (secrets as ${ENV:...})
+│   └── catalog/    lake.properties (secrets as ${ENV:...})
 └── queries/        01_images_per_dataset.sql, 02_diagnosis_distribution.sql, 03_licence_summary.sql
 ```
 
@@ -203,10 +212,25 @@ Run with the CLI inside the container (mounted read-only at `/opt/queries`), e.g
 
 | Risk | Mitigation | Trigger for the fallback |
 |---|---|---|
-| Spark and Trino do not see the same tables (catalog name, schema version, warehouse, S3 settings) | Same Iceberg 1.12.0 on both sides; the four settings of section 3 set explicitly; catalog tables created by the init script | Step 1, still Iceberg: if P2-LAKE-02 is not proven after **3 h of active work** on it, propose an Iceberg REST catalog backed by the same PostgreSQL (Trino recommends REST over JDBC); owner decides. Step 2, spec D3: if the REST catalog also fails within a further 2 h, or the owner rejects it, switch to **Delta Lake + Hive Metastore** (lab pattern) and record the decision. |
+| Spark and Trino do not see the same tables (catalog name, schema version, warehouse, S3 settings) | Same Iceberg 1.12.0 on both sides; the four settings of section 3 set explicitly; catalog tables created by the init script; if S3FileIO calls fail, set `http-client.type` explicitly before any fallback | Fallback order (owner decision 4): **JDBC catalog** → **Iceberg REST catalog** → **Delta Lake + Hive Metastore** (spec D3). Leave JDBC when **3 h of active work** on P2-LAKE-02 pass without both engines seeing each other's tables. The REST catalog (backed by the same PostgreSQL) is time-boxed to **2 h active**; if it does not work by then, switch to Delta Lake + Hive Metastore. Each switch is recorded in the checklist's decision log. |
 | AWS SDK v2 default checksums / chunked encoding vs MinIO | Current MinIO release (2026-12) | Trino: `s3.chunked-encoding-enabled=false`; Iceberg: `s3.checksum-enabled` settings; only if uploads or commits fail |
 | Non-root MinIO cannot write its volume | Image mount point is `0777` (section 1) | One-shot chown container, documented |
 | Memory peak above 5 GB | Explicit heaps and container limits (section 8) | Lower Trino heap, then stop Trino during Spark jobs |
 | Chainguard digest no longer pullable (Q5) | Digest recorded; image kept in the local cache | Re-pin to the current `latest`, record in [versions.md](versions.md) |
-| `mc` image reports no version | Pinned by digest only | none |
 | Spark image download (~1 GB) | Logged as passive waiting | none |
+
+## 12. As built (B1, B2; 2026-12-16)
+
+What differs from, or adds to, the sections above:
+
+- **No `grep`, `sed` or `curl` in the MinIO server image** (it has `bash`, coreutils and `mc`). The health check and `init.sh` use bash pattern matching only. The first health check used `grep` and failed with exit 127; fixed.
+- **`mc admin user add` reads the secret from stdin** when it is not given as an argument: proven by the self-check in `init.sh` (the `lake` user lists both buckets right after creation).
+- **`lake` user limits (proven):** read, write and delete in `raw` and `lakehouse`; `mc mb lake/forbidden` → `Access Denied`; `mc admin info lake` → `Access Denied`; `mc ls lake` shows only the two buckets.
+- **Catalog tables:** created by `dataplatform/catalog-db/initdb/01-iceberg-jdbc-catalog-v1.sql` (DDL copied from Iceberg 1.12.0 `JdbcUtil`), owned by the catalog database user; both engines write rows with `catalog_name = lake` and `iceberg_type = TABLE`.
+- **S3FileIO HTTP client:** the Iceberg 1.12.0 default (`http-client.type=apache`) worked against MinIO on the first run; no override set.
+- **Trino table locations:** tables created by Trino get a random suffix (`iceberg.unique-table-location` default `true`), e.g. `warehouse/smoke/created_by_trino-<uuid>/`; Spark-created tables use `warehouse/<namespace>/<table>/`. Kept as default: bronze, silver and gold are written by Spark.
+- **Trino config:** `dataplatform/trino/etc/` replaces the image's whole `/etc/trino`. Removed from the image default: the 2 GB in-memory file-system cache (`cache-manager-memory.properties`) and the heap of 80% of container RAM; set `-Xmx1536M`, `query.max-memory(-per-node)=512MB`. Only catalog `lake` is loaded (no tpch, tpcds, memory, jmx).
+- **Spark logs:** the image ships `log4j2.properties` at WARN; job output stays readable.
+- **Smoke namespace:** `lake.smoke` (tables `created_by_spark`, `created_by_trino`) is kept as the target of `make -C dataplatform catalog-check`, which is re-runnable (tables replaced).
+- **`make config` validates only** (`config --quiet`): printing the model would show the credentials interpolated from `.env`.
+- **`make up` waits** (`up -d --wait`) until MinIO, catalog-db and Trino are healthy and `minio-init` has exited 0; `up` for a profile without services prints a message and starts nothing; `up PROFILE=lake` refuses to start while a required variable is empty in `.env` (names listed, values never printed).
