@@ -25,7 +25,7 @@ SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
 UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --no-emit-project --no-header -q
 TRINO_EXEC = $(COMPOSE) exec -T trino trino --catalog lake
 
-.PHONY: reports-dir catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
+.PHONY: reports-dir gx gx-fail gx-results gx-docs catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -141,3 +141,27 @@ catalyst: reports-dir ## Compare join plans and timings with and without broadca
 	$(SPARK_RUN) --driver-memory 2g /opt/dataplatform/jobs/catalyst_joins.py
 	@dir=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env); cp "$$dir/catalyst-joins.md" docs/catalyst-joins.md \
 		&& echo "copied to docs/catalyst-joins.md"
+
+GX_RUN = $(SPARK_RUN) /opt/dataplatform/quality/run_checkpoint.py
+gx: reports-dir ## Run the GX checkpoints on silver: exit 0 pass, 1 failed expectation, 2 error (Data Docs in DP_REPORTS_DIR)
+	$(GX_RUN) --namespace silver
+
+gx-fail: reports-dir ## Copy silver with known faults to lake.gx_faults, expect the checkpoint to fail (exit 1), drop it
+	$(SPARK_RUN) /opt/dataplatform/quality/inject_faults.py create
+	@status=0; $(GX_RUN) --namespace gx_faults || status=$$?; \
+	$(SPARK_RUN) /opt/dataplatform/quality/inject_faults.py drop; \
+	if [ $$status -eq 1 ]; then echo "gx-fail: the checkpoint failed as expected (exit 1)"; \
+	else echo "gx-fail: expected exit 1, got $$status" >&2; exit 1; fi
+
+gx-results: ## Write docs/gx-results.md from the last passing and failing GX runs (summaries in DP_REPORTS_DIR)
+	@dir=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env); \
+	(cat quality/gx-results-header.md "$$dir/gx/results-silver.md"; echo; cat "$$dir/gx/results-gx_faults.md") \
+		> docs/gx-results.md && echo "written: docs/gx-results.md"
+
+GX_DOCS_PORT ?= 18212
+gx-docs: ## Serve the GX Data Docs on http://127.0.0.1:18212 (host Python, Ctrl-C to stop); no file path in the URL
+	@dir=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env); \
+	echo "GX Data Docs: http://127.0.0.1:$(GX_DOCS_PORT)/index.html (Ctrl-C to stop)"; \
+	python3 -m http.server $(GX_DOCS_PORT) --bind 127.0.0.1 --directory "$$dir/gx/uncommitted/data_docs/local_site" \
+		2>&1 | grep --line-buffered -v '^Serving HTTP'
+

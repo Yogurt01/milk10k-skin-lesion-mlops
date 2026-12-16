@@ -38,6 +38,7 @@ This table is a plan, amended as services are added. Checked for S1 on 2026-12-1
 | 18113 | 8080 | Trino | S1 |
 | 18210 | 8080 | Spark master UI | S2 |
 | 18211 | 7077 | Spark master | S2 |
+| 18212 | - | GX Data Docs (host static server on demand, `make gx-docs`, `GX_DOCS_PORT`) | S2 |
 | 18310 | 9092 | Kafka (host listener) | S3 |
 | 18311 | 8080 | Kafka UI | S3 |
 | 18312 | 8081 | Schema Registry | S3 |
