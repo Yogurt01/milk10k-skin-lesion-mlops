@@ -23,7 +23,9 @@ When referencing this dataset in manuscripts and publications:
 
 The ISIC Archive API returns a licence and an attribution for every image (fields `copyright_license` and `attribution` of an image; `isic metadata download` writes them as CSV columns). The manifest keeps them per image with `licence_level = image`. If the archive returned no licence for an image, the dataset-level licence above is used and `licence_level = dataset`.
 
-For all 10,015 images of this package the archive returns `CC-BY-NC`, and the attribution text it returns differs from the citation required above. When the data are shown or published, use the citation above.
+For all 10,015 images of this package the archive returns `CC-BY-NC`, and the attribution text it returns ("MILK study team") differs from the citation the challenge page requires.
+
+**Decision:** wherever the data are shown or described (README, docs, the demo video), use the citation the challenge page requires (the HAM10000 and MSK lines above). The per-image attribution from the archive stays in the manifest unchanged, as the archive returned it.
 
 Sources:
 

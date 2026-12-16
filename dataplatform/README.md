@@ -60,3 +60,13 @@ python3 dataplatform/ingest/fetch_isic_sample.py
 ```
 
 The script is resumable and idempotent: it resumes an interrupted download, skips files whose sha256 already matches, and rewrites the manifest. It writes, under `$DP_DATA_DIR/isic2018_task3_train/`: the zip, `images/`, `manifest.csv` (object_key, bytes, sha256, source_dataset, source_package_url, licence, licence_level, attribution, isic_id, patient_id, lesion_id) and `manifest.meta.json` (package URL and sha256, metadata source). Unit tests: `serving/.venv/bin/python -m pytest dataplatform/tests`.
+
+## Data licence and attribution
+
+- The ISIC 2018 images are licensed CC-BY-NC: **non-commercial use only**.
+- The images are never redistributed and never committed to this repository.
+- Source: the ISIC Archive and the ISIC 2018 challenge (<https://challenge.isic-archive.com/data/>). Wherever the data are shown or described, cite them as the challenge page requires: HAM10000 Dataset: (c) ViDIR Group, Department of Dermatology, Medical University of Vienna; MSK Dataset: (c) Anonymous. Full text and references: [docs/isic2018-citation.md](docs/isic2018-citation.md).
+
+## Configuration
+
+Copy `dataplatform/.env.example` to `dataplatform/.env` and set the values. The example lists variable names only. `dataplatform/.env` is ignored by git; never commit it.
