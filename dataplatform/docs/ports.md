@@ -31,7 +31,7 @@ This table is a plan, amended as services are added. Checked for S1 on 2026-12-1
 
 | Host port | Container port | Service | Stage |
 |---:|---:|---|---|
-| 18010 | 5432 | clinic-db (PostgreSQL, OLTP source) | S2 / S3 |
+| 18010 | 5432 | clinic-db (PostgreSQL, OLTP source; checked 2026-12-17) | S2 / S3 |
 | 18110 | 9000 | MinIO S3 API | S1 |
 | 18111 | 9001 | MinIO console | S1 |
 | 18112 | 5432 | Iceberg catalog (PostgreSQL) | S1 |
