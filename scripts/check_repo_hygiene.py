@@ -25,7 +25,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 5 * 2**20
 IMAGE_EXT = {".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tif", ".tiff", ".webp", ".dcm"}
-IMAGE_DIRS = ("docs/images/", "training/results/figures/")
+IMAGE_DIRS = ("docs/images/", "training/results/figures/", "dataplatform/docs/images/")
 JPEG_NOTEBOOKS = ("training/notebooks/02_eda.ipynb", "training/notebooks/03_preprocessing_and_features.ipynb")
 FORBIDDEN = [  # (glob on the repo-relative path or the file name, reason)
     ("private/*", "private working files"),

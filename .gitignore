@@ -24,6 +24,7 @@ CLAUDE.md
 *.dcm
 !docs/images/**
 !training/results/figures/**
+!dataplatform/docs/images/*.png
 
 # --- Model checkpoints and exported models (share via the chosen storage, not git) ---
 *.pth
