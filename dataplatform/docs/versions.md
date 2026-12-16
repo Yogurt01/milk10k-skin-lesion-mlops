@@ -65,6 +65,23 @@ Same steps for the other images when a newer release is adopted (Trino, Spark, P
 |---|---|---|---|
 | Spark job image | `milk10k-data/spark:4.1.4-iceberg1.12.0` (local only, not pushed) | `dataplatform/spark/Dockerfile` (`FROM` the Spark digest above) | the three jars above, fetched from Maven Central with `ADD --checksum=sha256:...` (sha256 of the iceberg jars checked against Maven's sha512, of the driver against Maven's sha1, on 2026-12-16): `iceberg-spark-runtime-4.1_2.13-1.12.0.jar` `3123c3798af642dd537230923548e013ef41cc28b6626e5225808cf5670a0f82`, `iceberg-aws-bundle-1.12.0.jar` `dd7e49ffa4ac9b215bed846581991259e3aec9bb2fa08d6cec029c46cd66d957`, `postgresql-42.7.15.jar` `9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881`; `spark-defaults.conf`, `log4j2.properties`; boto3 and its dependencies (hash-checked) |
 
+## Batch stage (proposed 2026-12-17, not built yet)
+
+Checked on 2026-12-17 against PyPI and GitHub. The Spark job image runs Python 3.10.12 (Java 17.0.21, py4j 0.10.9.9), so Python libraries are pinned to their newest releases that still ship CPython 3.10 wheels. Resolution proven with `uv lock` (57 packages, no conflict; [batch-design.md](batch-design.md) section 10).
+
+| Component | Version | Why / constraint | Source |
+|---|---|---|---|
+| GX Core `great-expectations` | 1.25.0 (2026-11-12) | newest; `requires-python >=3.10,<3.15`; extra `spark`: `pyspark>=2.3.2,<4.2` (Spark 4.1.4 inside the range); Spark 4 support since 1.19.0 (2026-07-13, "[FEATURE] Spark 4 support (#11969)"); Apache-2.0 | <https://pypi.org/project/great-expectations/1.25.0/>, <https://github.com/fivetran/great_expectations/releases> |
+| Pillow | 12.3.0 (2026-07-01) | newest with Python 3.10 wheels (13.0.0 needs ≥ 3.11) | <https://pypi.org/project/pillow/12.3.0/> |
+| numpy | 2.2.6 (2025-05-17) | newest with Python 3.10 wheels (2.3+ need ≥ 3.11); PySpark 4.1.4 needs ≥ 1.21 | <https://pypi.org/project/numpy/2.2.6/> |
+| pandas | 2.3.3 (2025-09-29) | newest for 3.10 (3.x needs ≥ 3.11); PySpark 4.1.4 needs ≥ 2.2.0 | <https://pypi.org/project/pandas/2.3.3/> |
+| pyarrow | 25.0.1 (2026-08-10) | newest for 3.10 (26.x needs ≥ 3.11); PySpark 4.1.4 needs ≥ 15.0.0 | <https://pypi.org/project/pyarrow/25.0.1/> |
+| psycopg (binary) | 3.3.10 | clinic seed (S2) and writer (S3) | <https://pypi.org/project/psycopg/> |
+| PySpark (host only, tests and editor) | 4.1.4 | same as the image; extras `sql` / `pandas-on-spark`: pandas ≥ 2.2.0, pyarrow ≥ 15.0.0, numpy ≥ 1.21 | <https://pypi.org/project/pyspark/4.1.4/> |
+| PostgreSQL for clinic-db | 18.7-alpine3.25, same digest as catalog-db | one image to pin; logical replication (S3) is available | see the container table above |
+
+**GX maintenance (2026-12-17).** GitHub `great-expectations/great_expectations` answers "Moved Permanently"; the project lives at `fivetran/great_expectations` (same repository, created 2017, not archived, Apache-2.0, last push 2026-12-15, 12 releases between 2026-06-26 and 2026-11-12). FICO acquired GX Cloud (GX blog, 2026-05-06: <https://greatexpectations.io/blog/an-update-from-great-expectations/>); Fivetran became steward of the GX Core open-source project (press release 2026-05-13: <https://www.fivetran.com/press/fivetran-to-become-steward-of-the-great-expectations-open-source-community-and-gx-core-project>). Verdict: maintained and open source; the steward change is a risk to watch, not a blocker.
+
 ## Local tooling at the time of pinning
 
 Docker Engine 29.10.2, Docker Compose v5.8.1.
