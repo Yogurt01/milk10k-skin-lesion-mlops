@@ -75,7 +75,7 @@ Same steps for the other images when a newer release is adopted (Trino, Spark, P
 | CPython (job image and host environment's minor) | 3.12.14 | `uv python install 3.12.14`: a python-build-standalone build whose sha256 is checked by uv 0.12.5 against its built-in list | <https://www.python.org/downloads/release/python-31214/>, <https://github.com/astral-sh/python-build-standalone/releases> |
 | Job image | `milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12` (local, 3.5 GB) | built from `dataplatform/spark/Dockerfile` | |
 
-**Python packages** come from the uv project `dataplatform/pyproject.toml` + `dataplatform/uv.lock` (53 packages for the host with the `dev` and `spark` groups); `make -C dataplatform lock` exports `spark/requirements.txt` (45 packages, every one with `--hash=sha256:...`, no pyspark, pytest or ruff), installed in the image with `uv pip install --require-hashes --no-deps`; `make -C dataplatform check-lock` fails when the two drift. Checked on 2026-12-17 against PyPI and GitHub:
+**Python packages** come from the uv project `dataplatform/pyproject.toml` + `dataplatform/uv.lock` (53 packages for the host with the `dev` and `spark` groups); `make -C dataplatform lock` exports `spark/requirements.txt` (45 packages at first, every one with `--hash=sha256:...`, no pyspark or ruff; since 2026-12-17 49 with the `test` group, pytest 9.2.0 and its three dependencies, so `make test-image` runs the tests in the image), installed in the image with `uv pip install --require-hashes --no-deps`; `make -C dataplatform check-lock` fails when the two drift. Checked on 2026-12-17 against PyPI and GitHub:
 
 | Package | Version | Why / constraint | Source |
 |---|---|---|---|
@@ -87,7 +87,7 @@ Same steps for the other images when a newer release is adopted (Trino, Spark, P
 | psycopg (binary) | 3.3.10 | clinic seed (S2) and writer (S3) | <https://pypi.org/project/psycopg/> |
 | boto3 | 1.45.1 | unchanged from the lake stage | <https://pypi.org/project/boto3/1.45.1/> |
 | PySpark (host only: tests, editor) | 4.1.4 | same as the image; the image uses its own `/opt/spark/python` (py4j 0.10.9.9) | <https://pypi.org/project/pyspark/4.1.4/> |
-| pytest, ruff (host, group `dev`) | 9.2.0, 0.17.4 | same versions as phase 1 | |
+| pytest (group `test`: host and job image), ruff (host, group `dev`) | 9.2.0, 0.17.4 | same versions as phase 1 | |
 | PostgreSQL for clinic-db | 18.7-alpine3.25, same digest as catalog-db | one image to pin; logical replication (S3) is available | see the container table above |
 
 Part A first proposed Python 3.10 with numpy 2.2.6, pandas 2.3.3, pyarrow 25.0.1 and Pillow 12.3.0 (newest 3.10 wheels; that set also resolved, 57 packages); replaced by the 3.12 set above.
