@@ -49,3 +49,7 @@ No profile has services yet: they are added with their stage.
 The data are ISIC Archive images. They are never stored in this repository: scripts write them to a folder outside it, set by `DP_DATA_DIR` in `dataplatform/.env`.
 
 Licences differ per dataset and are kept per record in the manifest. Use is non-commercial only, with attribution.
+
+## Configuration
+
+Copy `dataplatform/.env.example` to `dataplatform/.env` and set the values. The example lists variable names only. `dataplatform/.env` is ignored by git; never commit it.
