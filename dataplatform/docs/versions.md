@@ -24,6 +24,8 @@ Digests were read with `docker buildx imagetools inspect <image>:<tag>`; image u
 | `iceberg-aws-bundle` (S3FileIO and the AWS SDK v2) | 1.12.0 | 69,034,612 | sha512 `b01456f80142c8837004e31329a0f40db8a9d44917a4a694cb7d8d6d3a68cb20c61e6f7788fa1bdcb95c0edf724322b49667d6f9ef60fc9cc46da5c24ce5c7de` | <https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-aws-bundle/1.12.0/> |
 | `postgresql` (JDBC driver) | 42.7.15 | 1,223,422 | sha1 `b914f940d45e3a661e9faab38b0091f432b65c27` (Maven publishes no sha256/sha512 for it; the sha256 pinned in the Dockerfile was computed after the sha1 check) | <https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.15/> |
 
+Python packages of the job image (`dataplatform/spark/requirements.txt`, compiled by `uv pip compile --generate-hashes --python-version 3.10` from `requirements.in`, installed with `pip --require-hashes`): boto3 1.45.1, botocore 1.45.1, s3transfer 0.19.4, jmespath 1.1.0, python-dateutil 3.0.0, six 1.17.0, tzdata 2026.6, urllib3 2.8.1 (<https://pypi.org/project/boto3/1.45.1/>).
+
 Trino needs no extra jar: Trino 484 bundles Iceberg **1.12.0** (`dep.iceberg.version` in its `pom.xml` at tag 484, <https://github.com/trinodb/trino/blob/484/pom.xml>) and the PostgreSQL driver (runtime dependency of `plugin/trino-iceberg`). Both engines therefore use the same Iceberg library version.
 
 ## Why these versions
@@ -61,7 +63,7 @@ Same steps for the other images when a newer release is adopted (Trino, Spark, P
 
 | Image | Tag | Built from | Content added |
 |---|---|---|---|
-| Spark job image | `milk10k-data/spark:4.1.4-iceberg1.12.0` (local only, not pushed) | `dataplatform/spark/Dockerfile` (`FROM` the Spark digest above) | the three jars above, fetched from Maven Central with `ADD --checksum=sha256:...` (sha256 of the iceberg jars checked against Maven's sha512, of the driver against Maven's sha1, on 2026-12-16): `iceberg-spark-runtime-4.1_2.13-1.12.0.jar` `3123c3798af642dd537230923548e013ef41cc28b6626e5225808cf5670a0f82`, `iceberg-aws-bundle-1.12.0.jar` `dd7e49ffa4ac9b215bed846581991259e3aec9bb2fa08d6cec029c46cd66d957`, `postgresql-42.7.15.jar` `9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881`; `spark-defaults.conf`, `log4j2.properties` |
+| Spark job image | `milk10k-data/spark:4.1.4-iceberg1.12.0` (local only, not pushed) | `dataplatform/spark/Dockerfile` (`FROM` the Spark digest above) | the three jars above, fetched from Maven Central with `ADD --checksum=sha256:...` (sha256 of the iceberg jars checked against Maven's sha512, of the driver against Maven's sha1, on 2026-12-16): `iceberg-spark-runtime-4.1_2.13-1.12.0.jar` `3123c3798af642dd537230923548e013ef41cc28b6626e5225808cf5670a0f82`, `iceberg-aws-bundle-1.12.0.jar` `dd7e49ffa4ac9b215bed846581991259e3aec9bb2fa08d6cec029c46cd66d957`, `postgresql-42.7.15.jar` `9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881`; `spark-defaults.conf`, `log4j2.properties`; boto3 and its dependencies (hash-checked) |
 
 ## Local tooling at the time of pinning
 
