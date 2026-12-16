@@ -57,5 +57,71 @@ services:
         condition: service_healthy
     restart: "no"
 
+  catalog-db:
+    image: postgres@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+    profiles: [lake]
+    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
+    environment:
+      POSTGRES_DB: iceberg_catalog
+      POSTGRES_USER: ${CATALOG_DB_USER:-}
+      POSTGRES_PASSWORD: ${CATALOG_DB_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${CATALOG_DB_PORT:-18112}:5432"
+    volumes:
+      - catalog-db-data:/var/lib/postgresql
+      - ../catalog-db/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d iceberg_catalog"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+    restart: unless-stopped
+
+  trino:
+    image: trinodb/trino@sha256:0d22d9d4333a49dbb3194118d9a14e6726ed90f7eb76afdfe883df90a8b6ece1
+    profiles: [lake]
+    environment:
+      CATALOG_DB_USER: ${CATALOG_DB_USER:-}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-}
+      LAKE_S3_ACCESS_KEY: ${LAKE_S3_ACCESS_KEY:-}
+      LAKE_S3_SECRET_KEY: ${LAKE_S3_SECRET_KEY:-}
+    ports:
+      - "127.0.0.1:${TRINO_PORT:-18113}:8080"
+    volumes:
+      - ../trino/etc:/etc/trino:ro
+      - ../trino/checks:/opt/checks:ro
+    depends_on:
+      catalog-db:
+        condition: service_healthy
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "/usr/lib/trino/bin/health-check"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    mem_limit: 2560m
+    restart: unless-stopped
+
+  # One-shot Spark jobs of the lake stage. Profile lake-jobs: never started by `make up PROFILE=lake`;
+  # the make targets run it with `docker compose run --rm --no-deps spark ...` while the lake profile is up.
+  spark:
+    build:
+      context: ../spark
+    image: milk10k-data/spark:4.1.4-iceberg1.12.0
+    profiles: [lake-jobs]
+    environment:
+      CATALOG_DB_USER: ${CATALOG_DB_USER:-}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-}
+      AWS_ACCESS_KEY_ID: ${LAKE_S3_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${LAKE_S3_SECRET_KEY:-}
+      AWS_REGION: us-east-1
+    volumes:
+      - ../spark/jobs:/opt/dataplatform/jobs:ro
+    mem_limit: 2g
+
 volumes:
   minio-data:
+  catalog-db-data:
