@@ -14,6 +14,7 @@ none, nothing is written and no snapshot is created. Changed rows are updated (i
 
 Usage (in the Spark job image, through `make -C dataplatform ingest`):
     spark-submit bronze_isic.py --dataset isic2018_task3_train [--source-root /source] [--ingest-dir ...]
+        [--namespace lake.bronze]   (another namespace only for tests: bronze_change_test.py)
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 import uuid
 from datetime import UTC, datetime
@@ -156,7 +158,12 @@ def main() -> int:
     parser.add_argument("--dataset", required=True, help="dataset_id = folder name under the source root")
     parser.add_argument("--source-root", type=Path, default=Path("/source"))
     parser.add_argument("--ingest-dir", type=Path, default=Path("/opt/dataplatform/ingest"))
+    parser.add_argument("--namespace", default=NAMESPACE, help="Iceberg namespace (lake.<name>); tests only")
     args = parser.parse_args()
+    if not re.fullmatch(r"lake\.[a-z][a-z0-9_]*", args.namespace):
+        raise SystemExit(f"--namespace must look like lake.<name>, got {args.namespace!r}")
+    images_table = IMAGES.replace(NAMESPACE, args.namespace, 1)
+    metadata_table = METADATA.replace(NAMESPACE, args.namespace, 1)
 
     sys.path.insert(0, str(args.ingest_dir))
     from releases import release_for  # standard library only; dataset_releases.csv sits next to it
@@ -171,9 +178,9 @@ def main() -> int:
     run_at = datetime.now(UTC).replace(microsecond=0)
     spark = lake_session("bronze-isic")
     try:
-        spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {NAMESPACE}")
-        spark.sql(IMAGES_DDL)
-        spark.sql(METADATA_DDL)
+        spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {args.namespace}")
+        spark.sql(IMAGES_DDL.replace(IMAGES, images_table, 1))
+        spark.sql(METADATA_DDL.replace(METADATA, metadata_table, 1))
 
         def convention(frame: DataFrame, source_file: str, hashed: list[str]) -> DataFrame:
             frame = frame.withColumn("dataset_id", F.lit(args.dataset)).withColumn(
@@ -209,7 +216,7 @@ def main() -> int:
             "attribution",
         )
         images = convention(images, MANIFEST_FILE, [*images.columns, "dataset_id", "event_timestamp"])
-        images = with_target_schema(spark, images, IMAGES)
+        images = with_target_schema(spark, images, images_table)
 
         # metadata, from the ISIC metadata CSV (typed; a value that does not convert stops the job)
         raw_meta = read_csv_as_strings(spark, package / METADATA_FILE)
@@ -234,10 +241,10 @@ def main() -> int:
             ]
         )
         metadata = convention(metadata, METADATA_FILE, [*metadata.columns, "dataset_id", "event_timestamp"])
-        metadata = with_target_schema(spark, metadata, METADATA)
+        metadata = with_target_schema(spark, metadata, metadata_table)
 
         results = []
-        for table, frame in ((IMAGES, images), (METADATA, metadata)):
+        for table, frame in ((images_table, images), (metadata_table, metadata)):
             check_unique_keys(frame, table)
             results.append(upsert(spark, table, frame, KEYS, run_id))
 
@@ -250,7 +257,9 @@ def main() -> int:
             "tables": results,
         }
         print(json.dumps(summary, indent=2, default=str))
-        dataset_rows = [spark.table(t).filter(F.col("dataset_id") == args.dataset).count() for t in (IMAGES, METADATA)]
+        dataset_rows = [
+            spark.table(t).filter(F.col("dataset_id") == args.dataset).count() for t in (images_table, metadata_table)
+        ]
         if any(rows != manifest_rows for rows in dataset_rows):
             print(f"bronze rows {dataset_rows} differ from the manifest ({manifest_rows})", file=sys.stderr)
             return 1

@@ -25,7 +25,7 @@ SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
 UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --no-emit-project --no-header -q
 TRINO_EXEC = $(COMPOSE) exec -T trino trino --catalog lake
 
-.PHONY: reports-dir gx gx-fail gx-results gx-docs catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
+.PHONY: reports-dir bronze-change-test gx gx-fail gx-results gx-docs catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -165,3 +165,6 @@ gx-docs: ## Serve the GX Data Docs on http://127.0.0.1:18212 (host Python, Ctrl-
 	python3 -m http.server $(GX_DOCS_PORT) --bind 127.0.0.1 --directory "$$dir/gx/uncommitted/data_docs/local_site" \
 		2>&1 | grep --line-buffered -v '^Serving HTTP'
 
+
+bronze-change-test: check-data ## Test the bronze changed-row path in lake.bronze_test (copied package files; dropped after)
+	$(SPARK_RUN) /opt/dataplatform/jobs/bronze_change_test.py --dataset $(DATASET)
