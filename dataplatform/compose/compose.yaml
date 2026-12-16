@@ -91,6 +91,7 @@ services:
     volumes:
       - ../trino/etc:/etc/trino:ro
       - ../trino/checks:/opt/checks:ro
+      - ../trino/queries:/opt/queries:ro
     depends_on:
       catalog-db:
         condition: service_healthy
@@ -105,8 +106,10 @@ services:
     mem_limit: 2560m
     restart: unless-stopped
 
-  # One-shot Spark jobs of the lake stage. Profile lake-jobs: never started by `make up PROFILE=lake`;
-  # the make targets run it with `docker compose run --rm --no-deps spark ...` while the lake profile is up.
+  # One-shot jobs of the lake stage (Spark jobs and the upload script). Profile lake-jobs: never started by
+  # `make up PROFILE=lake`; the make targets run it with `docker compose run --rm --no-deps spark ...` while the
+  # lake profile is up. DP_DATA_DIR (the sample, outside the repo) is mounted read-only; the make targets check
+  # that it is set, and the bind mount never creates a missing host folder.
   spark:
     build:
       context: ../spark
@@ -118,8 +121,16 @@ services:
       AWS_ACCESS_KEY_ID: ${LAKE_S3_ACCESS_KEY:-}
       AWS_SECRET_ACCESS_KEY: ${LAKE_S3_SECRET_KEY:-}
       AWS_REGION: us-east-1
+      S3_ENDPOINT: http://minio:9000
     volumes:
       - ../spark/jobs:/opt/dataplatform/jobs:ro
+      - ../ingest:/opt/dataplatform/ingest:ro
+      - type: bind
+        source: ${DP_DATA_DIR:-./dp-data-dir-not-set}
+        target: /source
+        read_only: true
+        bind:
+          create_host_path: false
     mem_limit: 2g
 
 volumes:
