@@ -46,10 +46,17 @@ No profile has services yet: they are added with their stage.
 
 ## Data
 
-The data are ISIC Archive images. They are never stored in this repository: scripts write them to a folder outside it, set by `DP_DATA_DIR` in `dataplatform/.env`.
+The data are ISIC Archive images. They are never stored in this repository: the script writes them to a folder outside it, set by `DP_DATA_DIR` in `dataplatform/.env`.
 
-Licences differ per dataset and are kept per record in the manifest. Use is non-commercial only, with attribution.
+Local sample: the ISIC 2018 Task 3 training package (10,015 dermoscopic images, about 2.8 GB; <https://challenge.isic-archive.com/data/>). Licence per image is CC-BY-NC: non-commercial use only, with the attribution in [docs/isic2018-citation.md](docs/isic2018-citation.md).
 
-## Configuration
+```bash
+# per-image licence and attribution come from the ISIC Archive API through its official CLI,
+# installed as an isolated tool (needs Python 3.12 or newer; the extra pin is needed because
+# the CLI does not pin one of its dependencies and the newest release breaks it)
+uv tool install isic-cli==12.8.0 --with retryable-requests==0.1.2
 
-Copy `dataplatform/.env.example` to `dataplatform/.env` and set the values. The example lists variable names only. `dataplatform/.env` is ignored by git; never commit it.
+python3 dataplatform/ingest/fetch_isic_sample.py
+```
+
+The script is resumable and idempotent: it resumes an interrupted download, skips files whose sha256 already matches, and rewrites the manifest. It writes, under `$DP_DATA_DIR/isic2018_task3_train/`: the zip, `images/`, `manifest.csv` (object_key, bytes, sha256, source_dataset, source_package_url, licence, licence_level, attribution, isic_id, patient_id, lesion_id) and `manifest.meta.json` (package URL and sha256, metadata source). Unit tests: `serving/.venv/bin/python -m pytest dataplatform/tests`.
