@@ -104,7 +104,7 @@ With the lake profile up and the ingest done, from the repository root:
 | Table DDL | `make -C dataplatform trino-check C=bronze_ddl` |
 | Snapshot list | `make -C dataplatform trino-check C=bronze_snapshots` |
 | Partitions (optional) | `make -C dataplatform trino-check C=bronze_partitions` |
-| MinIO console (optional, not checked) | <http://127.0.0.1:18111>, log in as user `lake` with its secret from `.env` |
+| MinIO console | <http://127.0.0.1:18111>, log in as user `lake` with its secret from `.env`; lists both buckets (screenshots below) |
 
 ### Evidence (stage S1)
 
@@ -115,6 +115,20 @@ With the lake profile up and the ingest done, from the repository root:
 | Table format (Iceberg) | bronze DDL in `spark/jobs/bronze_isic.py`; snapshot list; partition pruning in [docs/partition-pruning.md](docs/partition-pruning.md) (1 of 3 files read for `diagnosis_1 = 'Malignant'`) |
 | Shared catalog | `make -C dataplatform catalog-check`; catalog DDL `catalog-db/initdb/01-iceberg-jdbc-catalog-v1.sql` |
 | Idempotent ingest | second `make -C dataplatform ingest`: `uploaded 0`, `merge skipped`, same snapshot ids |
+
+Screenshots (taken 2026-12-17 on the sample; commands in "Screenshot commands" above):
+
+| What | Screenshot |
+|---|---|
+| Bucket listing with `mc` (as user `lake`) | [lake-minio-buckets.png](docs/images/lake-minio-buckets.png) |
+| MinIO console after login: buckets and images in `raw` | [lake-minio-console.png](docs/images/lake-minio-console.png) |
+| MinIO console: Iceberg table folders (`data/`, `metadata/`) | [lake-minio-console-warehouse.png](docs/images/lake-minio-console-warehouse.png) |
+| MinIO console: both bronze tables | [lake-minio-console-bronze.png](docs/images/lake-minio-console-bronze.png) |
+| Saved query, images per dataset | [lake-trino-query-dataset.png](docs/images/lake-trino-query-dataset.png) |
+| Saved query, diagnosis distribution | [lake-trino-query-diagnosis.png](docs/images/lake-trino-query-diagnosis.png) |
+| Saved query, licence summary | [lake-trino-query-licence.png](docs/images/lake-trino-query-licence.png) |
+| Bronze table DDL (`SHOW CREATE TABLE`) | [lake-bronze-ddl.png](docs/images/lake-bronze-ddl.png) |
+| Bronze snapshot list | [lake-bronze-snapshots.png](docs/images/lake-bronze-snapshots.png) |
 
 ## Data
 
