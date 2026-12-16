@@ -138,7 +138,7 @@ Bronze becomes cleaned, deduplicated **silver** tables, joined with a small outp
 
 ### Run it on the sample
 
-Prerequisites: the lake stage has run (bronze tables exist), and `dataplatform/.env` also has `CLINIC_DB_USER`, `CLINIC_DB_PASSWORD`, `CLINIC_READER_USER`, `CLINIC_READER_PASSWORD` and `DP_REPORTS_DIR` (a folder **outside** the repository for GX reports and run summaries; see `.env.example`). Every Spark job run mounts `DP_REPORTS_DIR`, so it must be set for the lake targets too.
+Prerequisites: the lake stage has run (bronze tables exist), and `dataplatform/.env` also has `CLINIC_DB_USER`, `CLINIC_DB_PASSWORD`, `CLINIC_READER_USER`, `CLINIC_READER_PASSWORD` and `DP_REPORTS_DIR` (a folder **outside** the repository for GX reports and run summaries; see `.env.example`). Every Spark job run mounts `DP_REPORTS_DIR`, so it must be set for the lake targets too. The job containers run as uid 185; `make -C dataplatform reports-dir` (run by the targets that write reports) creates the folder and gives that uid write access with an ACL, so it needs `setfacl` on the host (Ubuntu package `acl`).
 
 ```bash
 make -C dataplatform up PROFILE=batch          # lake services + clinic-db (schema and read-only account on first start)
@@ -157,9 +157,9 @@ make -C dataplatform down PROFILE=batch
 | `silver` | bronze -> `silver.isic_images` (cleaning, diagnosis map from [reference/diagnosis_map.csv](reference/diagnosis_map.csv), dedup by sha256), `silver.isic_image_duplicates`, `silver.clinic_observations` (JDBC, read-only account), `silver.image_clinical` (left join); reconciles the counts and stops on a mismatch; prints the dedup statistics |
 | `image-stats` | `silver.image_stats` from the images in MinIO (sha256 checked; size, colour, luminance, saturation, sharpness, dark border, dHash); only new images are computed |
 | `gold` | `gold.image_features`, `gold.lesion_features`, `gold.patient_features`, `gold.image_labels`: insert-only, one row per entity and feature state |
-| `gx`, `gx-fail`, `gx-results`, `gx-docs` | GX checkpoints; summary of the last two runs into [docs/gx-results.md](docs/gx-results.md); Data Docs served on <http://127.0.0.1:18212/index.html> |
+| `gx`, `gx-fail`, `gx-results`, `gx-docs` | GX checkpoints, one per silver table, in one command (`quality/run_checkpoint.py`): it exits 0 only when all four pass, 1 when any expectation of any table fails (after all four ran), 2 when a checkpoint cannot run; this is the gate for the orchestration stage; summary of the last two runs into [docs/gx-results.md](docs/gx-results.md); Data Docs served on <http://127.0.0.1:18212/index.html> |
 | `catalyst` | join plans and timings with and without a broadcast join -> [docs/catalyst-joins.md](docs/catalyst-joins.md) |
-| `bronze-change-test` | the bronze ingest's changed-row path in the throw-away namespace `lake.bronze_test` |
+| `bronze-change-test` | the bronze ingest's changed-row path in the throw-away namespace `lake.bronze_test`, and that the "bronze rows differ from the manifest" check is per `dataset_id`: ingesting a second dataset exits 0 and leaves the first dataset's rows untouched (21 checks) |
 | `query Q=04_gold_image_features` (`05`..`07`) | one saved query per gold table; `trino-check C=convention_check`, `C=silver_gold_snapshots` |
 
 ### Tables
@@ -200,9 +200,19 @@ The Data Docs are served from `DP_REPORTS_DIR` on `127.0.0.1`, so the browser sh
 | JDBC source joined into silver | `clinic-db/initdb/`, `clinic/seed.py`; reconciliation in the run log: 10,013 images = 9,810 matched + 203 without observation; 9,812 clinic rows = 9,810 matched + 2 on dropped duplicates + 0 orphans |
 | Gold feature tables | `spark/jobs/gold.py`; `trino/queries/04..07`; `trino-check C=convention_check` |
 | Catalyst and broadcast join | [docs/catalyst-joins.md](docs/catalyst-joins.md) |
-| Data quality (GX) | `quality/`; [docs/gx-results.md](docs/gx-results.md) |
+| Data quality (GX) | `quality/`; [docs/gx-results.md](docs/gx-results.md); exit codes: clean silver 0, corrupted copy 1 |
 | Idempotency | re-running `batch` writes nothing: same snapshot ids for all nine silver and gold tables (`trino-check C=silver_gold_snapshots`) |
 | Tests | `make -C dataplatform test` (host), `make -C dataplatform test-image` (job image, Spark tests included), `make -C dataplatform bronze-change-test` |
+
+Screenshots (taken 2026-12-17 on the sample; commands in "Screenshot commands" above):
+
+| What | Screenshot |
+|---|---|
+| GX Data Docs, all validation runs: the clean run passes on all four tables, the fault run fails on `isic_images` | [batch-gx-overview.png](docs/images/batch-gx-overview.png) |
+| GX passing report: `silver_isic_images` on clean silver, 21 of 21 expectations | [batch-gx-pass.png](docs/images/batch-gx-pass.png) |
+| GX failing report: `silver_isic_images` on `lake.gx_faults`, 6 of 21 failed, with unexpected values | [batch-gx-fail.png](docs/images/batch-gx-fail.png) |
+| `make gx-fail` in the terminal: failed expectations and the expected exit 1 | [batch-gx-fail-terminal.png](docs/images/batch-gx-fail-terminal.png) |
+| Gold query in Trino (`04_gold_image_features`) | [batch-gold-query.png](docs/images/batch-gold-query.png) |
 
 ## Data
 
