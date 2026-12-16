@@ -1,6 +1,6 @@
 # Batch design: Spark bronze → silver → gold, clinic-db JDBC join, GX
 
-Status: **proposal, waiting for the owner's review** (2026-12-17). Nothing in this file is built yet. Versions are in [versions.md](versions.md); host ports follow [ports.md](ports.md); the lake it builds on is in [lake-design.md](lake-design.md).
+Status: **approved by the owner with the decisions in section 9** (2026-12-17); built step by step on branch `batch-quality` (as-built notes in section 11). Versions are in [versions.md](versions.md); host ports follow [ports.md](ports.md); the lake it builds on is in [lake-design.md](lake-design.md).
 
 Goal of the stage: on the local sample (ISIC 2018 Task 3 training, 10,015 images), Spark turns bronze into cleaned silver tables, joins a synthetic clinic database read over JDBC, builds gold feature tables keyed by entity + `event_timestamp`, computes image statistics, and GX gates silver with a checkpoint that returns a pass/fail exit code. Plans and timings of a broadcast join are saved as Catalyst evidence.
 
@@ -245,15 +245,15 @@ GX runs as its own `spark-submit`, never in the same process as the image statis
 | JDBC from Spark to clinic-db (network, driver) | driver 42.7.15 already in the image; both on the project network; fallback: read through Trino's PostgreSQL connector (adds a catalog) |
 | Gold versioning makes Trino queries return several rows per entity | a view per table with the latest row (`gold.*_latest`), created by the gold job |
 
-## 9. Open questions for the owner
+## 9. Owner decisions (2026-12-17)
 
-1. clinic-db split: schema + static seed in S2, writer + logical replication in S3 (section 2). Approve?
-2. `Squamous cell carcinoma, NOS` (197 images): in HAM10000 these are the intraepithelial carcinoma (Bowen's) part of `akiec`. For `diagnosis_milk11`: **AKIEC** (follows HAM10000's grouping; my recommendation) or **SCCKA** (follows the ISIC label text)?
-3. `wal_level=logical` on clinic-db now (one config line, no S3 rework) or in S3 (recommended: S2 does not need it)?
-4. Lineage columns in silver and gold: replace `source_file`, `source_file_sha256`, `source_package_sha256` with `source_tables` (table@snapshot list), as proposed in 3.5? lake-design.md §5 lists the file columns for every layer, so it would be amended.
-5. `DP_REPORTS_DIR`: a new `.env` folder outside the repo for GX Data Docs and run summaries. OK?
-6. About 2 % of images without a clinic observation (so the left join has an unmatched side to reconcile). OK, or 100 % coverage?
-7. Phase 2 Python environment (section 10): approve the uv project and the 3.10 pin?
+1. **clinic-db split as proposed:** schema + fixed-seed synthetic seed in this stage; the continuous writer and logical replication in the CDC stage. `wal_level` stays at the default now.
+2. **`Squamous cell carcinoma, NOS` → `AKIEC`** (HAM10000 groups Bowen's disease / intraepidermal carcinoma under `akiec`). Silver keeps the original diagnosis text; the class mapping lives in a versioned reference file with the rationale per row; no mapping in code.
+3. **Lineage is table-level, not per row:** each silver and gold write records its source tables and their snapshot ids as Iceberg snapshot summary properties (session setting `spark.sql.iceberg.snapshot-property.<key>`, read by Iceberg's `SparkWriteConf.extraSnapshotMetadata`). The per-file lineage columns are dropped from silver and gold; bronze stays as built. lake-design.md §5 amended.
+4. **`DP_REPORTS_DIR`** (outside the repo) holds GX reports; the name is in `.env.example`.
+5. **About 2 % of images get no clinic observation;** silver uses a left join from images and the reconciliation reports matched and unmatched counts.
+6. **uv project approved:** `dataplatform/pyproject.toml` + committed `uv.lock`, environment `dataplatform/.venv`, hashed export for the image, make targets `lock` and `check-lock`.
+7. **Python version (owner, Part B step B0):** Python 3.10 is end-of-life (final release 3.10.22, October 2026), so the job image is to run Python 3.12 (phase 1's minor) with Spark 4.1.4, Java 17 and the pinned jars, time-boxed to 1 h active; fallback: keep 3.10 and record the risk.
 
 ## 10. Python environment for phase 2 (addendum)
 
@@ -316,3 +316,7 @@ default-groups = ["dev", "spark"]
 ```
 
 Not committed yet: the project file and lock are added in the build step after approval (B1), together with the regenerated `spark/requirements.txt`.
+
+## 11. As built (2026-12-17)
+
+- **B0, Python 3.12 (done in about 4 min active, inside the 1 h time-box):** job image `milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12` = Spark 4.1.4 base (Java 17.0.21, jars unchanged) + CPython 3.12.14 (uv) in `/opt/venv` with the locked packages; `PYSPARK_PYTHON` and `PYSPARK_DRIVER_PYTHON` set; GX analytics off (`GX_ANALYTICS_ENABLED=False`). Proof: driver and workers on 3.12.14, pandas UDF and Iceberg write in a local session; on the lake: `make catalog-check` passes, `make ingest` re-run → uploaded 0 / skipped 10,018, both bronze tables `inserted 0, updated 0, unchanged 10,015`, merge skipped, snapshot ids unchanged (`3001572839725395812`, `4456616162412144717`). The uv project is pinned to `==3.12.*`; section 10's 3.10 lock is superseded. The `# noqa: UP017` in `bronze_isic.py` is gone (`datetime.UTC`).

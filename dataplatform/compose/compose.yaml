@@ -113,7 +113,7 @@ services:
   spark:
     build:
       context: ../spark
-    image: milk10k-data/spark:4.1.4-iceberg1.12.0
+    image: milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12
     profiles: [lake-jobs]
     environment:
       CATALOG_DB_USER: ${CATALOG_DB_USER:-}

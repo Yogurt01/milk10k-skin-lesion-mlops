@@ -131,7 +131,7 @@ Pruning evidence (P2-LAKE-05): `EXPLAIN ANALYZE` of the filtered query vs the un
 
 **Entity keys**, same names and type (string) in bronze, silver and gold: `isic_id` (image; never NULL), `lesion_id` (lesion; may be NULL in other sources), `patient_id` (patient; NULL on the sample). Empty strings are stored as NULL. Planned Feast entities: `image` (join key `isic_id`), `lesion` (`lesion_id`), `patient` (`patient_id`).
 
-**Convention columns** in every bronze, silver and gold table:
+**Convention columns** (amended 2026-12-17, owner decision 3 of the batch design): every bronze, silver and gold table has the entity keys, `event_timestamp`, `ingested_at`, `ingest_run_id` and `record_hash`. The per-file lineage columns (`source_file`, `source_file_sha256`, `source_package_sha256`) exist in **bronze only** (as built); silver and gold record lineage per write, at table level: the source tables and their snapshot ids are Iceberg snapshot summary properties of each commit (see [batch-design.md](batch-design.md) §3.5). Bronze columns:
 
 | Column | Type (Iceberg / Spark / Trino) | Meaning |
 |---|---|---|

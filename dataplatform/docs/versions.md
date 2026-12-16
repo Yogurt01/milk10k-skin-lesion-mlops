@@ -24,7 +24,7 @@ Digests were read with `docker buildx imagetools inspect <image>:<tag>`; image u
 | `iceberg-aws-bundle` (S3FileIO and the AWS SDK v2) | 1.12.0 | 69,034,612 | sha512 `b01456f80142c8837004e31329a0f40db8a9d44917a4a694cb7d8d6d3a68cb20c61e6f7788fa1bdcb95c0edf724322b49667d6f9ef60fc9cc46da5c24ce5c7de` | <https://repo1.maven.org/maven2/org/apache/iceberg/iceberg-aws-bundle/1.12.0/> |
 | `postgresql` (JDBC driver) | 42.7.15 | 1,223,422 | sha1 `b914f940d45e3a661e9faab38b0091f432b65c27` (Maven publishes no sha256/sha512 for it; the sha256 pinned in the Dockerfile was computed after the sha1 check) | <https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.15/> |
 
-Python packages of the job image (`dataplatform/spark/requirements.txt`, compiled by `uv pip compile --generate-hashes --python-version 3.10` from `requirements.in`, installed with `pip --require-hashes`): boto3 1.45.1, botocore 1.45.1, s3transfer 0.19.4, jmespath 1.1.0, python-dateutil 3.0.0, six 1.17.0, tzdata 2026.6, urllib3 2.8.1 (<https://pypi.org/project/boto3/1.45.1/>).
+Python packages of the lake-stage job image (since the batch stage: exported from `dataplatform/uv.lock`, see below): boto3 1.45.1, botocore 1.45.1, s3transfer 0.19.4, jmespath 1.1.0, python-dateutil 3.0.0, six 1.17.0, tzdata 2026.6, urllib3 2.8.1 (<https://pypi.org/project/boto3/1.45.1/>).
 
 Trino needs no extra jar: Trino 484 bundles Iceberg **1.12.0** (`dep.iceberg.version` in its `pom.xml` at tag 484, <https://github.com/trinodb/trino/blob/484/pom.xml>) and the PostgreSQL driver (runtime dependency of `plugin/trino-iceberg`). Both engines therefore use the same Iceberg library version.
 
@@ -65,20 +65,32 @@ Same steps for the other images when a newer release is adopted (Trino, Spark, P
 |---|---|---|---|
 | Spark job image | `milk10k-data/spark:4.1.4-iceberg1.12.0` (local only, not pushed) | `dataplatform/spark/Dockerfile` (`FROM` the Spark digest above) | the three jars above, fetched from Maven Central with `ADD --checksum=sha256:...` (sha256 of the iceberg jars checked against Maven's sha512, of the driver against Maven's sha1, on 2026-12-16): `iceberg-spark-runtime-4.1_2.13-1.12.0.jar` `3123c3798af642dd537230923548e013ef41cc28b6626e5225808cf5670a0f82`, `iceberg-aws-bundle-1.12.0.jar` `dd7e49ffa4ac9b215bed846581991259e3aec9bb2fa08d6cec029c46cd66d957`, `postgresql-42.7.15.jar` `9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8eca4a3a8dca7a95ef8881`; `spark-defaults.conf`, `log4j2.properties`; boto3 and its dependencies (hash-checked) |
 
-## Batch stage (proposed 2026-12-17, not built yet)
+## Batch stage (built 2026-12-17)
 
-Checked on 2026-12-17 against PyPI and GitHub. The Spark job image runs Python 3.10.12 (Java 17.0.21, py4j 0.10.9.9), so Python libraries are pinned to their newest releases that still ship CPython 3.10 wheels. Resolution proven with `uv lock` (57 packages, no conflict; [batch-design.md](batch-design.md) section 10).
+**Python in the job image: CPython 3.12.14** (owner decision, batch design §9.7). The base Spark image ships Python 3.10.12, which is end-of-life (final release 3.10.22, October 2026). The image keeps the pinned Spark 4.1.4 base (Java 17, the three jars), and installs CPython 3.12.14 with uv into `/opt/python`, a venv `/opt/venv` with the locked packages, and sets `PYSPARK_PYTHON` / `PYSPARK_DRIVER_PYTHON` to it (checked: driver and Python workers report 3.12.14; a pandas UDF and an Iceberg write run; the bronze re-run on 3.12 writes nothing and keeps both snapshot ids, so the row hashes did not change).
 
-| Component | Version | Why / constraint | Source |
+| Component | Version | Pinned reference | Source |
+|---|---|---|---|
+| uv (build stage only; removed from the final image) | 0.12.5 | `ghcr.io/astral-sh/uv@sha256:e85be844203885286c60ffad8a858d48afb6c5a5c237ca0e67f12e74b8f174b1` | <https://github.com/astral-sh/uv/pkgs/container/uv> |
+| CPython (job image and host environment's minor) | 3.12.14 | `uv python install 3.12.14`: a python-build-standalone build whose sha256 is checked by uv 0.12.5 against its built-in list | <https://www.python.org/downloads/release/python-31214/>, <https://github.com/astral-sh/python-build-standalone/releases> |
+| Job image | `milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12` (local, 3.5 GB) | built from `dataplatform/spark/Dockerfile` | |
+
+**Python packages** come from the uv project `dataplatform/pyproject.toml` + `dataplatform/uv.lock` (53 packages for the host with the `dev` and `spark` groups); `make -C dataplatform lock` exports `spark/requirements.txt` (45 packages, every one with `--hash=sha256:...`, no pyspark, pytest or ruff), installed in the image with `uv pip install --require-hashes --no-deps`; `make -C dataplatform check-lock` fails when the two drift. Checked on 2026-12-17 against PyPI and GitHub:
+
+| Package | Version | Why / constraint | Source |
 |---|---|---|---|
 | GX Core `great-expectations` | 1.25.0 (2026-11-12) | newest; `requires-python >=3.10,<3.15`; extra `spark`: `pyspark>=2.3.2,<4.2` (Spark 4.1.4 inside the range); Spark 4 support since 1.19.0 (2026-07-13, "[FEATURE] Spark 4 support (#11969)"); Apache-2.0 | <https://pypi.org/project/great-expectations/1.25.0/>, <https://github.com/fivetran/great_expectations/releases> |
-| Pillow | 12.3.0 (2026-07-01) | newest with Python 3.10 wheels (13.0.0 needs ≥ 3.11) | <https://pypi.org/project/pillow/12.3.0/> |
-| numpy | 2.2.6 (2025-05-17) | newest with Python 3.10 wheels (2.3+ need ≥ 3.11); PySpark 4.1.4 needs ≥ 1.21 | <https://pypi.org/project/numpy/2.2.6/> |
-| pandas | 2.3.3 (2025-09-29) | newest for 3.10 (3.x needs ≥ 3.11); PySpark 4.1.4 needs ≥ 2.2.0 | <https://pypi.org/project/pandas/2.3.3/> |
-| pyarrow | 25.0.1 (2026-08-10) | newest for 3.10 (26.x needs ≥ 3.11); PySpark 4.1.4 needs ≥ 15.0.0 | <https://pypi.org/project/pyarrow/25.0.1/> |
+| Pillow | 13.0.0 (2026-10-16) | newest | <https://pypi.org/project/pillow/13.0.0/> |
+| numpy | 2.3.5 | last 2.3.x; held with pandas 2.3 (released in the Spark 4.1 time frame); PySpark 4.1.4 needs ≥ 1.21 | <https://pypi.org/project/numpy/2.3.5/> |
+| pandas | 2.3.3 (2025-09-29) | last 2.x: pandas 3 (new default string dtype, copy-on-write) is not used with PySpark 4.1 [support of pandas 3 by PySpark 4.1 unverified]; PySpark 4.1.4 needs ≥ 2.2.0 | <https://pypi.org/project/pandas/2.3.3/> |
+| pyarrow | 22.0.0 (2025-10-24) | from the Spark 4.1 time frame; PySpark 4.1.4 needs ≥ 15.0.0 | <https://pypi.org/project/pyarrow/22.0.0/> |
 | psycopg (binary) | 3.3.10 | clinic seed (S2) and writer (S3) | <https://pypi.org/project/psycopg/> |
-| PySpark (host only, tests and editor) | 4.1.4 | same as the image; extras `sql` / `pandas-on-spark`: pandas ≥ 2.2.0, pyarrow ≥ 15.0.0, numpy ≥ 1.21 | <https://pypi.org/project/pyspark/4.1.4/> |
+| boto3 | 1.45.1 | unchanged from the lake stage | <https://pypi.org/project/boto3/1.45.1/> |
+| PySpark (host only: tests, editor) | 4.1.4 | same as the image; the image uses its own `/opt/spark/python` (py4j 0.10.9.9) | <https://pypi.org/project/pyspark/4.1.4/> |
+| pytest, ruff (host, group `dev`) | 9.2.0, 0.17.4 | same versions as phase 1 | |
 | PostgreSQL for clinic-db | 18.7-alpine3.25, same digest as catalog-db | one image to pin; logical replication (S3) is available | see the container table above |
+
+Part A first proposed Python 3.10 with numpy 2.2.6, pandas 2.3.3, pyarrow 25.0.1 and Pillow 12.3.0 (newest 3.10 wheels; that set also resolved, 57 packages); replaced by the 3.12 set above.
 
 **GX maintenance (2026-12-17).** GitHub `great-expectations/great_expectations` answers "Moved Permanently"; the project lives at `fivetran/great_expectations` (same repository, created 2017, not archived, Apache-2.0, last push 2026-12-15, 12 releases between 2026-06-26 and 2026-11-12). FICO acquired GX Cloud (GX blog, 2026-05-06: <https://greatexpectations.io/blog/an-update-from-great-expectations/>); Fivetran became steward of the GX Core open-source project (press release 2026-05-13: <https://www.fivetran.com/press/fivetran-to-become-steward-of-the-great-expectations-open-source-community-and-gx-core-project>). Verdict: maintained and open source; the steward change is a risk to watch, not a blocker.
 

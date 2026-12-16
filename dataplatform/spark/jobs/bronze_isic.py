@@ -23,7 +23,7 @@ import hashlib
 import json
 import sys
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from lake_session import lake_session
@@ -215,7 +215,7 @@ def main() -> int:
         raise SystemExit(f"{META_JSON} names {meta['source_dataset']!r}, the release file {release.source_dataset!r}")
 
     run_id = str(uuid.uuid4())
-    run_at = datetime.now(timezone.utc).replace(microsecond=0)  # noqa: UP017 (the job image runs Python 3.10)
+    run_at = datetime.now(UTC).replace(microsecond=0)
     spark = lake_session("bronze-isic")
     try:
         spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {NAMESPACE}")

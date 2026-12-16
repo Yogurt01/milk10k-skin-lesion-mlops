@@ -20,9 +20,11 @@ REQUIRED_lake := MINIO_ROOT_USER MINIO_ROOT_PASSWORD LAKE_S3_ACCESS_KEY LAKE_S3_
 DATASET ?= isic2018_task3_train
 
 SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
+# Phase 2 Python environment (uv project in this folder; never phase 1's serving/.venv).
+UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --no-emit-project --no-header -q
 TRINO_EXEC = $(COMPOSE) exec -T trino trino --catalog lake
 
-.PHONY: help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
+.PHONY: lock check-lock test help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -87,3 +89,16 @@ lake-ls: ## List buckets, sizes, image objects and bronze files with mc, as the 
 
 trino-shell: ## Open the Trino CLI on catalog lake (lake profile must be up)
 	$(COMPOSE) exec trino trino --catalog lake
+
+lock: ## Re-lock the phase 2 Python environment (uv.lock) and export the job image requirements (hashed)
+	uv lock --project .
+	$(UV_EXPORT) -o spark/requirements.txt
+
+check-lock: ## Fail when uv.lock is stale or spark/requirements.txt differs from it
+	uv lock --project . --check
+	@$(UV_EXPORT) | diff -q - spark/requirements.txt >/dev/null \
+		|| { echo "spark/requirements.txt differs from uv.lock: run make -C dataplatform lock" >&2; exit 1; }
+	@echo "uv.lock and spark/requirements.txt are in sync"
+
+test: ## Host tests of the phase 2 code (uv environment dataplatform/.venv)
+	uv run --project . pytest -q

@@ -1,11 +1,16 @@
 # syntax=docker/dockerfile:1
-# Spark job image for the lake profile: official Spark 4.1.4 image (Scala 2.13, Java 17, Python 3), pinned by
-# digest, plus the Iceberg runtime, the Iceberg AWS bundle (S3FileIO) and the PostgreSQL JDBC driver, each
-# pinned by version and sha256, and boto3 (upload script) installed from requirements.txt with hash checking.
-# Versions and sources: ../docs/versions.md.
+# Spark job image: official Spark 4.1.4 image (Scala 2.13, Java 17), pinned by digest, plus the Iceberg runtime,
+# the Iceberg AWS bundle (S3FileIO) and the PostgreSQL JDBC driver, each pinned by version and sha256.
+# Python: the base image's Python 3.10 is end-of-life, so the jobs run on CPython 3.12.14 installed by uv (uv image
+# pinned by digest; uv checks the sha256 of the Python build it downloads) in the venv /opt/venv, which also holds
+# the packages of requirements.txt (exported from ../uv.lock, every package hash-checked). PYSPARK_PYTHON and
+# PYSPARK_DRIVER_PYTHON point Spark's driver and Python workers at that venv. Versions and sources: ../docs/versions.md.
+FROM ghcr.io/astral-sh/uv@sha256:e85be844203885286c60ffad8a858d48afb6c5a5c237ca0e67f12e74b8f174b1 AS uv
+
 FROM spark@sha256:040e86d283e691901993de44750ba6a37226272f6c551700b4e6a7389959e52f
 
 ARG MAVEN=https://repo1.maven.org/maven2
+ARG PYTHON_VERSION=3.12.14
 
 USER root
 
@@ -19,8 +24,20 @@ RUN chmod 0644 /opt/spark/jars/iceberg-spark-runtime-4.1_2.13-1.12.0.jar \
         /opt/spark/jars/iceberg-aws-bundle-1.12.0.jar \
         /opt/spark/jars/postgresql-42.7.15.jar
 
+# uv is used only while building: install the pinned Python, create the venv, install the hashed requirements.
+COPY --from=uv /uv /usr/local/bin/uv
 COPY requirements.txt /tmp/requirements.txt
-RUN python3 -m pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt && rm /tmp/requirements.txt
+ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_NO_CACHE=1 UV_PYTHON_PREFERENCE=only-managed
+RUN uv python install ${PYTHON_VERSION} \
+    && uv venv --python ${PYTHON_VERSION} /opt/venv \
+    && uv pip install --python /opt/venv/bin/python --require-hashes --no-deps -r /tmp/requirements.txt \
+    && rm /tmp/requirements.txt /usr/local/bin/uv \
+    && chmod -R a+rX /opt/python /opt/venv
+
+ENV PATH=/opt/venv/bin:${PATH} \
+    PYSPARK_PYTHON=/opt/venv/bin/python \
+    PYSPARK_DRIVER_PYTHON=/opt/venv/bin/python \
+    GX_ANALYTICS_ENABLED=False
 
 COPY conf/spark-defaults.conf conf/log4j2.properties /opt/spark/conf/
 
