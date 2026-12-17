@@ -23,6 +23,8 @@ DATASET ?= isic2018_task3_train
 SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
 # Phase 2 Python environment (uv project in this folder; never phase 1's serving/.venv).
 UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --group test --no-emit-project --no-header -q
+# Flink image environment: separate uv project (PyFlink pins pyarrow<21, pandas<2.3); runtime packages only.
+FLINK_UV_EXPORT = uv export --project flink --frozen --no-dev --no-emit-project --no-header -q
 TRINO_EXEC = $(COMPOSE) exec -T trino trino --catalog lake
 
 .PHONY: reports-dir bronze-change-test gx gx-fail gx-results gx-docs catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test test-image help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
@@ -91,15 +93,20 @@ lake-ls: ## List buckets, sizes, image objects and bronze files with mc, as the 
 trino-shell: ## Open the Trino CLI on catalog lake (lake profile must be up)
 	$(COMPOSE) exec trino trino --catalog lake
 
-lock: ## Re-lock the phase 2 Python environment (uv.lock) and export the job image requirements (hashed)
+lock: ## Re-lock both phase 2 Python environments (uv.lock, flink/uv.lock) and export the image requirements (hashed)
 	uv lock --project .
 	$(UV_EXPORT) -o spark/requirements.txt
+	uv lock --project flink
+	$(FLINK_UV_EXPORT) -o flink/requirements.txt
 
-check-lock: ## Fail when uv.lock is stale or spark/requirements.txt differs from it
+check-lock: ## Fail when a lock is stale or an image requirements file differs from its lock
 	uv lock --project . --check
 	@$(UV_EXPORT) | diff -q - spark/requirements.txt >/dev/null \
 		|| { echo "spark/requirements.txt differs from uv.lock: run make -C dataplatform lock" >&2; exit 1; }
-	@echo "uv.lock and spark/requirements.txt are in sync"
+	uv lock --project flink --check
+	@$(FLINK_UV_EXPORT) | diff -q - flink/requirements.txt >/dev/null \
+		|| { echo "flink/requirements.txt differs from flink/uv.lock: run make -C dataplatform lock" >&2; exit 1; }
+	@echo "uv.lock, flink/uv.lock and both requirements files are in sync"
 
 test: ## Host tests of the phase 2 code (uv environment dataplatform/.venv); Spark tests are skipped here
 	uv run --project . pytest -q
