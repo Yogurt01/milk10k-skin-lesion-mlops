@@ -41,14 +41,23 @@ def main() -> int:
     parser.add_argument("--topic", required=True)
     parser.add_argument("--last", type=int, default=5)
     parser.add_argument("--bootstrap", default=os.environ.get("KAFKA_BOOTSTRAP", "kafka:19092"))
+    parser.add_argument("--op", default="", help="only CDC events with this __op (c, u, d)")
     args = parser.parse_args()
     rows = read_raw(args.topic, args.bootstrap)
     rows.sort(key=lambda r: (r[4], r[2], r[3]))  # broker timestamp, then partition and offset
     decoder = Decoder()
-    print(f"{args.topic}: {len(rows)} records, last {min(args.last, len(rows))}:")
-    for key, value, partition, offset, _broker_time in rows[-args.last :]:
-        _, k = decoder.decode(key)
+    decoded = []
+    for key, value, partition, offset, _broker_time in rows:
+        if value is None:  # tombstone (none with delete.tombstone.handling.mode=rewrite)
+            continue
         schema_id, v = decoder.decode(value)
+        if not args.op or (isinstance(v, dict) and v.get("__op") == args.op):
+            decoded.append((key, schema_id, v, partition, offset))
+    shown = decoded[-args.last :] if args.last else []
+    selection = f", {len(decoded)} with __op={args.op}" if args.op else ""
+    print(f"{args.topic}: {len(rows)} records{selection}, last {len(shown)}:")
+    for key, schema_id, v, partition, offset in shown:
+        _, k = decoder.decode(key) if key is not None else (None, None)
         print(f"p{partition} o{offset} schema {schema_id} key {json.dumps(k, default=str)}")
         print(f"    {json.dumps(v, default=str)}")
     return 0

@@ -331,7 +331,7 @@ services:
       timeout: 5s
       retries: 30
       start_period: 20s
-    mem_limit: 1g
+    mem_limit: 1280m  # heap 512m + ~400m off-heap (metaspace, threads, Avro converters) + page cache; 92% of 1g measured
     restart: unless-stopped
 
   # Flink session cluster (JobManager + one TaskManager with 4 slots: two long-running jobs plus test jobs). Checkpoints and savepoints go to the named

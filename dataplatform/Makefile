@@ -262,11 +262,17 @@ kafka-topics: ## Partitions, replication and retention of every topic (internal 
 	@$(KAFKA_BIN)/kafka-topics.sh $(BOOTSTRAP) --describe --exclude-internal | grep -E '^Topic:' \
 		| sed -E 's/TopicId: [^ ]+\s+//; s/\t+/  /g'
 
-kafka-lag: ## Consumer groups with their partitions, committed offsets and lag
-	@$(KAFKA_BIN)/kafka-consumer-groups.sh $(BOOTSTRAP) --describe --all-groups 2>/dev/null | grep -vE '^\s*$$'
+GROUPS ?= ^flink-
+kafka-lag: ## Lag of the consumer groups matching GROUPS (regex; default the Flink jobs): committed offset vs log end
+	@groups=$$($(KAFKA_BIN)/kafka-consumer-groups.sh $(BOOTSTRAP) --list 2>/dev/null | grep -E '$(GROUPS)' | sort); \
+	test -n "$$groups" || { echo "no consumer group matches $(GROUPS)"; exit 0; }; \
+	printf '%-24s %-32s %9s %10s %10s %6s\n' GROUP TOPIC PARTITION COMMITTED LOG-END LAG; \
+	for g in $$groups; do $(KAFKA_BIN)/kafka-consumer-groups.sh $(BOOTSTRAP) --describe --group $$g 2>/dev/null \
+		| awk -v g=$$g '$$1 == g {printf "%-24s %-32s %9s %10s %10s %6s\n", $$1, $$2, $$3, $$4, $$5, $$6}'; done
 
-kafka-tail: ## Decode the last N records of TOPIC with the registry (key, partition, offset, value)
-	@$(TOOLS_RUN) /opt/dataplatform/flink/tools/tail.py --topic $(TOPIC) --last $(N)
+OP ?=
+kafka-tail: ## Decode the last N records of TOPIC with the registry (key, partition, offset, value); OP=c|u|d filters CDC events
+	@$(TOOLS_RUN) /opt/dataplatform/flink/tools/tail.py --topic $(TOPIC) --last $(N) $(if $(OP),--op $(OP),)
 
 registry-subjects: ## Subjects, versions and the global compatibility rule (Confluent-compatible API)
 	@echo "global rule: $$($(REGISTRY_CURL) $(CCOMPAT)/config)"
@@ -290,6 +296,9 @@ flink-submit-datastream: ## Submit the DataStream API job (patient visits, late 
 
 flink-jobs: ## List the jobs of the session cluster
 	@$(FLINK_EXEC) list -a 2>/dev/null | grep -E ' : |Running|Scheduled|Terminated|No ' || true
+
+flink-metrics: ## Running jobs: records in/out per vertex and late records dropped (Flink REST)
+	@$(TOOLS_RUN) /opt/dataplatform/flink/tools/job_metrics.py 2>&1 | grep -vE 'Container'
 
 flink-stop: ## Stop JOB (job id from flink-jobs) with a savepoint in the flink-data volume
 	@test -n "$(JOB)" || { echo "set JOB to a job id (make flink-jobs)" >&2; exit 1; }
