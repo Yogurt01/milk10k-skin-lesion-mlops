@@ -112,6 +112,8 @@ def main() -> int:
     create_sink(t, "patient_visits", OUTPUT_COLUMNS, args, args.output_topic, key="patient_id")
     create_sink(t, "late_events", LATE_COLUMNS, args, args.late_topic, key=None)
 
+    # PyFlink's Row refuses attribute names that start with "_" (AttributeError), so Debezium's __op and
+    # __source_ts_ms are renamed before the rows reach Python
     visits = t.to_data_stream(
         t.sql_query("SELECT visit_id, patient_id, __op AS op, __source_ts_ms AS source_ts_ms, event_ts FROM visits")
     )

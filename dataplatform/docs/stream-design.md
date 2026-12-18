@@ -172,7 +172,7 @@ Window sizes and the watermark delay are job arguments (`--window 5m --watermark
 | rowtime as `TIMESTAMP_LTZ(3)` | PyFlink's coders do not support `TIMESTAMP(3)` (`LocalDateTime`). The window function reads the `Instant` as seconds/nanos. |
 | `Time.milliseconds(...)` for window sizes | PyFlink 2.3.1's window assigners call `size.to_milliseconds()`; `Duration` fails. |
 | `OutputTag("late-visits", stream.get_type())` | The late side output carries the input row type; a `STRING` tag fails in the coder. |
-| Debezium's `__op` renamed to `op` before `to_data_stream` | Python mangles `row.__op` inside a class body (`_PatientVisits__op`), so the window function could not read it (found in Part B). |
+| Debezium's `__op` and `__source_ts_ms` renamed to `op` and `source_ts_ms` before `to_data_stream` | PyFlink's `Row.__getattr__` raises `AttributeError` for any name that starts with `_`, so the window function could not read `__op` (found in Part B; inside a class body Python would also mangle `e.__op`) |
 
 ## 8. Out-of-order replay test
 
