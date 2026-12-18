@@ -146,19 +146,35 @@ services:
     mem_limit: 3g
 
   # ---------------------------------------------------------------- batch: synthetic OLTP source
-  # SYNTHETIC outpatient records keyed to real ISIC ids (docs/batch-design.md, section 2). The stream stage adds
-  # the continuous writer and logical replication; wal_level stays at the default here.
+  # SYNTHETIC outpatient records keyed to real ISIC ids (docs/batch-design.md, section 2). Logical replication is on
+  # in every profile (docs/stream-design.md, section 2): wal_level=logical, slots and WAL senders for Debezium, and
+  # max_slot_wal_keep_size so a stopped connector cannot fill the disk (the slot is invalidated instead).
   clinic-db:
     image: *postgres-image
     profiles: [batch, stream]
-    command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - max_connections=50
+      - -c
+      - wal_level=logical
+      - -c
+      - max_replication_slots=4
+      - -c
+      - max_wal_senders=4
+      - -c
+      - max_slot_wal_keep_size=1GB
     environment:
       POSTGRES_DB: clinic
       POSTGRES_USER: ${CLINIC_DB_USER:-}
       POSTGRES_PASSWORD: ${CLINIC_DB_PASSWORD:-}
-      # read by initdb/02-reader-role.sh (psql \getenv) to create the read-only role
+      # read by initdb/02-reader-role.sh and 03-cdc.sh (psql \getenv) to create the read-only and the CDC roles
       CLINIC_READER_USER: ${CLINIC_READER_USER:-}
       CLINIC_READER_PASSWORD: ${CLINIC_READER_PASSWORD:-}
+      CLINIC_CDC_USER: ${CLINIC_CDC_USER:-}
+      CLINIC_CDC_PASSWORD: ${CLINIC_CDC_PASSWORD:-}
     ports:
       - "127.0.0.1:${CLINIC_DB_PORT:-18010}:5432"
     volumes:
@@ -189,7 +205,231 @@ services:
         bind:
           create_host_path: false
 
+  # ---------------------------------------------------------------- stream: Kafka, registry, CDC, Flink
+  # docs/stream-design.md. Trino, Spark and MinIO are off in this profile (memory budget about 6 GB).
+  kafka:
+    image: apache/kafka@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    profiles: [stream]
+    environment:
+      # one KRaft node (broker + controller); the cluster id is a fixed constant, not a secret
+      CLUSTER_ID: bxwqXjt9ToqcQS1fepsOEw
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_LISTENERS: INTERNAL://:19092,EXTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,EXTERNAL://localhost:${KAFKA_PORT:-18310}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      KAFKA_HEAP_OPTS: -Xms384m -Xmx384m
+    ports:
+      - "127.0.0.1:${KAFKA_PORT:-18310}:9092"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:19092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 10s
+    mem_limit: 768m
+    restart: unless-stopped
+
+  # Topics the jobs write and the late-event topic (CDC topics are created by Connect, the registry journal by the
+  # registry); idempotent. One-shot.
+  kafka-init:
+    image: apache/kafka@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+    profiles: [stream]
+    entrypoint: ["bash", "/init/init.sh"]
+    environment:
+      KAFKA_OPTS: -Xmx128m
+    volumes:
+      - ../kafka:/init:ro
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+
+  # Apicurio Registry with KafkaSQL storage: schemas are kept in the compacted topic kafkasql-journal on our broker
+  # and replayed at start, so they survive restarts (the in-memory default loses them, and old messages would point
+  # to ids that no longer exist). Confluent-compatible API under /apis/ccompat/v7.
+  schema-registry:
+    image: apicurio/apicurio-registry@sha256:b60915d376d026340cb677286017e4f1df9351a3e4f95acbe63e0d43ab7dd962
+    profiles: [stream]
+    environment:
+      APICURIO_STORAGE_KIND: kafkasql
+      APICURIO_KAFKASQL_BOOTSTRAP_SERVERS: kafka:19092
+      JAVA_OPTS_APPEND: -Xms64m -Xmx256m
+    ports:
+      - "127.0.0.1:${SCHEMA_REGISTRY_PORT:-18312}:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9000/health/ready >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Global compatibility rule BACKWARD through the Confluent-compatible API (idempotent; the registry default is NONE).
+  registry-init:
+    image: apicurio/apicurio-registry@sha256:b60915d376d026340cb677286017e4f1df9351a3e4f95acbe63e0d43ab7dd962
+    profiles: [stream]
+    entrypoint: ["bash", "/init/init.sh"]
+    environment:
+      REGISTRY_URL: http://schema-registry:8080/apis/ccompat/v7
+    volumes:
+      - ../registry:/init:ro
+    depends_on:
+      schema-registry:
+        condition: service_healthy
+    restart: "no"
+
+  # Kafka Connect worker with the Debezium connectors and the Apicurio Avro converter. The connector config
+  # (connect/clinic-cdc.json, registered by `make cdc-register`) reads the CDC account from this container's
+  # environment through EnvVarConfigProvider, limited to the two CLINIC_CDC_* variables.
+  connect:
+    image: quay.io/debezium/connect@sha256:254bbc0b38130a78f825f751eaf383b9446cdccde8071468b82d865d7a2279ff
+    profiles: [stream]
+    environment:
+      BOOTSTRAP_SERVERS: kafka:19092
+      GROUP_ID: connect-cluster
+      CONFIG_STORAGE_TOPIC: _connect-configs
+      OFFSET_STORAGE_TOPIC: _connect-offsets
+      STATUS_STORAGE_TOPIC: _connect-status
+      CONFIG_STORAGE_REPLICATION_FACTOR: 1
+      OFFSET_STORAGE_REPLICATION_FACTOR: 1
+      STATUS_STORAGE_REPLICATION_FACTOR: 1
+      ENABLE_APICURIO_CONVERTERS: "true"
+      HEAP_OPTS: -Xms256m -Xmx512m
+      CONNECT_CONFIG_PROVIDERS: env
+      CONNECT_CONFIG_PROVIDERS_ENV_CLASS: org.apache.kafka.common.config.provider.EnvVarConfigProvider
+      CONNECT_CONFIG_PROVIDERS_ENV_PARAM_ALLOWLIST_PATTERN: ^CLINIC_CDC_(USER|PASSWORD)$$
+      CLINIC_CDC_USER: ${CLINIC_CDC_USER:-}
+      CLINIC_CDC_PASSWORD: ${CLINIC_CDC_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${CONNECT_PORT:-18313}:8083"
+    depends_on:
+      kafka:
+        condition: service_healthy
+      registry-init:
+        condition: service_completed_successfully
+      clinic-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8083/connectors >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+    mem_limit: 1g
+    restart: unless-stopped
+
+  # Flink session cluster (JobManager + one TaskManager with 4 slots: two long-running jobs plus test jobs). Checkpoints and savepoints go to the named
+  # volume flink-data (local now; object storage in the GKE stage). Jobs are submitted with `make flink-submit-*`.
+  flink-jobmanager:
+    build:
+      context: ../flink
+    image: &flink-image milk10k-data/flink:2.3.1-py3.12
+    profiles: [stream]
+    command: jobmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        jobmanager.memory.process.size: 768m
+        state.backend.type: hashmap
+        execution.checkpointing.interval: 10s
+        execution.checkpointing.dir: file:///flink-data/checkpoints
+        execution.checkpointing.savepoint-dir: file:///flink-data/savepoints
+        python.executable: /opt/venv/bin/python
+        python.client.executable: /opt/venv/bin/python
+    ports:
+      - "127.0.0.1:${FLINK_UI_PORT:-18314}:8081"
+    volumes:
+      - flink-data:/flink-data
+      - ../flink/jobs:/opt/dataplatform/flink/jobs:ro
+      - ../flink/tests:/opt/dataplatform/flink/tests:ro
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      registry-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8081/overview >/dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
+    mem_limit: 1g
+    restart: unless-stopped
+
+  flink-taskmanager:
+    image: *flink-image
+    profiles: [stream]
+    command: taskmanager
+    environment:
+      FLINK_PROPERTIES: |
+        jobmanager.rpc.address: flink-jobmanager
+        taskmanager.numberOfTaskSlots: 4
+        taskmanager.memory.process.size: 1536m
+        state.backend.type: hashmap
+        execution.checkpointing.dir: file:///flink-data/checkpoints
+        python.executable: /opt/venv/bin/python
+    volumes:
+      - flink-data:/flink-data
+      - ../flink/jobs:/opt/dataplatform/flink/jobs:ro
+    depends_on:
+      flink-jobmanager:
+        condition: service_healthy
+    mem_limit: 2g
+    restart: unless-stopped
+
+  # Continuous writer of SYNTHETIC clinic events (owner account, like the seed); on the Flink image, which has
+  # psycopg in its lock. Never started by `make up`: `make writer` runs it, `make writer-stop` stops it. The sample
+  # package is mounted read-only to know which images have no observation yet.
+  clinic-writer:
+    image: *flink-image
+    profiles: [stream-jobs]
+    entrypoint: ["python", "/opt/dataplatform/clinic/writer.py"]
+    command: ${WRITER_ARGS:---rate 1}
+    environment:
+      CLINIC_DB_USER: ${CLINIC_DB_USER:-}
+      CLINIC_DB_PASSWORD: ${CLINIC_DB_PASSWORD:-}
+    volumes:
+      - ../clinic:/opt/dataplatform/clinic:ro
+      - type: bind
+        source: ${DP_DATA_DIR:-./dp-data-dir-not-set}
+        target: /source
+        read_only: true
+        bind:
+          create_host_path: false
+    mem_limit: 256m
+
+  # One-shot tools on the Flink image in PyFlink local mode (own mini cluster, no session slot): decode topics with
+  # the registry (tools/tail.py), the replay test's producer and checker. Never started by `make up`.
+  stream-tools:
+    image: *flink-image
+    profiles: [stream-jobs]
+    entrypoint: ["python"]
+    environment:
+      KAFKA_BOOTSTRAP: kafka:19092
+      REGISTRY_URL: http://schema-registry:8080/apis/ccompat/v7
+    volumes:
+      - ../flink:/opt/dataplatform/flink:ro
+    mem_limit: 1g
+
 volumes:
   minio-data:
   catalog-db-data:
   clinic-db-data:
+  kafka-data:
+  flink-data:

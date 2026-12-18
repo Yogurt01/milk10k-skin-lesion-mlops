@@ -15,7 +15,9 @@ COMPOSE = docker compose -p $(PROJECT) -f compose/compose.yaml $(ENV_FILE)
 
 # Variables that must be set (non-empty) in .env before a profile starts. Values are never printed.
 REQUIRED_lake := MINIO_ROOT_USER MINIO_ROOT_PASSWORD LAKE_S3_ACCESS_KEY LAKE_S3_SECRET_KEY CATALOG_DB_USER CATALOG_DB_PASSWORD
-REQUIRED_batch := $(REQUIRED_lake) CLINIC_DB_USER CLINIC_DB_PASSWORD CLINIC_READER_USER CLINIC_READER_PASSWORD DP_REPORTS_DIR
+CLINIC_ACCOUNTS := CLINIC_DB_USER CLINIC_DB_PASSWORD CLINIC_READER_USER CLINIC_READER_PASSWORD CLINIC_CDC_USER CLINIC_CDC_PASSWORD
+REQUIRED_batch := $(REQUIRED_lake) $(CLINIC_ACCOUNTS) DP_REPORTS_DIR
+REQUIRED_stream := $(CLINIC_ACCOUNTS) DP_DATA_DIR DP_REPORTS_DIR
 
 # Package folder under DP_DATA_DIR to ingest (its dataset_id; must have a row in ingest/dataset_releases.csv).
 DATASET ?= isic2018_task3_train
@@ -25,6 +27,7 @@ SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
 UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --group test --no-emit-project --no-header -q
 # Flink image environment: separate uv project (PyFlink pins pyarrow<21, pandas<2.3); runtime packages only.
 FLINK_UV_EXPORT = uv export --project flink --frozen --no-dev --no-emit-project --no-header -q
+FLINK_UV_EXPORT_TEST = uv export --project flink --frozen --only-group test --no-emit-project --no-header -q
 TRINO_EXEC = $(COMPOSE) exec -T trino trino --catalog lake
 
 .PHONY: reports-dir bronze-change-test gx gx-fail gx-results gx-docs catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test test-image help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
@@ -98,6 +101,7 @@ lock: ## Re-lock both phase 2 Python environments (uv.lock, flink/uv.lock) and e
 	$(UV_EXPORT) -o spark/requirements.txt
 	uv lock --project flink
 	$(FLINK_UV_EXPORT) -o flink/requirements.txt
+	$(FLINK_UV_EXPORT_TEST) -o flink/requirements-test.txt
 
 check-lock: ## Fail when a lock is stale or an image requirements file differs from its lock
 	uv lock --project . --check
@@ -106,7 +110,9 @@ check-lock: ## Fail when a lock is stale or an image requirements file differs f
 	uv lock --project flink --check
 	@$(FLINK_UV_EXPORT) | diff -q - flink/requirements.txt >/dev/null \
 		|| { echo "flink/requirements.txt differs from flink/uv.lock: run make -C dataplatform lock" >&2; exit 1; }
-	@echo "uv.lock, flink/uv.lock and both requirements files are in sync"
+	@$(FLINK_UV_EXPORT_TEST) | diff -q - flink/requirements-test.txt >/dev/null \
+		|| { echo "flink/requirements-test.txt differs from flink/uv.lock: run make -C dataplatform lock" >&2; exit 1; }
+	@echo "uv.lock, flink/uv.lock and the three requirements files are in sync"
 
 test: ## Host tests of the phase 2 code (uv environment dataplatform/.venv); Spark tests are skipped here
 	uv run --project . pytest -q
@@ -182,3 +188,120 @@ gx-docs: ## Serve the GX Data Docs on http://127.0.0.1:18212 (host Python, Ctrl-
 
 bronze-change-test: check-data ## Test the bronze changed-row path in lake.bronze_test (copied package files; dropped after)
 	$(SPARK_RUN) /opt/dataplatform/jobs/bronze_change_test.py --dataset $(DATASET)
+
+# ---------------------------------------------------------------- stream stage (docs/stream-design.md)
+# Window size and watermark delay of both Flink jobs (5m / 1m by default; WINDOW=1m WATERMARK=15s for the video).
+WINDOW ?= 5m
+WATERMARK ?= 1m
+# Continuous writer: visits per second, random seed, extra arguments (e.g. WRITER_EXTRA="--late-fraction 0.1").
+RATE ?= 1
+SEED ?= 2026
+STEPS ?= 60
+WRITER_EXTRA ?=
+TOPIC ?= cdc.clinic.lesion_observations
+N ?= 5
+FLINK_IMAGE := milk10k-data/flink:2.3.1-py3.12
+FLINK_EXEC = $(COMPOSE) exec -T flink-jobmanager /opt/flink/bin/flink
+FLINK_JOBS := /opt/dataplatform/flink/jobs
+JOB_ARGS = --window $(WINDOW) --watermark $(WATERMARK)
+TOOLS_RUN = $(COMPOSE) --profile stream-jobs run --rm --no-deps stream-tools
+KAFKA_BIN = $(COMPOSE) exec -T kafka /opt/kafka/bin
+BOOTSTRAP := --bootstrap-server kafka:19092
+CONNECT_URL := http://localhost:8083/connectors/clinic-cdc
+CONNECT_CURL = $(COMPOSE) exec -T connect curl -sS
+REGISTRY_CURL = $(COMPOSE) exec -T schema-registry curl -sS
+CCOMPAT := http://localhost:8080/apis/ccompat/v7
+
+.PHONY: flink-image flink-test-image cdc-setup wal-check cdc-register cdc-status cdc-config cdc-reset writer writer-run \
+	writer-stop writer-logs kafka-topics kafka-lag kafka-tail registry-subjects registry-reject-demo registry-restart-check \
+	flink-submit-table flink-submit-datastream flink-jobs flink-stop stream-replay-test test-flink stream-stats
+
+flink-image: ## Build the Flink image (Flink digest, two pinned jars, Python 3.12 + hashed PyFlink lock)
+	$(COMPOSE) --profile stream build flink-jobmanager
+
+flink-test-image: ## Build the Flink test image (the runtime image plus pytest; the runtime image has no pytest)
+	docker build -q --target test -t $(FLINK_IMAGE)-test flink
+
+cdc-setup: ## CDC role, grants, replica identity and publication on the running clinic-db (idempotent)
+	$(COMPOSE) exec -T clinic-db bash /docker-entrypoint-initdb.d/03-cdc.sh
+
+wal-check: ## Show wal_level, the publication, replica identities, the replication slot and the CDC role (no secrets)
+	@$(COMPOSE) exec -T clinic-db sh -c 'psql -U "$$POSTGRES_USER" -d clinic -q -X -f -' < clinic-db/cdc-check.sql
+
+cdc-register: ## Create or update the Debezium connector from connect/clinic-cdc.json (PUT, idempotent)
+	@$(CONNECT_CURL) -o /dev/null -w 'connector clinic-cdc: HTTP %{http_code}\n' -X PUT -H 'Content-Type: application/json' \
+		--data-binary @- $(CONNECT_URL)/config < connect/clinic-cdc.json
+
+cdc-status: ## Connector and task state
+	@$(CONNECT_CURL) $(CONNECT_URL)/status | python3 -m json.tool
+
+cdc-config: ## The connector config as Connect stores it (the CDC account shows as ${env:...} placeholders)
+	@$(CONNECT_CURL) $(CONNECT_URL)/config | python3 -m json.tool | grep -E '"database\.|"snapshot|"transforms|"publication'
+
+cdc-reset: ## Stop and delete the connector, its offsets and the replication slot (CDC restarts from now)
+	-@$(CONNECT_CURL) -o /dev/null -X PUT $(CONNECT_URL)/stop; sleep 3
+	-@$(CONNECT_CURL) -o /dev/null -X DELETE $(CONNECT_URL)/offsets
+	-@$(CONNECT_CURL) -o /dev/null -X DELETE $(CONNECT_URL)
+	@$(COMPOSE) exec -T clinic-db sh -c 'psql -U "$$POSTGRES_USER" -d clinic -qAtX -c \
+		"SELECT '"'"'slot dropped: '"'"' || pg_drop_replication_slot(slot_name)::text FROM pg_replication_slots WHERE slot_name = '"'"'clinic_cdc_slot'"'"'"'
+
+writer: check-data ## Start the continuous writer in the background (RATE visits/s, SEED, WRITER_EXTRA)
+	WRITER_ARGS="--rate $(RATE) --seed $(SEED) $(WRITER_EXTRA)" $(COMPOSE) --profile stream-jobs up -d --no-deps clinic-writer
+
+writer-run: check-data ## Run the writer in the foreground for STEPS visits, then print its summary
+	$(COMPOSE) --profile stream-jobs run --rm --no-deps clinic-writer --rate $(RATE) --seed $(SEED) --max-steps $(STEPS) $(WRITER_EXTRA)
+
+writer-stop: ## Stop the background writer (it finishes the current visit and prints a summary)
+	$(COMPOSE) --profile stream-jobs stop clinic-writer
+	@$(COMPOSE) --profile stream-jobs logs --no-log-prefix --tail 2 clinic-writer
+
+writer-logs: ## Last lines of the background writer
+	@$(COMPOSE) --profile stream-jobs logs --no-log-prefix --tail 5 clinic-writer
+
+kafka-topics: ## Partitions, replication and retention of every topic (internal topics excluded)
+	@$(KAFKA_BIN)/kafka-topics.sh $(BOOTSTRAP) --describe --exclude-internal | grep -E '^Topic:' \
+		| sed -E 's/TopicId: [^ ]+\s+//; s/\t+/  /g'
+
+kafka-lag: ## Consumer groups with their partitions, committed offsets and lag
+	@$(KAFKA_BIN)/kafka-consumer-groups.sh $(BOOTSTRAP) --describe --all-groups 2>/dev/null | grep -vE '^\s*$$'
+
+kafka-tail: ## Decode the last N records of TOPIC with the registry (key, partition, offset, value)
+	@$(TOOLS_RUN) /opt/dataplatform/flink/tools/tail.py --topic $(TOPIC) --last $(N)
+
+registry-subjects: ## Subjects, versions and the global compatibility rule (Confluent-compatible API)
+	@echo "global rule: $$($(REGISTRY_CURL) $(CCOMPAT)/config)"
+	@for s in $$($(REGISTRY_CURL) $(CCOMPAT)/subjects | python3 -c 'import json,sys; print(" ".join(json.load(sys.stdin)))'); do \
+		echo "$$s versions $$($(REGISTRY_CURL) $(CCOMPAT)/subjects/$$s/versions)"; done
+
+registry-reject-demo: ## Show that an incompatible change of a CDC value schema is rejected (HTTP 409); nothing is changed
+	@$(TOOLS_RUN) /opt/dataplatform/flink/tools/reject_demo.py cdc.clinic.lesion_observations-value
+
+registry-restart-check: ## Restart the registry, then show the subjects and decode old CDC records again
+	$(COMPOSE) restart schema-registry
+	@until $(REGISTRY_CURL) -f -o /dev/null http://localhost:9000/health/ready 2>/dev/null; do sleep 2; done
+	@$(MAKE) registry-subjects
+	@$(MAKE) kafka-tail TOPIC=$(TOPIC) N=$(N)
+
+flink-submit-table: ## Submit the Table API job (lesion activity windows) (WINDOW, WATERMARK; SAVEPOINT= to resume)
+	$(FLINK_EXEC) run -d $(if $(SAVEPOINT),-s $(SAVEPOINT),) -pyfs $(FLINK_JOBS) -py $(FLINK_JOBS)/lesion_activity.py $(JOB_ARGS)
+
+flink-submit-datastream: ## Submit the DataStream API job (patient visits, late side output) (WINDOW, WATERMARK; SAVEPOINT=)
+	$(FLINK_EXEC) run -d $(if $(SAVEPOINT),-s $(SAVEPOINT),) -pyfs $(FLINK_JOBS) -py $(FLINK_JOBS)/patient_visits.py $(JOB_ARGS)
+
+flink-jobs: ## List the jobs of the session cluster
+	@$(FLINK_EXEC) list -a 2>/dev/null | grep -E ' : |Running|Scheduled|Terminated|No ' || true
+
+flink-stop: ## Stop JOB (job id from flink-jobs) with a savepoint in the flink-data volume
+	@test -n "$(JOB)" || { echo "set JOB to a job id (make flink-jobs)" >&2; exit 1; }
+	$(FLINK_EXEC) stop $(JOB)
+
+stream-replay-test: ## Out-of-order replay of a fixed event list through both jobs, compared with the reference model
+	@bash flink/tests/replay.sh
+
+test-flink: flink-test-image ## PyFlink unit tests in the Flink test image (local mini cluster; no running services)
+	docker run --rm --network none --hostname localhost -v "$(CURDIR)/flink:/opt/dataplatform/flink:ro" \
+		-w /opt/dataplatform/flink $(FLINK_IMAGE)-test python -m pytest -q -p no:cacheprovider tests
+
+DURATION ?= 120
+stream-stats: ## Sample docker stats of the project every 5 s for DURATION seconds; max per service and total
+	@python3 tools/sample_stats.py --project $(PROJECT) --seconds $(DURATION)
