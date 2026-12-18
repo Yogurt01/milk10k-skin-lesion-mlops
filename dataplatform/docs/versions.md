@@ -94,7 +94,7 @@ Part A first proposed Python 3.10 with numpy 2.2.6, pandas 2.3.3, pyarrow 25.0.1
 
 **GX maintenance (2026-12-17).** GitHub `great-expectations/great_expectations` answers "Moved Permanently"; the project lives at `fivetran/great_expectations` (same repository, created 2017, not archived, Apache-2.0, last push 2026-12-15, 12 releases between 2026-06-26 and 2026-11-12). FICO acquired GX Cloud (GX blog, 2026-05-06: <https://greatexpectations.io/blog/an-update-from-great-expectations/>); Fivetran became steward of the GX Core open-source project (press release 2026-05-13: <https://www.fivetran.com/press/fivetran-to-become-steward-of-the-great-expectations-open-source-community-and-gx-core-project>). Verdict: maintained and open source; the steward change is a risk to watch, not a blocker.
 
-## Stream stage (pinned 2026-12-17, spike-checked; not built yet)
+## Stream stage (pinned 2026-12-17, spike-checked; built 2026-12-19)
 
 Checked on 2026-12-17 against the project pages, Docker Hub / Quay and Maven Central (`maven-metadata.xml`; the Maven search index lagged and showed Flink only up to 2.2.1). Every image below was pulled by digest and ran together in a throw-away spike (design: [stream-design.md](stream-design.md) §11).
 
@@ -123,7 +123,7 @@ Checked on 2026-12-17 against the project pages, Docker Hub / Quay and Maven Cen
 | Candidate | Why not |
 |---|---|
 | Confluent Schema Registry `confluentinc/cp-schema-registry:8.4.1` (`sha256:fbc6b579ae0df2a978871653f868f6a6c398ebb305e53745a7b36dd13b8adc87`) | Debezium images ship no Confluent converter since 2.0 (about 20 jars to add: kafka-connect-avro-converter, kafka-avro-serializer, kafka-schema-registry-client, common-config, ... ); the licence is mixed (the repository's `core/LICENSE` is Apache-2.0, while Confluent's FAQ lists Schema Registry under the Confluent Community License, whose only restriction is a competing SaaS: a portfolio would be allowed either way); the Apicurio path works end to end (spike). <https://www.confluent.io/confluent-community-license-faq/>, <https://github.com/confluentinc/schema-registry> |
-| Kafka UI (`kafbat/kafka-ui`, Apache-2.0) | another JVM (about 250-400 MB [verify]) inside the 6 GB budget; topics, lag and messages are shown with the Kafka CLI in the broker image, jobs and watermarks in the Flink UI, schemas in the registry API. Port 18311 stays reserved if the owner wants it for the video. <https://github.com/kafbat/kafka-ui> |
+| Kafka UI (`kafbat/kafka-ui`, Apache-2.0) | another JVM (about 250-400 MB [verify]) inside the 6 GB budget; topics, lag and messages are shown with the Kafka CLI in the broker image, jobs and watermarks in the Flink UI, schemas in the registry API. Not built (owner decision, 2026-12-19); port 18311 stays reserved. <https://github.com/kafbat/kafka-ui> |
 | Flink 2.3.1 on Java 21 (`sha256:62722dcb41153c6bc260e434dbe642ac05195734eef889963018f0ed39c27adf`) | Java 17 is the image default and the same Java as the Spark image |
 
 ## Local tooling at the time of pinning

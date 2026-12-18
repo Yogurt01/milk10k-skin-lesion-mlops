@@ -20,8 +20,8 @@ These tools listen on the port below inside their container. Publishing them wit
 
 | Container default | Services |
 |---:|---|
-| 8080 | Trino, Airflow, Spark master UI, Kafka UI |
-| 8081 | Flink UI, Schema Registry |
+| 8080 | Trino, Airflow, Spark master UI, Kafka UI, Apicurio Registry (API; health on 9000, not published) |
+| 8081 | Flink UI (Confluent's Schema Registry also uses 8081; Apicurio does not) |
 
 ## Reserved for phase 2: 18000-18999
 
@@ -40,8 +40,8 @@ This table is a plan, amended as services are added. Checked for S1 on 2026-12-1
 | 18211 | 7077 | Spark master | S2 |
 | 18212 | - | GX Data Docs (host static server on demand, `make gx-docs`, `GX_DOCS_PORT`) | S2 |
 | 18310 | 9092 | Kafka (host listener) | S3 |
-| 18311 | 8080 | Kafka UI | S3 |
-| 18312 | 8081 | Schema Registry | S3 |
+| 18311 | 8080 | Kafka UI (reserved, not built: no Kafka UI by decision) | S3 |
+| 18312 | 8080 | Schema Registry (Apicurio 3.4.1) | S3 |
 | 18313 | 8083 | Kafka Connect (Debezium) REST | S3 |
 | 18314 | 8081 | Flink UI | S3 |
 | 18410 | 8080 | Airflow UI | S4 |

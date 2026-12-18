@@ -1,236 +1,275 @@
 # Stream stage design: CDC + Kafka + Flink
 
-Status: **design for review (Part A, 2026-12-17)**; nothing in this note is built yet except what the spike (§11) ran in a throw-away stack. Versions and sources: [versions.md](versions.md) "Stream stage". Ports: [ports.md](ports.md). Earlier designs this builds on: [lake-design.md](lake-design.md) (convention columns, entity keys), [batch-design.md](batch-design.md) §2 (clinic-db, the CDC plan).
+Status: **built (Part B, 2026-12-19)**. The design was reviewed in Part A (2026-12-17). The owner's decisions are in §1, and each section describes what runs now. Versions and sources: [versions.md](versions.md), section "Stream stage". Ports: [ports.md](ports.md). This builds on [lake-design.md](lake-design.md) (convention columns, entity keys) and [batch-design.md](batch-design.md) §2 (clinic-db). How to run it: [README](../README.md), section "Stream stage".
 
 ```
-clinic-db (PostgreSQL 18.7, wal_level=logical)          clinic-writer (seeded inserts/updates, late events)
+clinic-db (PostgreSQL 18.7, wal_level=logical)          clinic-writer (seeded visits, re-examinations, late events)
    │ publication clinic_cdc, slot clinic_cdc_slot  ◄──────────┘
    ▼
 Debezium Connect 3.7.1 ──Avro (Apicurio converter, Confluent wire format)──► Kafka 4.4.0 (KRaft)
-   │                                     │ subjects <topic>-value / -key       cdc.clinic.<table>
-   ▼                                     ▼                                       │
-Apicurio Registry 3.4.1 (BACKWARD) ◄────── Flink 2.3.1 session cluster (PyFlink, Python 3.12)
+   │ ExtractNewRecordState (flat events)  │ subjects <topic>-key / -value       cdc.clinic.<table>
+   ▼                                      ▼                                       │
+Apicurio Registry 3.4.1 (KafkaSQL, BACKWARD) ◄── Flink 2.3.1 session cluster (PyFlink, Python 3.12)
                                           ├─ Table API job   → stream.lesion-activity   (→ Feast freshen, S6)
                                           └─ DataStream job  → stream.patient-visits, stream.late-events
 ```
 
-## 1. Decisions in one table
+## 1. Decisions
 
-| Topic | Proposal | Why |
-|---|---|---|
-| Registry | **Apicurio Registry 3.4.1**, Confluent-compatible API `/apis/ccompat/v7`, storage `kafkasql` | Apache-2.0; its converter is already in the Debezium image; Flink's `avro-confluent` format works against it (spike); 261-264 MiB measured |
-| CDC envelope | Debezium `ExtractNewRecordState` (flat rows + `__op`, `__source_ts_ms`, `__deleted`) | the window jobs need an append-only event stream; `REPLICA IDENTITY DEFAULT` is then enough |
-| Event time | the source column (`observed_at`, `visit_at`), not Debezium `ts_ms` | §4 |
-| Windows | event-time tumbling windows with bounded-out-of-orderness watermarks; Table API drops late events, DataStream routes them to a side output | spec D5; both APIs (P2-STR-06) |
-| State | hashmap state backend, checkpoints every 10 s to a local named volume; MinIO/GCS through the S3 plugin in S5 | §9 |
-| Kafka UI | none; Kafka CLI + Flink UI + registry API | memory (§9); port 18311 stays reserved |
-| Snapshot | `snapshot.mode=no_data`: CDC starts at the current WAL position | the 9,812 seeded rows are already in the lake (batch); replaying them would only create historic windows |
+The owner decided these on 2026-12-19, in the Part B brief. The "As built" column records what was needed.
+
+| # | Topic | Decision | As built |
+|---|---|---|---|
+| 1 | Registry | Apicurio 3.4.1 with storage that survives restarts. Compatibility BACKWARD is set by an init step. | **KafkaSQL** storage on the stage's Kafka (§6). The one-shot `registry-init` sets the global rule to BACKWARD. Restart proof: after `docker compose restart schema-registry`, the subjects, ids and rule are still there, and the old CDC records still decode (§6). |
+| 2 | Kafka UI | none. Evidence comes from the CLI and the Flink UI. | none (port 18311 stays reserved). |
+| 3 | `lesion_observations.isic_id` | stays `NOT NULL`. The writer creates observations only for real images and re-examines existing ones. The batch schema and GX checks do not change. | The writer's first examinations use the sample images that have no observation yet (196 at the start of the last run). Everything else is re-examinations (UPDATE) and new visits (§3). The batch JDBC re-read after the change gave the same counts and hashes (§2). |
+| 4 | CDC envelope | Flattened, append-only events first. If updates or deletes are wrong, add `REPLICA IDENTITY FULL` and keep the flattening. | **FULL was needed, for deletes.** With DEFAULT, a flattened delete carries only the key: `patient_id ""` and `visit_at 1970-01-01T00:00:00Z` (placeholders for NOT NULL columns). Updates were complete with DEFAULT. All four tables now use FULL (§2). |
+| 5 | Checkpoints | local volume now, object storage in the GKE stage. | `file:///flink-data/checkpoints` and `/savepoints` on the `flink-data` volume (§9). |
+| 6 | Snapshot | CDC starts from now, with no initial snapshot. | `snapshot.mode=no_data`. The 9,812 seeded observations reach the lake through batch only (§2). |
+| 7 | Windows | default 5 min with a 1 min watermark delay, configurable; 1 min for the demo video. | `WINDOW ?= 5m`, `WATERMARK ?= 1m` (make variables, passed as `--window/--watermark`). Demo: `WINDOW=1m` (§7). |
+| 8 | `wal_level` | logical in every profile; re-run the batch JDBC read once. | One clinic-db service for all profiles. The re-check gave the same counts and md5 values as S2 (§2). |
+
+Other choices made while building: Debezium's event time is the **source column** (§4), not `ts_ms`. The Table API job drops late events and counts them; the DataStream job sends them to a side output (§7). Sinks are at-least-once (§9).
 
 ## 2. clinic-db CDC setup (P2-STR-01)
 
-**Server settings** (one service for the `batch` and `stream` profiles; a `wal_level` change needs one restart, harmless for batch): `wal_level=logical`, `max_replication_slots=4`, `max_wal_senders=4`, `max_slot_wal_keep_size=1GB` (a stopped connector cannot fill the disk: PostgreSQL invalidates the slot instead, and `make cdc-reset` recreates it).
+**Server settings**, on the one clinic-db service used by the `batch` and `stream` profiles: `wal_level=logical`, `max_replication_slots=4`, `max_wal_senders=4`, `max_slot_wal_keep_size=1GB`. The last one means a stopped connector cannot fill the disk: PostgreSQL invalidates the slot instead, and `make cdc-reset` drops it so that the next `cdc-register` creates a new one. `make wal-check` (`clinic-db/cdc-check.sql`) shows the settings, the publication's tables with their replica identity, the slots with their retained WAL, and the CDC role's attributes and grants.
 
-**Objects**, created by an idempotent script `clinic-db/cdc-setup.sh` that runs both as an init script (new volume) and through `make -C dataplatform cdc-setup` (the existing volume: init scripts only run on an empty one). It reads the names and the password from the container environment, as the reader-role script does (no secret on a command line or in a committed file):
+**Objects** come from `clinic-db/initdb/03-cdc.sh`, an idempotent script. It runs as an init script on a new volume and through `make cdc-setup` on an existing one. It reads the role name and password from the container environment with psql `\getenv`, so no secret appears on a command line or in a committed file.
 
 | Object | Definition |
 |---|---|
-| Publication | `CREATE PUBLICATION clinic_cdc FOR TABLE clinic.patients, clinic.lesions, clinic.visits, clinic.lesion_observations` (not `seed_info`), created by the schema owner `CLINIC_DB_USER`; the connector runs with `publication.autocreate.mode=disabled`, so it needs no `CREATE` on the database and no table ownership |
-| Replication slot | `clinic_cdc_slot` (pgoutput), created by the connector at first start (needs only `REPLICATION`) |
-| CDC role | `CLINIC_CDC_USER` / `CLINIC_CDC_PASSWORD` (new names in `.env.example`, empty values): `LOGIN REPLICATION`, no superuser, no `CREATE`; `GRANT CONNECT ON DATABASE clinic`, `GRANT USAGE ON SCHEMA clinic`, `GRANT SELECT` on the four published tables only (Debezium reads table metadata). The official image's `pg_hba.conf` already accepts it (`host all all all scram-sha-256` covers logical replication connections; spike) |
-| REPLICA IDENTITY | `DEFAULT` (primary key) on all four tables: with the flat envelope only the after-image is used; deletes carry the key. `FULL` is needed only if a consumer uses Flink's `debezium-*` formats, which reject an UPDATE without a before-image (spike: "The "before" field of UPDATE message is null ... set REPLICA IDENTITY to FULL") |
+| Publication | `clinic_cdc FOR TABLE clinic.patients, clinic.lesions, clinic.visits, clinic.lesion_observations` (not `seed_info`), created by the schema owner. The connector runs with `publication.autocreate.mode=disabled`, so it needs neither `CREATE` nor table ownership. |
+| Replication slot | `clinic_cdc_slot` (pgoutput), created by the connector at first start. |
+| CDC role | `CLINIC_CDC_USER` / `CLINIC_CDC_PASSWORD` (in `.env`; `.env.example` has the names with empty values). Attributes `LOGIN REPLICATION NOSUPERUSER NOCREATEDB NOCREATEROLE`. Grants: `CONNECT` on `clinic`, `USAGE` on schema `clinic`, and `SELECT` on the four published tables only. The image's `pg_hba.conf` (`host all all all scram-sha-256`) already accepts replication connections. |
+| REPLICA IDENTITY | **FULL** on the four tables (decision 4). It was tested first with DEFAULT. Updates were complete, because the flat event uses the after-image. Deletes, however, had placeholders in every non-key column, so the DataStream job could not attribute a cancelled visit to its patient or window (evidence `b2-replica-identity-default-visits.log`). With FULL, the delete event carries the old row, including `patient_id` and `visit_at` (`b2-cdc-events-full.log`). The cost is that updates and deletes write the whole old row to the WAL, which is negligible at the writer's rate. |
 
-The connector password never reaches the connector config: Connect runs with `config.providers=env` (`EnvVarConfigProvider`, Kafka 3.5+) and the config says `"database.password": "${env:CLINIC_CDC_PASSWORD}"`; `GET /connectors/clinic-cdc/config` shows only the placeholder (spike checked the same with `FileConfigProvider`; the env provider is [verify] in Part B, file provider is the fallback).
+**The connector's password** never appears in the connector config. Connect runs with `config.providers=env` (`EnvVarConfigProvider`), with an allow-list of `^CLINIC_CDC_(USER|PASSWORD)$`. The config says `${env:CLINIC_CDC_USER}` and `${env:CLINIC_CDC_PASSWORD}`, and `make cdc-config` shows only these placeholders.
 
-**Schema change needed for the writer (owner question 3).** `lesion_observations.isic_id` is `NOT NULL UNIQUE` and holds real ISIC ids. New observations written by the stream writer have no image, and inventing ISIC-looking ids would be misleading. Proposal: `ALTER COLUMN isic_id DROP NOT NULL` (UNIQUE allows many NULLs), a CHECK that only `data_origin='synthetic'` rows created after the seed may have NULL, and a re-run of the batch join and GX checks to show silver is unchanged (the join is from images to observations on `isic_id`, so NULL rows never match [verify the reconciliation counts in Part B]).
+**Decision 8 check.** After the switch to `wal_level=logical`, `make clinic-check` and `make silver` were run once in the `batch` profile. Results: patients 4,986, lesions 7,470, visits 8,128, observations 9,812, with md5 values identical to S2. The reader role is still refused writes. Silver gave image_clinical_rows 10,013, matched 9,810, clinic_flat_rows 9,812, and dropped 2 duplicate sha256 rows, all as before (`b1-wal-batch-recheck.log`).
 
 ## 3. Continuous writer (P2-STR-01)
 
-`dataplatform/clinic/writer.py` (psycopg 3.3.10), run as Compose service `clinic-writer` in the Flink image (which has psycopg in its lock), started and stopped by make targets. It connects as `CLINIC_DB_USER` (the schema owner, like the seed).
+`clinic/writer.py` (psycopg 3) runs as the Compose service `clinic-writer` in the Flink image, whose lock includes psycopg. It connects as `CLINIC_DB_USER`, the schema owner, like the seed. `make writer` starts it in the background, `writer-run` runs it in the foreground for `STEPS`, and `writer-stop` and `writer-logs` stop it and show its output.
 
 | Behaviour | Detail |
 |---|---|
-| Events | per step, with fixed probabilities: a **follow-up visit** for an existing patient (`INSERT visits`), then 1-3 **observations** of that patient's lesions (`INSERT lesion_observations`, `isic_id NULL`, values drawn like the seed); or an **update** of a recent observation (`diameter_mm` correction or `bleeding` flag; the trigger sets `updated_at`) |
-| Rate | `--rate` steps per second (default 1); `--max-steps` to stop (default: run until stopped) |
-| Determinism | `random.Random(--seed)` (default 2026) decides every choice and value; with `--anchor` (a fixed event-time start) and `--no-sleep` the same seed produces the same rows, byte for byte (used by the tests). Entities are chosen from the seeded keys, read once at start in key order |
-| Event-time clock | `observed_at` / `visit_at` = anchor + elapsed time (default anchor: start time, so event time ≈ wall clock) |
-| Out-of-order | `--disorder` (default 20 s): each event time is moved back by a uniform 0..disorder, so events arrive out of order but inside the watermark bound |
-| Late events | `--late-fraction` (default 0.02) of events get an event time `--late-by` (default 10 min) in the past: behind the watermark, so they exercise the late path |
-| Output | one transaction per step; a summary line every 100 steps (inserts, updates, late events); no personal data, all rows `data_origin='synthetic'` |
+| Step | **A new visit** (`INSERT visits`, `visit_type 'follow_up'`) for a random existing patient. Then, for each of that patient's lesions: a **first examination** (`INSERT lesion_observations`) when the lesion has a sample image without an observation (`isic_id` stays real, `NOT NULL` and unique), or else, with probability 0.7, a **re-examination** (`UPDATE` of one of the lesion's observations: the new visit, diameter × U(0.97, 1.06) clipped to 2..40 mm, and new itch/bleeding/changed flags). `observed_at` is the visit time plus 0-15 s. |
+| Cancellations | A share of the visits (`--cancel-fraction`, default 0.05) is inserted and then deleted, without examinations. The delete event is a cancelled visit for the DataStream job. |
+| Rate | `--rate` visits per second (default 1), using a drift-free clock (`anchor + step / rate`). `--max-steps` stops the writer; by default it runs until stopped. SIGTERM and SIGINT finish the current step first. |
+| Transactions | `autocommit=True`, and each step is one transaction: the visit and its examinations. A cancellation is a second transaction. Without autocommit, psycopg's `transaction()` blocks were savepoints inside a single transaction, so every event got the same commit time (found in Part B). |
+| Determinism | `random.Random(--seed)` (default 2026) makes every choice. The planner (`plan_step`) is pure: the same seed, anchor and state give the same steps. A sha256 of the plan is printed at the end. State is read in key order at start. |
+| Out of order | `--disorder` (default 20 s): each visit time moves back by U(0, disorder), so events arrive out of order but inside the watermark bound. |
+| Late events | `--late-fraction` (default 0.02) of the visits are `--late-by` (default 10 min) in the past, behind the watermark. |
+| Output | A summary every 100 steps and a final line with steps/s, totals and the plan hash. All rows are synthetic; there is no personal data. |
+
+Measured: at `RATE=2`, the writer committed 2 visits per second (`created_at` per second) and achieved 2.00 steps/s over 76 steps. Since the pool of unobserved images is small (196), most examinations are re-examinations: in one run, 600 steps gave 22 first examinations and 581 re-examinations.
 
 ## 4. Event time
 
-Event time is the **source column**: `observed_at` for observations, `visit_at` for visits. Debezium's `source.ts_ms` (commit time) is kept in each event as `__source_ts_ms`.
+Event time is the **source column**: `observed_at` for observations and `visit_at` for visits. Debezium's `source.ts_ms` (the commit time) is kept in each event as `__source_ts_ms`.
 
-Why: the windows describe clinic activity, which happens when the visit or observation happens, not when a row is committed. Only a source column can be out of order or late on purpose (the writer controls it; `ts_ms` is always increasing). A replay gives the same windows on every run, while `ts_ms` changes with every run. `__source_ts_ms` is still useful: `now - __source_ts_ms` at the sink is the end-to-end latency shown in the evidence.
+Why: the windows describe clinic activity, which happens when the visit happens, not when the row is committed. Only a source column can be out of order or late on purpose, since `ts_ms` always increases. A replay gives the same windows on every run.
 
-An update keeps the observation's `observed_at`, so a correction lands in the observation's window when that window is still open and is late otherwise. Timestamps arrive as ISO-8601 strings (Debezium `ZonedTimestamp` for `timestamptz`, spike: `2026-12-17T10:01:00.000000Z`); the Flink source table turns them into a `TIMESTAMP_LTZ(3)` computed column that carries the watermark.
+Debezium sends `timestamptz` as an ISO-8601 string (`ZonedTimestamp`, e.g. `2026-12-19T10:00:01.234000Z`). The source tables turn it into a `TIMESTAMP_LTZ(3)` computed column, `CAST(CAST(REPLACE(REPLACE(col,'T',' '),'Z','') AS TIMESTAMP(3)) AS TIMESTAMP_LTZ(3))`, with the session time zone set to UTC. A PyFlink unit test checks the parsing.
 
 ## 5. Kafka (P2-STR-02, P2-STR-04)
 
-**Broker**: one KRaft node (`process.roles=broker,controller`, node id 1, fixed `CLUSTER_ID` in Compose: not a secret), `auto.create.topics.enable=false`, `KAFKA_HEAP_OPTS=-Xms384m -Xmx384m`, named volume `kafka-data`.
+**Broker**: one KRaft node (`broker,controller`, node 1). It has a fixed `CLUSTER_ID` in Compose, which is not a secret, and `auto.create.topics.enable=false`. Heap `-Xms384m -Xmx384m`, named volume `kafka-data`.
 
 | Listener | Bound | Advertised | Used by |
 |---|---|---|---|
-| `INTERNAL` | `:19092` | `kafka:19092` | Connect, registry, Flink, init jobs (Compose network) |
-| `EXTERNAL` | `:9092`, published `127.0.0.1:18310` | `localhost:18310` | host CLI and tests (ports.md: 18310 → 9092) |
+| `INTERNAL` | `:19092` | `kafka:19092` | Connect, registry, Flink, the tools, the init jobs |
+| `EXTERNAL` | `:9092`, published on `127.0.0.1:18310` | `localhost:18310` | host clients |
 | `CONTROLLER` | `:9093` | not published | KRaft quorum |
 
-**Topics** (created by a one-shot `kafka-init` service with `kafka-topics.sh --create --if-not-exists`, except the CDC topics, which Connect creates from `topic.creation.default.*`; replication factor 1, single broker):
+**Topics.** `kafka-init`, a one-shot container, creates the output topics with `--if-not-exists`. Connect creates each CDC topic, from `topic.creation.default.*`, on the first change of its table. `make kafka-topics` lists them with their configuration. Replication factor 1 everywhere (single broker).
 
 | Topic | Partitions | Key | Retention | Written by |
 |---|---|---|---|---|
-| `cdc.clinic.patients`, `cdc.clinic.lesions`, `cdc.clinic.visits`, `cdc.clinic.lesion_observations` | 3 | table primary key (Avro) | 7 days, `retention.bytes` 512 MB per partition, `delete` | Debezium (`topic.prefix=cdc`) |
-| `stream.lesion-activity` | 3 | `lesion_id` | 7 days | Table API job |
-| `stream.patient-visits` | 3 | `patient_id` | 7 days | DataStream job |
-| `stream.late-events` | 1 | none | 7 days | DataStream job (side output) |
-| `_connect-configs`, `_connect-offsets`, `_connect-status` | 1 / 3 / 1 | | compacted | Connect |
-| `kafkasql-journal` | 1 | | compacted (Apicurio storage) | registry |
+| `cdc.clinic.visits`, `cdc.clinic.lesion_observations` (and `.patients`, `.lesions` once those tables change; the writer does not change them) | 3 | table primary key (Avro record) | 7 days, 512 MB per partition, `delete` | Debezium (`topic.prefix=cdc`) |
+| `__debezium-heartbeat.cdc` | 3 | | 7 days | Debezium every 10 s, so the slot advances even when the tables are quiet |
+| `stream.lesion-activity` | 3 | `lesion_id` (raw string) | 7 days, 512 MB | Table API job |
+| `stream.patient-visits` | 3 | `patient_id` (raw string) | 7 days, 512 MB | DataStream job |
+| `stream.late-events` | 1 | none | 7 days, 512 MB | DataStream job (late side output) |
+| `_connect-configs` / `-offsets` / `-status` | 1 / 25 / 5 | | compacted | Connect |
+| `kafkasql-journal`, `kafkasql-snapshots`, `registry-events` | 1 | | **unlimited** (`retention.ms=-1`) | registry storage (§6) |
+| `test.*` (5 topics) | 1 | | default | replay test only; deleted and recreated on each run |
 
-Keys by entity id keep every change of one entity in one partition, so per-entity order holds (spike: with 3 partitions, events of different keys interleave, per key they stay in order). Three partitions let the jobs run with parallelism 2-3 later; with one Flink slot per job now, idle partitions must not hold the watermark back: `scan.watermark.idle-timeout = 30 s`.
+Keying by entity id keeps every change of one entity in one partition, so the order per entity holds. Three partitions leave room for parallelism 2-3 later. At parallelism 1 now, one source subtask reads all three partitions, and idle partitions stop holding the watermark back after 30 s (`scan.watermark.idle-timeout`).
 
-**Consumer groups and lag**: Flink sources use `properties.group.id` `flink-lesion-activity` and `flink-patient-visits` and commit offsets on each checkpoint (Flink reads from its own state; committed offsets exist for monitoring). `make kafka-lag` runs `kafka-consumer-groups.sh --describe` for both groups. The lag demo: stop the Table API job with a savepoint while the writer runs, show lag growing, resume from the savepoint, show it draining. Connect's own group (`connect-cluster`) is shown too.
+**Consumer groups and lag.** `make kafka-lag` lists the groups matching `GROUPS` (a regex, default `^flink-`) with their committed offset, log-end offset and lag per partition.
+
+| Group | Reads | Commits |
+|---|---|---|
+| `flink-lesion-activity` | `cdc.clinic.lesion_observations` | at each checkpoint (10 s). Flink restores from its own state; the committed offsets are for monitoring, and for a fresh start without a savepoint (`group-offsets`, else `earliest`). |
+| `flink-patient-visits` | `cdc.clinic.visits` | same |
+| `test-lesion-activity`, `test-patient-visits` | `test.cdc.*` | replay test (bounded runs) |
+| `apicurio-<uuid>` | `kafkasql-journal`, `-snapshots` | Each registry start creates one: KafkaSQL replays the journal from the beginning, so their lag means nothing. `kafka-lag` hides them by default. |
+
+Connect's source connector has no consumer group: its offsets are in `_connect-offsets`.
+
+Measured, with the writer at 1 visit/s: the lag stays at 0-5 records per partition with both jobs running. With the Table API job stopped (savepoint) for 60 s, it grew to 26 / 20 / 17. It drained to 0 / 1 / 0 within 30 s of resuming from the savepoint (`b4-lag.log`).
 
 ## 6. Schema Registry + Avro (P2-STR-03)
 
-| Item | Proposal |
+| Item | As built |
 |---|---|
-| Service | `schema-registry` (Apicurio 3.4.1), container port **8080** published on `127.0.0.1:18312` (ports.md says 8081: Confluent's port; fixed in Part B), heap `-Xmx256m`, `mem_limit 512m` |
-| Storage | `APICURIO_STORAGE_KIND=kafkasql` with `APICURIO_KAFKASQL_BOOTSTRAP_SERVERS=kafka:19092` [verify the env names in Part B]. The default in-memory storage loses every schema on restart: ids would then change while the topics still hold messages that point to the old ids |
-| Subjects | Confluent `TopicNameStrategy`: `cdc.clinic.<table>-key`, `cdc.clinic.<table>-value`, `stream.lesion-activity-value`, `stream.patient-visits-value`, `stream.late-events-value` (spike: Apicurio shows Debezium's subjects through ccompat exactly like this) |
-| Wire format | magic byte 0 + 4-byte id + Avro body: Debezium's Apicurio converter with its 4-byte id handler and `contentId`; Flink's `avro-confluent` and `debezium-avro-confluent` read and write it (spike decoded output with fastavro using the id from the registry) |
-| Compatibility | Apicurio's global default is **NONE** (spike: `GET /config` → `{"compatibilityLevel":"NONE"}`). `kafka-init` sets `PUT /apis/ccompat/v7/config {"compatibility":"BACKWARD"}` globally. BACKWARD lets consumers on the new schema read old data: Debezium's optional columns (nullable, default null) pass; a new required field or an incompatible type change fails |
-| Producers | Debezium registers automatically (`auto-register=true`); Flink's sinks register their output schema under `avro-confluent.subject` |
+| Service | `schema-registry` (Apicurio 3.4.1). API on container port **8080**, published on `127.0.0.1:18312`. Health is on the management port 9000 (`/health/ready`), not on 8080. Heap `-Xms64m -Xmx256m`, `mem_limit 512m`. |
+| Storage | `APICURIO_STORAGE_KIND=kafkasql`, `APICURIO_KAFKASQL_BOOTSTRAP_SERVERS=kafka:19092`. Topics `kafkasql-journal`, `kafkasql-snapshots` and `registry-events`, all with unlimited retention. |
+| Why KafkaSQL, not SQL storage on PostgreSQL | It is the lighter option. It reuses the Kafka the stage already runs, with no extra container, database or credentials. The schemas live next to the topics that reference their ids, so a restore of `kafka-data` brings back both. SQL storage would need either a second PostgreSQL (≈ 50-100 MB more and a new secret) or a registry database inside clinic-db, which mixes a platform component into the clinic source system (and its CDC publication and backups). The trade-off: KafkaSQL replays the journal at start (a few seconds for a few dozen schemas), and the journal must never be deleted. |
+| Compatibility | Apicurio's global default is NONE. `registry-init`, a one-shot container in the profile, sets `PUT /apis/ccompat/v7/config {"compatibility":"BACKWARD"}` on every `make up`. Subjects have no own rule (`defaultToGlobal=true`), so the global BACKWARD applies. |
+| Subjects | `TopicNameStrategy`: `cdc.clinic.visits-key/-value`, `cdc.clinic.lesion_observations-key/-value`, `__debezium-heartbeat.cdc-key/-value` from Debezium (`auto-register`), plus `stream.*-value` and `test.*-value` from the Flink sinks (`avro-confluent.subject`). |
+| Wire format | magic byte 0 + 4-byte schema id + Avro body. Debezium writes it with the Apicurio converter; Flink's `avro-confluent` reads and writes it. The tools decode it independently: `flink/tools/avro_wire.py` with fastavro, fetching the schema by id from the registry. |
 
-**Rejection demo** (`make registry-reject-demo`, run in the spike): register a copy of the current `stream.lesion-activity-value` schema plus a required field without default (`"site": "string"`) through ccompat:
+**Rejection demo** (`make registry-reject-demo`, `flink/tools/reject_demo.py`; exit 0 only if the register attempt is refused with HTTP 409 and the versions are unchanged). It adds a required field without a default (`"referral_code": "string"`) to the latest `cdc.clinic.lesion_observations-value` schema:
 
 ```
-POST /apis/ccompat/v7/compatibility/subjects/<subject>/versions/latest → {"is_compatible":false}
-POST /apis/ccompat/v7/subjects/<subject>/versions → HTTP 409, "Schema being registered is incompatible with an earlier
-     schema for subject ..., list of diff types: [site at /fields/2]"
-same field as ["null","string"] with default null → HTTP 200, new version
+rule for the subject: BACKWARD (global; subject defaultToGlobal=true)
+POST /compatibility/subjects/<subject>/versions/latest?verbose=true → {"is_compatible": false, "messages": ["referral_code at /fields/16"]}
+POST /subjects/<subject>/versions → HTTP 409 "Schema being registered is incompatible with an earlier schema for subject
+     "cdc.clinic.lesion_observations-value" ... [referral_code at /fields/16]"
+the same field as ["null","string"] with default null → is_compatible true (checked, not registered)
+versions before [1], after [1]
 ```
 
-The target prints the subject's versions before and after (unchanged after the rejection). What happens when the incompatible change comes from the database: the Debezium task fails on the 409 and `make cdc-status` shows `FAILED` until the schema change is made compatible; described in the README, not demoed on the real tables.
+If an incompatible change came from the database, the Debezium task would fail on the 409 and `make cdc-status` would show `FAILED` until the change is made compatible (the README explains this; it is not demonstrated on the real tables).
+
+**Restart proof** (`make registry-restart-check`, evidence `b3-registry.log`): it restarts the registry and waits for `/health/ready`. The log says "Using Kafka-SQL artifactStore". `registry-subjects` lists the same subjects and versions with the global rule BACKWARD, and `kafka-tail TOPIC=cdc.clinic.visits` decodes the old records (schema id 4) through the restarted registry.
 
 ## 7. Flink jobs (P2-STR-05, P2-STR-06)
 
-Session cluster: one JobManager and one TaskManager (2 slots), image `milk10k-data/flink:2.3.1-py3.12` (`dataplatform/flink/Dockerfile`: Flink digest, the two jars, CPython 3.12.14 + `flink/requirements.txt` with `--require-hashes`, `USER flink`). Jobs are submitted with `flink run -py` from make targets; job arguments carry window size, watermark delay and `ingest_run_id`.
+**Session cluster**: one JobManager (`process.size 768m`) and one TaskManager (`process.size 1536m`, **4 slots**: two jobs plus room for a bounded replay run while they run), image `milk10k-data/flink:2.3.1-py3.12` (`flink/Dockerfile`: Flink digest, the Kafka connector and `avro-confluent` jars pinned by sha256, CPython 3.12.14 in `/opt/venv` from the hashed `flink/requirements.txt`, `USER flink`). The `jobs/` and `tests/` folders are mounted read-only. Jobs are submitted with `flink run -d -pyfs jobs -py jobs/<job>.py` from make targets (`flink-submit-table`, `flink-submit-datastream`, `SAVEPOINT=` to resume). The tools (`kafka-tail`, the replay producer and checker, `flink-metrics`) run in a separate `stream-tools` container, in PyFlink local mode, so they never take a session slot.
 
-| | Table API job `lesion_activity.py` | DataStream API job `patient_visits.py` |
+| | Table API job `flink/jobs/lesion_activity.py` | DataStream API job `flink/jobs/patient_visits.py` |
 |---|---|---|
 | Input | `cdc.clinic.lesion_observations` | `cdc.clinic.visits` |
-| Source | Kafka table, `avro-confluent`, `event_ts AS TO_TIMESTAMP_LTZ(...observed_at...)`, `WATERMARK FOR event_ts AS event_ts - INTERVAL '1' MINUTE` | the same kind of source table, turned into a DataStream with `to_data_stream` (rowtime and watermarks carried over) |
+| Source | Kafka table, `avro-confluent`, `event_ts` from `observed_at` (§4), `WATERMARK FOR event_ts AS event_ts - <delay>`, `on-event` watermarks, idle timeout 30 s, group `flink-lesion-activity` | the same kind of table on `visit_at`, turned into a DataStream with `to_data_stream` (rowtime and watermarks carry over), group `flink-patient-visits` |
 | Key | `lesion_id` (Feast entity `lesion`) | `patient_id` (Feast entity `patient`) |
-| Window | `TUMBLE(..., INTERVAL '5' MINUTES)` window TVF | `TumblingEventTimeWindows.of(Time.minutes(5))` + `ProcessWindowFunction` |
-| Computes | `n_observations` (`__op='c'`), `n_updates` (`__op='u'`), `max_diameter_mm`, `any_bleeding` | `n_visits`, `n_first_visits`, `n_follow_ups`, `minutes_since_previous_visit` (Python logic over the window's sorted elements) |
-| Late events | dropped by the window operator (Flink metric `numLateRecordsDropped`, visible in the UI) | `side_output_late_data` → `stream.late-events` (the event plus `late_by_ms`, `job`) |
-| Output | `stream.lesion-activity` | `stream.patient-visits` (written through a Table sink: the stream goes back with `from_data_stream`, so the registry-aware Avro format is used from Python) |
+| Window | `TUMBLE(TABLE observations, DESCRIPTOR(event_ts), <size>)` window TVF | `key_by(patient_id)` → `TumblingEventTimeWindows.of(Time.milliseconds(size))` → Python `ProcessWindowFunction` |
+| Computes | `n_examinations` (c, u), `n_first_examinations` (c), `n_reexaminations` (u), `max_diameter_mm`, `any_bleeding`; deletes are skipped | `n_visits` (c), `n_cancelled` (d), `minutes_first_to_last` (first to last kept visit) |
+| Late events | Dropped by the window operator and counted in its `numLateRecordsDropped` metric (`make flink-metrics`, Flink UI). | `side_output_late_data` → `stream.late-events`, with source topic, record key, entity, op, event time, `__source_ts_ms`, job, and detection time. |
+| Output | `stream.lesion-activity` | `stream.patient-visits`, plus the side output. Both go back to Table sinks with `from_data_stream`, so the registry-aware Avro format works from Python. |
 
-**Output schema** (both outputs; follows the lake convention so the S6 freshen job and the lake readers see the same columns): entity key, `window_start`, `window_end` (`TIMESTAMP(3)`, UTC), the features above, `event_timestamp = window_end` (the features are true as of the window end), `ingested_at` (sink processing time), `ingest_run_id` (job argument: `stream-<job>-<start time>`), `record_hash` (sha256 of the feature values, as in silver/gold).
+Window sizes and the watermark delay are job arguments (`--window 5m --watermark 1m`, from `WINDOW`/`WATERMARK`). SQL intervals are written as `INTERVAL 'd hh:mm:ss.fff' DAY TO SECOND(3)`, because Flink 2.3 rejects `INTERVAL '300' SECOND`: the default leading precision is 2 digits, and a larger one is "not supported".
 
-**Downstream.** `stream.lesion-activity` is the input of the Feast freshen job (P2-FS-03, S6): online push per `lesion_id`, offline append with `event_timestamp`, so a new CDC event changes online features after at most window + watermark delay + checkpoint interval (≈ 6 min with the defaults; `WINDOW=1m` for the video). The [EXT] prediction-event path (S8a) reuses the Table API job as a template: the API publishes to `serving.prediction-events` (Avro, its own subject), and a third job windows predictions per class for the drift view; topic and subject names are reserved now, nothing is built in this stage.
+**Output schema** (both outputs; lake convention, so the S6 freshen job and the lake readers see the same columns): entity key, `window_start` and `window_end` (`TIMESTAMP(3)`, UTC), the features, `event_timestamp = window_end` (the features hold as of the window end), `ingested_at` (sink processing time), `ingest_run_id` (`stream-<job>-<UTC start>`, or `--run-id`), and `record_hash`. The hash is the sha256 of the '|'-joined feature values, built the same way in SQL (`CONCAT_WS`) and in Python (`window_model.record_hash`), and a unit test checks that both give the same hash.
 
-**Settings found in the spike** (each one changes results, so they are in the job code with a comment):
+**Shared code** (`flink/jobs/common.py`, `window_model.py`) is shipped to the cluster with `-pyfs jobs`. `window_model.py` is pure Python: the window and lateness rules, and the feature functions. The DataStream job's window function and the replay checker both use it, and the host tests cover it.
+
+**Bounded mode** (`--bounded`, used by the replay test): it reads from the earliest offset to the latest, sets parallelism 1 and no restarts, and waits for the job to finish. The DataStream job then also sets `python.fn-execution.bundle.size=1`.
+
+**Running together** (B6, evidence `b6-jobs.log`): both jobs RUNNING on the session cluster with the writer at 1 visit/s and `WINDOW=1m`. `stream.lesion-activity` and `stream.patient-visits` received windows keyed by entity, and `stream.late-events` received the writer's 10-min-late visits (15 after ≈ 10 min). `flink-metrics` showed `numLateRecordsDropped` 3 on the Table API job's `GlobalWindowAggregate`.
+
+**Downstream.** `stream.lesion-activity` feeds the Feast freshen job (P2-FS-03, S6): an online push per `lesion_id` and an offline append with `event_timestamp`. A CDC event therefore changes the online features after at most window + watermark delay + checkpoint interval (≈ 6 min with the defaults, ≈ 2 min with `WINDOW=1m`).
+
+**Settings found in the spike and kept** (each has a comment in the code):
 
 | Setting | Why |
 |---|---|
-| `'scan.watermark.emit.strategy' = 'on-event'` on the source table | a watermark after every record makes a replay deterministic. Setting `pipeline.auto-watermark-interval=0` instead turns periodic watermarks off for the Kafka source: only the final watermark is emitted and **no** event is ever late (spike: the late record was counted) |
-| `python.fn-execution.bundle.size = 1` in the DataStream job's replay test | the Python window operator only sees a watermark after its bundle is flushed; with the default bundle, a late record in the same bundle was counted (spike); production keeps the default bundle size (throughput) and accepts that lateness is decided per bundle |
-| event-time column as `TIMESTAMP_LTZ(3)` in the DataStream job | PyFlink's coders do not support `TIMESTAMP(3)` (`LocalDateTime`): "Unsupported type_info LocalTimeTypeInfo<LOCAL_DATE_TIME>" |
-| `Time.minutes(...)` (`pyflink.common.time.Time`) for window sizes | PyFlink 2.3.1's window assigners still call `size.to_milliseconds()`; `Duration` fails |
-| `OutputTag("late", stream.get_type())` | the late side output carries the input row; a `STRING`-typed tag fails in the coder |
+| `'scan.watermark.emit.strategy' = 'on-event'` | A watermark after every record makes a replay deterministic. `pipeline.auto-watermark-interval=0` instead emits only the final watermark, and no event is ever late. |
+| `python.fn-execution.bundle.size = 1` (DataStream job, bounded runs) | The Python window operator only sees a watermark after its bundle is flushed. With the default bundle, a late record in the same bundle was counted as on time. Live runs keep the default bundle size (throughput), so their lateness is decided per bundle. |
+| rowtime as `TIMESTAMP_LTZ(3)` | PyFlink's coders do not support `TIMESTAMP(3)` (`LocalDateTime`). The window function reads the `Instant` as seconds/nanos. |
+| `Time.milliseconds(...)` for window sizes | PyFlink 2.3.1's window assigners call `size.to_milliseconds()`; `Duration` fails. |
+| `OutputTag("late-visits", stream.get_type())` | The late side output carries the input row type; a `STRING` tag fails in the coder. |
+| Debezium's `__op` renamed to `op` before `to_data_stream` | Python mangles `row.__op` inside a class body (`_PatientVisits__op`), so the window function could not read it (found in Part B). |
 
 ## 8. Out-of-order replay test
 
-A fixed event list (committed JSON, a few dozen events over 3 lesions and 2 patients) with: in-order events, out-of-order events inside the watermark bound, late events behind it, updates of open and of closed windows, and one far event at the end that moves the watermark past every window. Example, window 10 min and watermark 5 min (the spike's data):
+`make stream-replay-test` (`flink/tests/replay.sh`; the stack must be up; about 50 s). It takes a fixed event list, `flink/tests/replay_events.json`: 12 observations and 9 visits, with a 10 min window and a 5 min watermark. The list has:
 
-| Arrival | Key | Event time | Watermark after | Expected |
-|---|---|---|---|---|
-| 1 | PT_1 | 10:01 | 09:56 | window [10:00,10:10) |
-| 2 | PT_1 | 10:03 | 09:58 | same window |
-| 3 | PT_1 | 10:12 | 10:07 | window [10:10,10:20) |
-| 4 | PT_2 | 10:07 | 10:07 | out of order, on time: window [10:00,10:10) still open |
-| 5 | PT_2 | 10:16 | 10:11 | closes [10:00,10:10): PT_1 n=2, PT_2 n=1 |
-| 6 | PT_2 | 10:02 | 10:11 | **late**: dropped (Table API) / `stream.late-events` (DataStream) |
-| 7 | PT_9 | 10:40 | 10:35 | closes [10:10,10:20); end of input closes the rest |
+- in-order events;
+- out-of-order events inside the bound;
+- a re-examination, a delete of an observation (not an examination), and a cancelled visit (delete);
+- an event exactly on a window bound;
+- an event whose watermark lands on the last millisecond of a window;
+- late events (two observations, one visit);
+- a far event at the end.
 
-Spike result for exactly this list: Table API output `PT_1 [10:00,10:10) n=2`, `PT_2 [10:00,10:10) n=1`, `PT_2 [10:10,10:20) n=1`, `PT_1 [10:10,10:20) n=1`, `PT_9 [10:40,10:50) n=1`; DataStream the same windows plus `LATE (IL_3, PT_2, 10:02)`.
+Steps:
 
-**How the test asserts it.** A pure-Python reference model (`stream_reference.py`, no Flink) computes the expected windows and the late set from the event list, window size and watermark delay, with the same rules (watermark = max event time − delay, emitted after each event; an event is late when its window end ≤ the watermark). Then:
+1. Delete and recreate the five 1-partition `test.*` topics.
+2. Write the list in arrival order as Avro through the registry (`replay_produce.py`, local mode, parallelism 1).
+3. Run both jobs **bounded** on the session cluster against the test topics.
+4. `replay_check.py` reads the outputs as raw bytes and decodes them with `avro_wire` (independent of Flink's format). It compares them field by field with the reference model, `window_model.assign` plus the feature functions, excluding `ingested_at` and `ingest_run_id`. It also checks `event_timestamp = window_end`, and that `stream.late-events` holds exactly the model's late set. Exit 0 only if everything matches.
 
-1. Unit tests check the reference model against the hand-written table above and edge cases (an event exactly on a window bound, an event equal to the watermark).
-2. The integration test `make stream-replay-test` (stack up) writes the list in arrival order as Avro to 1-partition test topics (`test.*`, deleted and recreated each run), runs both jobs **bounded** (`scan.bounded.mode=latest-offset`, `on-event` watermarks, parallelism 1, bundle size 1), reads the outputs back (raw bytes, schema id → registry → fastavro, independent of Flink's format) and compares them with the reference model, field by field, `ingested_at` and `ingest_run_id` excluded. It also checks that `stream.late-events` holds exactly the late set.
+The rules, the same in the model and in Flink: watermark = largest event time so far − delay, emitted after each event. Windows are `[start, start + size)`, aligned to the epoch. An event is late when `window_end - 1 <= watermark` before it, because Flink fires a window when the watermark reaches its last millisecond.
+
+**Result** (2026-12-19, `b5-replay-test.log`): Table API 6 of 6 windows MATCH (the two late observations dropped); DataStream 5 of 5 windows MATCH, with the cancelled visit counted (`PT_000002 [10:00) n_visits 2, n_cancelled 1`); late side output `['7']` MATCH. **REPLAY TEST PASSED.**
+
+Unit tests: `tests/test_window_model.py` (host, 18 tests) covers the model's edge cases: the bound, the last millisecond, a watermark that never goes back, deletes, the hash text, and the fixture's late set. `flink/tests/test_jobs.py` (Flink test image, `make test-flink`, 7 tests) covers the event-time parsing, the interval literals, the Table API job's query against the model on a file source (including the SQL hash), and the DataStream window function.
 
 ## 9. Profile `stream`: services, ports, memory
 
-Trino, Spark and MinIO are off (spec Q11). Measured values are from the spike (`docker stats`, two samples; the first with all jobs just finished, the second after a CDC read).
+Trino, Spark and MinIO are off (spec Q11). The profile `stream-jobs` holds `clinic-writer` and `stream-tools`, which are started only by make targets.
 
-| Service | Host port | Heap / Flink memory | `mem_limit` | Spike measured |
+| Service | Host port | Heap / Flink memory | `mem_limit` | Peak measured (Part B) |
 |---|---|---|---|---|
-| `kafka` | 18310 | `-Xms384m -Xmx384m` | 768m | 383-402 MiB |
-| `schema-registry` | 18312 | `-Xms64m -Xmx256m` | 512m | 261-264 MiB |
-| `connect` | 18313 | `-Xms256m -Xmx512m` | 1g | 652-700 MiB |
-| `flink-jobmanager` | 18314 (UI) | `jobmanager.memory.process.size: 768m` | 1g | 300-352 MiB |
-| `flink-taskmanager` | none | `taskmanager.memory.process.size: 1536m` (spike 1280m), 2 slots; Python workers use managed memory | 2g | 388-863 MiB (one job at a time in the spike) |
-| `clinic-db` | 18010 | `shared_buffers=64MB` | 256m | 34-48 MiB |
-| `clinic-writer` | none | Python | 128m | not measured |
-| `kafka-init` | none | one-shot | | |
+| `kafka` | 18310 | `-Xms384m -Xmx384m` | 768m | 558 MiB |
+| `schema-registry` | 18312 (API 8080) | `-Xms64m -Xmx256m` | 512m | 323 MiB |
+| `connect` | 18313 | `-Xms256m -Xmx512m` | **1280m** (was 1g) | 938 MiB at 1g (92 %), 932 MiB at 1280m (73 %) |
+| `flink-jobmanager` | 18314 (UI) | `process.size 768m` | 1g | 417 MiB |
+| `flink-taskmanager` | none | `process.size 1536m`, 4 slots; Python workers in managed memory | 2g | 1,246 MiB (two jobs) |
+| `clinic-db` | 18010 | `shared_buffers=64MB` | 256m | 36 MiB |
+| `clinic-writer` | none | Python | 256m | 38 MiB |
+| `kafka-init`, `registry-init` | none | one-shot | | |
+| `stream-tools` | none | PyFlink local mode, on demand | 1g | not running during the sample |
 
-Sum of limits 5.6 GB, inside the 6 GB budget; expected peak with both jobs and the writer running **about 3.5 GB** (spike sum 2.9 GB with one job; [verify] with two jobs in Part B). Images: Flink image 3.14 GB on disk (Flink 1.64 GB + Python, PyFlink, Beam), Debezium 2.28 GB, Apicurio 1.16 GB, Kafka 0.70 GB.
+Memory was sampled with `make stream-stats` (`tools/sample_stats.py`, `docker stats` every 5 s, evidence `b7-memory.log`), with the writer at 1 visit/s and both jobs running. The total peak was **3,471 MiB** (180 s at the old Connect limit) and **3,426 MiB** (120 s after the change), inside the 6 GB budget. Connect ran at 92 % of 1 GiB: 646 MiB anonymous memory with the heap only half grown, plus 261 MiB of page cache. Its limit was raised to 1280m so that a full heap cannot trigger the OOM killer; the sum of the limits of the long-running services is now 6.0 GB.
 
-**Checkpoints and state.** Recommendation: **local now** (`state.backend.type: hashmap`, `execution.checkpointing.interval: 10s`, `execution.checkpointing.dir: file:///flink-data/checkpoints`, `execution.checkpointing.savepoint-dir: file:///flink-data/savepoints` on a named volume shared by both Flink containers). MinIO is in the `lake` profile, which is off during this stage (one stack at a time, Q11), and the state is tiny (a few windows per key). On GKE (S5) the same keys point to object storage through the `flink-s3-fs-presto` plugin (`/opt/flink/plugins/s3-fs-presto/`, 2.3.1 jar pinned by checksum then) or GCS; that is an S5 task, not built now. Sinks are at-least-once (exactly-once needs Kafka transactions and `read_committed` readers); outputs are keyed by entity and window, so a replayed window overwrites the same Feast row.
+**Checkpoints and state** (decision 5): `state.backend.type: hashmap`, `execution.checkpointing.interval: 10s`, `execution.checkpointing.dir: file:///flink-data/checkpoints`, savepoints in `file:///flink-data/savepoints`, on the `flink-data` named volume shared by both Flink containers. The state is tiny (open windows per key). On GKE (S5) the same keys point to object storage. Sinks are at-least-once (`sink.delivery-guarantee`), since exactly-once would need Kafka transactions and `read_committed` readers. Outputs are keyed by entity and window, so a replayed window overwrites the same Feast row.
 
 ## 10. Make targets, tests, evidence
 
 | Target | Does |
 |---|---|
-| `up PROFILE=stream` / `down` | existing targets |
-| `flink-image`, `flink-test-image` | build the runtime image, and a test image (`--target test`: the runtime image plus pytest from the hashed `test` group export) so pytest never ships in the runtime image |
-| `cdc-setup` | publication, role and grants on the running clinic-db (idempotent) |
-| `cdc-register`, `cdc-status`, `cdc-reset` | create or update the connector from `connect/clinic-cdc.json` (`PUT /connectors/clinic-cdc/config`), show connector and task state, drop slot + connector offsets |
-| `writer`, `writer-stop` | start or stop the continuous writer (`RATE`, `SEED`) |
-| `flink-submit-table`, `flink-submit-datastream`, `flink-jobs`, `flink-stop JOB=` | submit, list, stop with savepoint |
-| `kafka-topics`, `kafka-tail TOPIC=`, `kafka-lag` | describe topics, decode the last messages with the registry, show consumer-group lag |
-| `registry-subjects`, `registry-reject-demo` | §6 |
-| `stream-replay-test` | §8 integration test |
-| `test`, `test-flink` | host unit tests (writer, reference model); PyFlink unit tests in the test image |
+| `up PROFILE=stream` / `down PROFILE=stream` | start (waits for health; the init containers must exit 0) / stop |
+| `flink-image`, `flink-test-image` | build the runtime image, and the test image (`--target test`: pytest from the hashed `requirements-test.txt`) |
+| `cdc-setup`, `wal-check` | publication, role, grants and replica identity (idempotent) / show them with the server settings and slots |
+| `cdc-register`, `cdc-status`, `cdc-config`, `cdc-reset` | create or update the connector (`PUT /connectors/clinic-cdc/config`) / state / config (placeholders only) / stop, delete offsets and connector, drop the slot |
+| `writer`, `writer-run`, `writer-stop`, `writer-logs` | the continuous writer (`RATE`, `SEED`, `STEPS`, `WRITER_EXTRA`) |
+| `kafka-topics`, `kafka-tail TOPIC= N=`, `kafka-lag GROUPS=` | topics with configs / decode the last records with the registry / lag per group |
+| `registry-subjects`, `registry-reject-demo`, `registry-restart-check` | §6 |
+| `flink-submit-table`, `flink-submit-datastream`, `flink-jobs`, `flink-metrics`, `flink-stop JOB=` | submit (`WINDOW`, `WATERMARK`, `SAVEPOINT`), list, records and late drops per vertex, stop with a savepoint |
+| `stream-replay-test`, `test-flink`, `stream-stats DURATION=` | §8, PyFlink unit tests, memory sample |
 
-**Tests.** Host (main uv project): writer determinism (same seed and anchor give identical rows; late and out-of-order fractions within bounds), the reference model, connector JSON (no secret value, `publication.autocreate.mode=disabled`). Flink test image: each job's window logic on a small in-memory input (`from_elements` with rowtime) against the reference model. Integration: `stream-replay-test` (§8) and a CDC check (writer with a fixed seed, `--max-steps 50`: the CDC topics get the expected number of `c` and `u` events; all subjects exist and the global rule is BACKWARD).
+Evidence logs (outside the repo, under `DP_REPORTS_DIR/stream/`):
 
-**Evidence to collect**: CDC events with `__op`, keys and `__source_ts_ms` (`make kafka-tail TOPIC=cdc.clinic.lesion_observations`); window output with `window_start`/`window_end` (`make kafka-tail TOPIC=stream.lesion-activity`); the replay test passing; lag growing and draining (`make kafka-lag` before and after the savepoint pause); the 409 rejection (`make registry-reject-demo`); `docker stats` peak.
-
-**Screenshots for the owner** (`dataplatform/docs/images/stream-*.png`): Flink UI <http://localhost:18314> (running jobs, the Watermarks tab of a window operator, Checkpoints tab); terminal: `make kafka-lag`, `make kafka-tail TOPIC=stream.lesion-activity`, `make registry-reject-demo`, `make stream-replay-test`, `make cdc-status`. Check each for user or host names, paths and credentials before committing, as in S2.
+- `b1-wal-batch-recheck.log`
+- `b2-replica-identity-default-visits.log` and `b2-cdc-events-full.log`
+- `b3-registry.log`
+- `b4-lag.log`
+- `b5-replay-test.log`
+- `b6-jobs.log`
+- `b7-memory.log`
 
 ## 11. Spike (2026-12-17, throw-away, not committed)
 
-Stack: Kafka 4.4.0 (KRaft), Apicurio 3.4.1 (in-memory), PostgreSQL 18.7 (`wal_level=logical`), Debezium Connect 3.7.1, Flink 2.3.1 session cluster from an image built like §7 (Flink digest + the two jars + CPython 3.12.14 + the hashed `flink/requirements.txt`, 54 packages; the four sdists built in the image).
+Stack: Kafka 4.4.0 (KRaft), Apicurio 3.4.1 (in-memory), PostgreSQL 18.7 (`wal_level=logical`), Debezium Connect 3.7.1, and a Flink 2.3.1 session cluster from an image built like §7.
 
 | Step | Result |
 |---|---|
-| PyFlink Table API writes Avro with `avro-confluent` to Apicurio's ccompat URL | worked; subject `spike.avro.in-value` registered, id 1 |
-| Table API job: Avro in → 10-min tumbling windows (5-min watermark) → Avro out | worked; output decoded independently (magic 0, schema id 2); window results as §8 after switching to `on-event` watermarks |
-| DataStream API job: same windows with a late side output | worked after the three PyFlink fixes in §7 |
-| Debezium pgoutput, least-privilege role, pre-created publication, password through a config provider | connector and task `RUNNING`; config shows `${file:...}` only |
-| Flink `debezium-avro-confluent` reads Debezium's Apicurio-encoded topic | decoding worked; UPDATE failed with `REPLICA IDENTITY DEFAULT`; with `FULL`: `+I`, `-U`/`+U`, `-D` as expected |
-| Registry compatibility through ccompat | global default NONE; with BACKWARD an incompatible schema got HTTP 409, a compatible one became version 2 |
-| Memory | §9 |
+| PyFlink Table API writes Avro with `avro-confluent` to Apicurio's ccompat URL | worked |
+| Table API job: Avro in → tumbling windows → Avro out | worked after switching to `on-event` watermarks |
+| DataStream API job: same windows with a late side output | worked after the PyFlink fixes in §7 |
+| Debezium pgoutput, least-privilege role, pre-created publication, config provider | connector and task `RUNNING` |
+| Flink `debezium-avro-confluent` on Debezium's topic | UPDATE failed with `REPLICA IDENTITY DEFAULT` (no before-image); not used now (flat events) |
+| Registry compatibility | global default NONE; with BACKWARD an incompatible schema got HTTP 409 |
 
-Not covered by the spike, first things to check in Part B: the flat envelope (`ExtractNewRecordState`) read by `avro-confluent` (record names differ between Debezium's writer schema and Flink's reader schema; the nested Debezium records already resolved in the spike, so it is expected to work [verify]; fallback: the proven `debezium-avro-confluent` + `REPLICA IDENTITY FULL` with a changelog-to-event step); `EnvVarConfigProvider`; Apicurio `kafkasql` env names; both jobs running at once (memory).
+Part B confirmed the open points: the flat envelope read by `avro-confluent` works, `EnvVarConfigProvider` works, the KafkaSQL env names are right, and both jobs run at once within the memory budget.
 
-## 12. Risks and fallbacks
+## 12. Risks and open items
 
-| Risk | Spec | Fallback |
-|---|---|---|
-| PyFlink with Kafka + Avro + registry | Q8 | **verified** in the spike for both APIs; if a later version breaks it: JSON with an embedded schema on the Flink side while Debezium keeps Avro. The Flink Kubernetes operator (application mode) stays unverified until S5 |
-| RAM above 6 GB with two jobs | Q11 | TaskManager 1 slot and jobs one at a time; Connect heap 384m; Debezium's image could be swapped for a slimmer Connect build later |
-| Ageing versions | Q13 | everything pinned to Dec 2026 releases (versions.md). Debezium 3.7.1 runs on Fedora 41 (end of life): watch for a 3.8 final; the image is not reachable from outside the host |
-| PyFlink API behind the Java API (`Time`, `LocalDateTime` coder) | | workarounds in §7, each with a comment and a test |
-| Watermarks held by idle partitions | | `scan.watermark.idle-timeout = 30 s`; the replay test uses 1-partition topics |
-| Replication slot keeps WAL while the connector is down | | `max_slot_wal_keep_size=1GB`; `make cdc-reset` |
-| Registry ids lost on restart | | `kafkasql` storage (in-memory default only in tests) |
-| Python sdists in the image build | | built from hash-checked sdists; fallback: a wheel stage that builds them once |
-| Deterministic lateness in Python windows | | bundle size 1 in tests; production lateness is decided per bundle (documented) |
+| Item | Status / next step |
+|---|---|
+| Flink image size | 3.14 GB (Flink 1.64 GB + CPython, PyFlink, Beam). **Slim it before the GKE stage**: a multi-stage build that copies only `/opt/venv` and drops build tools; check which Beam extras PyFlink needs. Open. |
+| Lateness in live Python windows | decided per bundle (default bundle size); exact only in bounded runs (bundle size 1). Documented. |
+| Registry journal | KafkaSQL needs `kafkasql-journal` forever (`retention.ms=-1`); deleting `kafka-data` loses the schemas together with the topics that use them. |
+| Replication slot while the connector is down | `max_slot_wal_keep_size=1GB`; `make cdc-reset`. |
+| At-least-once sinks | a restart can repeat a window; consumers upsert by entity and window. |
+| Debezium 3.7.1 on Fedora 41 (end of life) | watch for 3.8 final; the image is reachable only from the host. |
+| Flink Kubernetes operator (application mode) | unverified until S5. |
 
-## 13. Estimate
+## 13. Time
 
-Spec: 18 h active. Spike and design took about 1 h of it. Remaining build, by task: STR-01 (CDC setup, writer, schema change) 3 h; STR-02 (Kafka, Connect, connector) 2.5 h; STR-03 (registry, rule, demo) 1.5 h; STR-04 (topics, groups, lag demo) 1.5 h; STR-05/06 (image, two jobs, reference model, replay test) 5 h; docs, screenshots list, checks 2 h. Total about 16.5 h.
+Part A (spike and design): about 1 h active. Part B: see the stage report and the checklist (active and waiting time are listed separately there).

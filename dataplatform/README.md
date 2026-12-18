@@ -42,7 +42,7 @@ make -C dataplatform down PROFILE=lake     # stop and remove them (volumes are k
 
 All targets use the Compose project name `milk10k-data`, so they never touch the phase 1 stack (`milk10k`). `PROFILE` must be one of the names above. Settings come from `dataplatform/.env`, created from `dataplatform/.env.example`; host ports are in [docs/ports.md](docs/ports.md).
 
-Profile `lake` has its services (MinIO, the Iceberg catalog database, Trino; Spark jobs run on demand); profile `batch` is `lake` plus `clinic-db`. The other profiles get theirs with their stage, and `up` starts nothing for them yet. Designs: [docs/lake-design.md](docs/lake-design.md), [docs/batch-design.md](docs/batch-design.md); versions: [docs/versions.md](docs/versions.md).
+Profile `lake` has its services (MinIO, the Iceberg catalog database, Trino; Spark jobs run on demand); profile `batch` is `lake` plus `clinic-db`; profile `stream` is Kafka, the schema registry, Debezium Connect, `clinic-db` and a Flink session cluster (the writer and the tools are in `stream-jobs` and are started by make targets). The other profiles get theirs with their stage, and `up` starts nothing for them yet. Designs: [docs/lake-design.md](docs/lake-design.md), [docs/batch-design.md](docs/batch-design.md), [docs/stream-design.md](docs/stream-design.md); versions: [docs/versions.md](docs/versions.md).
 
 ## Lake: MinIO + Iceberg + Trino
 
@@ -213,6 +213,95 @@ Screenshots (taken 2026-12-17 on the sample; commands in "Screenshot commands" a
 | GX failing report: `silver_isic_images` on `lake.gx_faults`, 6 of 21 failed, with unexpected values | [batch-gx-fail.png](docs/images/batch-gx-fail.png) |
 | `make gx-fail` in the terminal: failed expectations and the expected exit 1 | [batch-gx-fail-terminal.png](docs/images/batch-gx-fail-terminal.png) |
 | Gold query in Trino (`04_gold_image_features`) | [batch-gold-query.png](docs/images/batch-gold-query.png) |
+
+## Stream: CDC + Kafka + Flink
+
+clinic-db changes become an append-only event stream. Debezium reads them through logical replication and flattens them (`ExtractNewRecordState`). The events go to Kafka as Avro, with the schemas in Apicurio Registry (rule BACKWARD). Two PyFlink jobs window them by event time: a Table API job keyed by lesion and a DataStream API job keyed by patient, with a late side output. Their outputs follow the lake convention (`window_start`, `window_end`, `event_timestamp`, `ingested_at`, `ingest_run_id`, `record_hash`) and feed the feature store stage. Design, decisions and measurements: [docs/stream-design.md](docs/stream-design.md).
+
+**The events are SYNTHETIC.** A fixed-seed writer ([clinic/writer.py](clinic/writer.py)) adds visits, re-examinations of existing lesions, first examinations of real sample images that had no observation, cancellations and deliberately late visits. CDC starts at the current WAL position (no snapshot of the seeded rows, which reach the lake through batch).
+
+### Run it
+
+Prerequisites: the batch stage has run (`clinic-seed`), and `dataplatform/.env` also has `CLINIC_CDC_USER` and `CLINIC_CDC_PASSWORD` (the Debezium role; see `.env.example`). clinic-db uses `wal_level=logical` in every profile. Trino, Spark and MinIO stay off.
+
+```bash
+make -C dataplatform flink-image                    # once: Flink 2.3.1 + PyFlink image (about 2 min)
+make -C dataplatform up PROFILE=stream              # Kafka, registry (+ BACKWARD rule), Connect, clinic-db, Flink
+make -C dataplatform cdc-setup                      # publication, CDC role, grants, REPLICA IDENTITY FULL (idempotent)
+make -C dataplatform cdc-register                   # create/update the Debezium connector; cdc-status shows RUNNING
+make -C dataplatform writer RATE=1                  # continuous writer in the background (SEED=2026 by default)
+make -C dataplatform flink-submit-table WINDOW=1m       # Table API job -> stream.lesion-activity
+make -C dataplatform flink-submit-datastream WINDOW=1m  # DataStream job -> stream.patient-visits, stream.late-events
+make -C dataplatform flink-jobs                     # both RUNNING; Flink UI: http://127.0.0.1:18314
+make -C dataplatform kafka-tail TOPIC=stream.lesion-activity N=3   # decoded window output
+make -C dataplatform kafka-lag                      # consumer lag of the Flink groups
+make -C dataplatform writer-stop                    # stop the writer
+make -C dataplatform flink-stop JOB=<job id>        # stop a job with a savepoint (resume: flink-submit-... SAVEPOINT=<path>)
+make -C dataplatform down PROFILE=stream
+```
+
+Windows default to 5 min with a 1 min watermark delay (`WINDOW=5m WATERMARK=1m`); `WINDOW=1m` is the demo setting, which gives the first windows about 2 min after the events. Without a savepoint, a job resubmitted under the same consumer group continues from the group's committed offsets.
+
+| Target | What it does |
+|---|---|
+| `wal-check` | `wal_level`, slot settings, published tables with their replica identity, slots with retained WAL, the CDC role's attributes and grants |
+| `cdc-status`, `cdc-config`, `cdc-reset` | connector and task state / the config (shows only `${env:...}` placeholders, never the password) / stop and remove the connector, its offsets and the slot |
+| `writer-run STEPS=60` | the writer in the foreground for a fixed number of visits, then its summary (steps/s, totals, plan hash) |
+| `kafka-topics` | topics with partitions, retention and cleanup policy |
+| `kafka-tail TOPIC= N= OP=` | the last N records of a topic, decoded through the registry (partition, offset, schema id, key, value); `OP=c`, `u` or `d` keeps only CDC events of that kind |
+| `registry-subjects`, `registry-reject-demo`, `registry-restart-check` | subjects, versions and the rule / an incompatible schema is refused with HTTP 409 / restart the registry and decode old records again |
+| `flink-metrics` | running jobs: records in and out per vertex, late records dropped by the Table API job's window |
+| `stream-replay-test` | the out-of-order replay through both jobs (bounded, on the session cluster), compared with the reference model; exit 0 = pass |
+| `test-flink` | PyFlink unit tests in the Flink test image (no services needed) |
+| `stream-stats DURATION=120` | `docker stats` sample: peak memory per service and in total |
+
+### Topics
+
+| Topic | Partitions | Key | Content |
+|---|---:|---|---|
+| `cdc.clinic.visits`, `cdc.clinic.lesion_observations` | 3 | primary key | flattened change events: the row plus `__op` (c/u/d), `__source_ts_ms`, `__source_lsn`, `__deleted` |
+| `stream.lesion-activity` | 3 | `lesion_id` | examinations per lesion and window (`n_examinations`, `n_first_examinations`, `n_reexaminations`, `max_diameter_mm`, `any_bleeding`) |
+| `stream.patient-visits` | 3 | `patient_id` | visits per patient and window (`n_visits`, `n_cancelled`, `minutes_first_to_last`) |
+| `stream.late-events` | 1 | none | visits that arrived after their window had fired (DataStream side output) |
+
+All data topics are kept for 7 days or 512 MB per partition. The registry's own topics (`kafkasql-*`) are kept forever, because they are its storage. Consumer groups, lag and the other internal topics: [docs/stream-design.md](docs/stream-design.md) §5.
+
+### Replay test
+
+```bash
+make -C dataplatform stream-replay-test     # stack up; about 50 s; prints MATCH per output and REPLAY TEST PASSED
+```
+
+It writes a fixed list of out-of-order events ([flink/tests/replay_events.json](flink/tests/replay_events.json)) to 1-partition test topics. Then it runs both jobs bounded and compares every output window, and the late set, with the pure-Python reference model ([flink/jobs/window_model.py](flink/jobs/window_model.py)).
+
+### Screenshot commands
+
+Use a clean shell prompt (no user, host or folder name in it), e.g. `PS1='$ '` in bash or `PROMPT='$ '` in zsh, and run the commands from the repository root. Before the screenshots, the stream profile must be up, the connector RUNNING, the writer running (`writer RATE=1`), and both jobs submitted with `WINDOW=1m` for at least 3 minutes.
+
+| Screenshot | Command |
+|---|---|
+| Decoded CDC events (insert, update, delete) | `make -C dataplatform kafka-tail TOPIC=cdc.clinic.visits N=2 OP=c`, then `OP=d` (a cancelled visit with its full old row), and `make -C dataplatform kafka-tail TOPIC=cdc.clinic.lesion_observations N=2 OP=u` (re-examinations) |
+| Consumer lag | `make -C dataplatform kafka-lag`; for growing lag, `make -C dataplatform flink-stop JOB=<Table API job id>`, wait 60 s, `kafka-lag` again, then `flink-submit-table WINDOW=1m SAVEPOINT=<path printed by flink-stop>` |
+| Registry 409 | `make -C dataplatform registry-reject-demo` (the rule, `is_compatible: false`, the HTTP 409 message, versions unchanged) |
+| Flink UI with both jobs running | <http://127.0.0.1:18314> → Jobs → Running Jobs; for one job, the job graph, and the window operator's Watermarks tab |
+| Window output | `make -C dataplatform kafka-tail TOPIC=stream.lesion-activity N=3` and `TOPIC=stream.patient-visits N=3` (`window_start`, `window_end`, `event_timestamp`) |
+| Late events (optional) | `make -C dataplatform kafka-tail TOPIC=stream.late-events N=3` and `make -C dataplatform flink-metrics` (late records dropped) |
+| Replay test (optional) | `make -C dataplatform stream-replay-test` |
+
+Before committing a screenshot, check it for user or host names, paths and credentials. `kafka-tail` and the Flink UI show container ids and Docker network addresses, which are not secrets.
+
+### Evidence (stage S3)
+
+| Item | Evidence |
+|---|---|
+| Logical replication, least-privilege role | `clinic-db/initdb/03-cdc.sh`; `make wal-check` (`wal_level logical`; role with `LOGIN REPLICATION`, no superuser; `SELECT` on the four tables only) |
+| Batch unchanged after `wal_level=logical` | `clinic-check`: same counts and md5 values as S2; `silver`: 10,013 / 9,810 / 9,812 as S2 |
+| CDC events | inserts, updates and deletes decoded from the CDC topics; deletes needed `REPLICA IDENTITY FULL` (with DEFAULT, their non-key columns were placeholders) |
+| Registry | 409 on an incompatible schema; old records still decode after a registry restart (KafkaSQL storage) |
+| Lag | with the writer at 1 visit/s: lag 0-5; 17-26 per partition after a 60 s savepoint pause; drained within 30 s of resuming |
+| Windows and late events | replay test passed (6/6 and 5/5 windows, late set `['7']`); live: both jobs RUNNING on the session cluster, late visits in `stream.late-events`, late observations counted by `numLateRecordsDropped` |
+| Memory | peak 3.4-3.5 GiB in total with the writer and both jobs running (Flink TaskManager 1.2 GiB, Connect 0.9 GiB, Kafka 0.5 GiB) |
+| Tests | `make -C dataplatform test` (host: writer, reference model), `make -C dataplatform test-flink` (PyFlink), `make -C dataplatform stream-replay-test` (stack up) |
 
 ## Data
 
