@@ -1,0 +1,30 @@
+{
+  "comment": "Out-of-order replay (docs/stream-design.md, section 8). Arrival order per topic; window 10m, watermark 5m. SYNTHETIC values.",
+  "window": "10m",
+  "watermark": "5m",
+  "observations": [
+    {"observation_id": 1, "lesion_id": "IL_0000001", "__op": "c", "observed_at": "2026-12-19T10:01:00.000000Z", "diameter_mm": 4.0, "bleeding": false, "note": "in order"},
+    {"observation_id": 1, "lesion_id": "IL_0000001", "__op": "u", "observed_at": "2026-12-19T10:03:00.000000Z", "diameter_mm": 4.2, "bleeding": false, "note": "re-examination"},
+    {"observation_id": 2, "lesion_id": "IL_0000002", "__op": "c", "observed_at": "2026-12-19T10:04:00.000000Z", "diameter_mm": 6.0, "bleeding": true, "note": "in order"},
+    {"observation_id": 1, "lesion_id": "IL_0000001", "__op": "u", "observed_at": "2026-12-19T10:12:00.000000Z", "diameter_mm": 4.4, "bleeding": false, "note": "watermark 10:07"},
+    {"observation_id": 2, "lesion_id": "IL_0000002", "__op": "u", "observed_at": "2026-12-19T10:07:00.000000Z", "diameter_mm": 6.1, "bleeding": false, "note": "out of order, on time: [10:00,10:10) still open"},
+    {"observation_id": 3, "lesion_id": "IL_0000003", "__op": "c", "observed_at": "2026-12-19T10:16:00.000000Z", "diameter_mm": 9.0, "bleeding": false, "note": "watermark 10:11 fires [10:00,10:10)"},
+    {"observation_id": 2, "lesion_id": "IL_0000002", "__op": "u", "observed_at": "2026-12-19T10:02:00.000000Z", "diameter_mm": 7.0, "bleeding": false, "note": "LATE: dropped"},
+    {"observation_id": 1, "lesion_id": "IL_0000001", "__op": "u", "observed_at": "2026-12-19T10:10:00.000000Z", "diameter_mm": 4.5, "bleeding": false, "note": "exactly on a window bound: [10:10,10:20)"},
+    {"observation_id": 3, "lesion_id": "IL_0000003", "__op": "d", "observed_at": "2026-12-19T10:15:00.000000Z", "diameter_mm": 9.0, "bleeding": false, "note": "delete: not an examination"},
+    {"observation_id": 4, "lesion_id": "IL_0000004", "__op": "c", "observed_at": "2026-12-19T10:24:59.999000Z", "diameter_mm": 3.0, "bleeding": false, "note": "watermark 10:19:59.999 = last ms of [10:10,10:20): fires it"},
+    {"observation_id": 1, "lesion_id": "IL_0000001", "__op": "u", "observed_at": "2026-12-19T10:15:00.000000Z", "diameter_mm": 4.6, "bleeding": false, "note": "LATE: its window fired at the previous watermark"},
+    {"observation_id": 9, "lesion_id": "IL_0000009", "__op": "c", "observed_at": "2026-12-19T10:40:00.000000Z", "diameter_mm": 2.0, "bleeding": false, "note": "far event; end of input closes the rest"}
+  ],
+  "visits": [
+    {"visit_id": 1, "patient_id": "PT_000001", "__op": "c", "visit_at": "2026-12-19T10:01:00.000000Z", "note": "in order"},
+    {"visit_id": 2, "patient_id": "PT_000001", "__op": "c", "visit_at": "2026-12-19T10:05:00.000000Z", "note": "in order"},
+    {"visit_id": 3, "patient_id": "PT_000002", "__op": "c", "visit_at": "2026-12-19T10:03:00.000000Z", "note": "in order"},
+    {"visit_id": 3, "patient_id": "PT_000002", "__op": "d", "visit_at": "2026-12-19T10:03:00.000000Z", "note": "cancelled (delete with REPLICA IDENTITY FULL)"},
+    {"visit_id": 4, "patient_id": "PT_000001", "__op": "c", "visit_at": "2026-12-19T10:13:00.000000Z", "note": "watermark 10:08"},
+    {"visit_id": 5, "patient_id": "PT_000002", "__op": "c", "visit_at": "2026-12-19T10:09:00.000000Z", "note": "out of order, on time"},
+    {"visit_id": 6, "patient_id": "PT_000003", "__op": "c", "visit_at": "2026-12-19T10:17:00.000000Z", "note": "watermark 10:12 fires [10:00,10:10)"},
+    {"visit_id": 7, "patient_id": "PT_000001", "__op": "c", "visit_at": "2026-12-19T10:08:00.000000Z", "note": "LATE: side output"},
+    {"visit_id": 8, "patient_id": "PT_000002", "__op": "c", "visit_at": "2026-12-19T10:40:00.000000Z", "note": "far event"}
+  ]
+}
