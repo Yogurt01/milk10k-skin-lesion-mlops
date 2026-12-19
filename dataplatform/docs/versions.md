@@ -94,6 +94,38 @@ Part A first proposed Python 3.10 with numpy 2.2.6, pandas 2.3.3, pyarrow 25.0.1
 
 **GX maintenance (2026-12-17).** GitHub `great-expectations/great_expectations` answers "Moved Permanently"; the project lives at `fivetran/great_expectations` (same repository, created 2017, not archived, Apache-2.0, last push 2026-12-15, 12 releases between 2026-06-26 and 2026-11-12). FICO acquired GX Cloud (GX blog, 2026-05-06: <https://greatexpectations.io/blog/an-update-from-great-expectations/>); Fivetran became steward of the GX Core open-source project (press release 2026-05-13: <https://www.fivetran.com/press/fivetran-to-become-steward-of-the-great-expectations-open-source-community-and-gx-core-project>). Verdict: maintained and open source; the steward change is a risk to watch, not a blocker.
 
+## Stream stage (pinned 2026-12-17, spike-checked; built 2026-12-19)
+
+Checked on 2026-12-17 against the project pages, Docker Hub / Quay and Maven Central (`maven-metadata.xml`; the Maven search index lagged and showed Flink only up to 2.2.1). Every image below was pulled by digest and ran together in a throw-away spike (design: [stream-design.md](stream-design.md) §11).
+
+| Component | Version | Pinned reference | Source |
+|---|---|---|---|
+| Apache Kafka broker (KRaft, combined broker + controller) | 4.4.0 (Java 25, Alpine 3.24) | `apache/kafka@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f` | <https://kafka.apache.org/downloads>, <https://hub.docker.com/r/apache/kafka> |
+| Debezium Connect (Kafka Connect worker + PostgreSQL connector, pgoutput) | 3.7.1.Final; ships Kafka Connect / clients 4.3.1, Java 21, PostgreSQL JDBC 42.7.13, Apicurio converter 3.2.5; no Confluent converter | `quay.io/debezium/connect@sha256:254bbc0b38130a78f825f751eaf383b9446cdccde8071468b82d865d7a2279ff` (tag `3.7.1.Final`; the moving tag `3.7` has another digest) | <https://debezium.io/releases/3.7/> (Java 17+, Kafka Connect 3.1+, PostgreSQL 14-18, pgoutput), <https://quay.io/repository/debezium/connect> |
+| Apicurio Registry (schema registry, Confluent-compatible API `/apis/ccompat/v7`) | 3.4.1 (Apache-2.0; UBI 10, Java 21) | `apicurio/apicurio-registry@sha256:b60915d376d026340cb677286017e4f1df9351a3e4f95acbe63e0d43ab7dd962` (the `3.4.x-snapshot` tags are snapshots: not used) | <https://github.com/Apicurio/apicurio-registry/releases>, <https://hub.docker.com/r/apicurio/apicurio-registry> |
+| Apache Flink (session cluster: JobManager + TaskManager) | 2.3.1, Scala 2.12, Java 17, Ubuntu 24.04 | `flink@sha256:d2241f443a23b2283a8e95286cc604f48a6d6e3d721157c65f758e49d321bf11` (tags `2.3.1`, `2.3.1-java17`, `2.3.1-scala_2.12-java17`) | <https://flink.apache.org/downloads/>, <https://hub.docker.com/_/flink> |
+| PyFlink | `apache-flink` 2.3.1 on CPython 3.12.14 (uv, same build as the Spark image) | `flink/uv.lock` (separate uv project, see below) | <https://pypi.org/project/apache-flink/2.3.1/> |
+| PostgreSQL for clinic-db | 18.7 (unchanged), now with `wal_level=logical` | digest in the container table above | |
+
+**Jars added to the Flink image** (`/opt/flink/lib`; fetched from Maven Central with `ADD --checksum=sha256:...`; sha256 computed after checking each jar against Maven's `.sha1` on 2026-12-17):
+
+| Jar | Version | sha256 | Bundles | Source |
+|---|---|---|---|---|
+| `flink-sql-connector-kafka-5.1.0-2.3.jar` | 5.1.0-2.3 (connector 5.1.0 supports Flink 2.2.x and 2.3.x) | `08630bfc4bf1e82cf8d65fbdb04a97967216fc44acd4215708f9a5256fd2928a` | kafka-clients 4.2.0 | <https://repo1.maven.org/maven2/org/apache/flink/flink-sql-connector-kafka/5.1.0-2.3/> |
+| `flink-sql-avro-confluent-registry-2.3.1.jar` | 2.3.1 | `9a79c5ecbdaa172ad342e2fff9df5b2e123f05d847d7018884120312fa4f4018` | flink-avro 2.3.1, Avro 1.11.4, Confluent `kafka-schema-registry-client` 7.5.3 (formats `avro-confluent`, `debezium-avro-confluent`) | <https://repo1.maven.org/maven2/org/apache/flink/flink-sql-avro-confluent-registry/2.3.1/> |
+
+**Client/broker compatibility.** The broker is 4.4.0; Connect uses clients 4.3.1 and the Flink connector 4.2.0. Kafka clients and brokers are bidirectionally compatible since 0.10.2, and all three are 4.x (no removed protocol versions between them); the spike ran all three against the 4.4.0 broker.
+
+**Python environment of the Flink image.** `apache-flink` 2.3.1 requires `pyarrow>=5,<21` and `pandas>=1.3,<2.3`; adding it to `dataplatform/pyproject.toml` fails (`uv lock`: "apache-flink>=2.3.1 depends on pyarrow>=5.0.0,<21.0.0 ... your project depends on pyarrow==22.0.0 ... unsatisfiable"). It lives in its own uv project `dataplatform/flink/` (60 packages locked; resolved: apache-flink 2.3.1, apache-flink-libraries 2.3.1, apache-beam 2.61.0, pyarrow 16.1.0, pandas 2.2.3, numpy 2.1.3, protobuf 5.29.6, py4j 0.10.9.7, pemja 0.5.8, fastavro 1.14.0, avro 1.12.2, psycopg 3.3.10). `make -C dataplatform lock` exports `flink/requirements.txt` (54 packages, every one hash-pinned, runtime only: pytest is in the `test` group and not exported, so it never ships in the Flink image); `make -C dataplatform check-lock` checks both projects. Four dependencies have no wheel and are built from their hash-checked sdists during the image build (pure Python: crcmod 1.7, dill 0.3.1.1, docopt 0.6.2, hdfs 2.7.3).
+
+**Not adopted.**
+
+| Candidate | Why not |
+|---|---|
+| Confluent Schema Registry `confluentinc/cp-schema-registry:8.4.1` (`sha256:fbc6b579ae0df2a978871653f868f6a6c398ebb305e53745a7b36dd13b8adc87`) | Debezium images ship no Confluent converter since 2.0 (about 20 jars to add: kafka-connect-avro-converter, kafka-avro-serializer, kafka-schema-registry-client, common-config, ... ); the licence is mixed (the repository's `core/LICENSE` is Apache-2.0, while Confluent's FAQ lists Schema Registry under the Confluent Community License, whose only restriction is a competing SaaS: a portfolio would be allowed either way); the Apicurio path works end to end (spike). <https://www.confluent.io/confluent-community-license-faq/>, <https://github.com/confluentinc/schema-registry> |
+| Kafka UI (`kafbat/kafka-ui`, Apache-2.0) | another JVM (about 250-400 MB [verify]) inside the 6 GB budget; topics, lag and messages are shown with the Kafka CLI in the broker image, jobs and watermarks in the Flink UI, schemas in the registry API. Not built (owner decision, 2026-12-19); port 18311 stays reserved. <https://github.com/kafbat/kafka-ui> |
+| Flink 2.3.1 on Java 21 (`sha256:62722dcb41153c6bc260e434dbe642ac05195734eef889963018f0ed39c27adf`) | Java 17 is the image default and the same Java as the Spark image |
+
 ## Local tooling at the time of pinning
 
 Docker Engine 29.10.2, Docker Compose v5.8.1.
