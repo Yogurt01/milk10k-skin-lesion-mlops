@@ -61,12 +61,12 @@ The job `milk10k` exists right after the start. There is no setup wizard and not
 | Smoke | `make smoke` (`scripts/smoke_test.py` against `http://api:8000`) | any smoke check |
 | Parity | `make sample` (6 lesions from `CI_DATASET_DIR`), `REQUIRE_MODEL_PACKAGE=1 make test-container` (tolerance 0.002; `MILK10K_DATA_DIR` unset; the 479-lesion test deselected) | a lesion > 0.002, missing sample files |
 | Kubernetes | `scripts/k8s_deploy.sh` (below): check the cluster, load the image into the node, `helm upgrade --install --rollback-on-failure`, rollout status, smoke + parity on a Pod of the new image, clean old tags in the node | the deploy does not become ready (Helm rolls back), smoke or parity fails; **UNSTABLE**, not failed, when the cluster is not running |
-| GKE deploy (opt-in) | Only with the build parameter `DEPLOY_GKE=true` (default false; polling builds skip it): static values present, approval prompt (submitter `admin`, 15 min), then `scripts/gke_ci.sh`: token check, push to Artifact Registry, `helm upgrade --rollback-on-failure` with `k8s/values-gke.yaml`, rollout status, smoke + parity on a GKE Pod; runbook in [deploy/README.md](../deploy/README.md#second-session-jenkins-deploys-to-gke-behind-an-approval-56-december) | values empty (before the prompt), no approval within 15 min (ABORTED), token missing, older than 10 min or written before the prompt, push, rollout, smoke or parity failed |
+| GKE deploy (opt-in) | Only with the build parameter `DEPLOY_GKE=true` (default false; polling builds skip it): static values present, approval prompt (submitter `admin`, 15 min), then `scripts/gke_ci.sh`: token check, push to Artifact Registry, `helm upgrade --rollback-on-failure` with `k8s/values-gke.yaml`, rollout status, smoke + parity on a GKE Pod; runbook in [deploy/README.md](../deploy/README.md#second-session-jenkins-deploys-to-gke-behind-an-approval) | values empty (before the prompt), no approval within 15 min (ABORTED), token missing, older than 10 min or written before the prompt, push, rollout, smoke or parity failed |
 | post (always) | detach from the stack and cluster networks, keep the API's log, delete the sample files, remove `milk10k-api:<build>-<sha7>` tags older than the newest 3, archive reports | — |
 
 **Python:** `make setup` builds the serving venv with uv-managed CPython 3.12. The Jenkins image has no `python3`;
 the Jenkinsfile puts `serving/.venv/bin` first on `PATH`, so every `python3` in the pipeline (`fetch_model.sh`, smoke
-test, hygiene) is that venv's. The versions differ by design (decision CI-D17):
+test, hygiene) is that venv's. The versions differ by design:
 
 | Where | Python |
 |---|---|
@@ -104,7 +104,7 @@ from Jenkins do the same thing.
 | Tests | Smoke test and HTTP parity (tolerance 0.002, report `reports/junit-parity-k8s.xml`) through a port-forward to a ready Pod of the new image, on a port kubectl chooses | A port-forward to the Service may pick an old Pod that is still shutting down; a fixed port may be held by another process |
 | Clean-up | Remove `<build>-<sha7>` tags from the node beyond the newest 3, except tags used by a Pod or by the previous Helm revision; never a prune | A rollback must find its image; images in the node otherwise pile up (about 640 MB each) |
 
-**Checked (2026-11-20/21):** a green build on `main` started by polling, with the stage (81.6 s in total; the
+**Checked:** a green build on `main` started by polling, with the stage (81.6 s in total; the
 Kubernetes stage about 22 s; [screenshot](../docs/images/jenkins-k8s-stage.png)); a deliberately wrong image tag in a
 test job: Helm rolled back, the build failed with "deploy of … FAILED; Helm rolled back to the previous release"
 ([screenshot](../docs/images/jenkins-k8s-bad-tag.png)), and the running Pod answered all 434 requests sent during the
@@ -116,12 +116,12 @@ polling build's tag `15-3834354`); the 3-replica deployment is the chart default
 **Limits:** the ServiceAccount narrows what the pipeline's kubectl and Helm can do, but Jenkins also holds the host's
 Docker socket (above), so this is not a boundary against a hostile pipeline. The token expires after 30 days.
 
-## Design and security (decisions CI-D1..CI-D18 in the project's decision log)
+## Design and security
 
 - **Docker socket: root-equivalent on the host.**
   - Jenkins runs `docker` against the host daemon through `/var/run/docker.sock`. Anyone who can change what a build
     runs (the Jenkinsfile, the Makefile, tests on `main`) can start a privileged container that mounts `/`.
-  - A `:ro` socket mount is **not** a security boundary. Tested 2026-11-19: with the socket mounted read-only,
+  - A `:ro` socket mount is **not** a security boundary. Tested: with the socket mounted read-only,
     `docker volume create` still succeeded. It is therefore mounted plainly.
   - Mitigations:
     - Jenkins is not privileged and runs as the non-root `jenkins` user (UID 1000) plus the socket's group (GID read
@@ -137,7 +137,7 @@ Docker socket (above), so this is not a boundary against a hostile pipeline. The
   - The model package is mounted read-only at its host path.
   - The dataset is too, and is used only by `make_sample.py --data-dir`. Its variable is `CI_DATASET_DIR`,
     deliberately not `MILK10K_DATA_DIR`, which would start the 479-lesion parity test.
-- **Network** (CI-D13): the deploy stage attaches this container to `milk10k_default` after
+- **Network:** the deploy stage attaches this container to `milk10k_default` after
   `docker compose up` and calls `http://api:8000`; the pipeline's `post { always }` detaches it, also after a
   failure.
   - Rejected:
@@ -145,7 +145,7 @@ Docker socket (above), so this is not a boundary against a hostile pipeline. The
     - The same name declared non-external: whichever project starts first owns it, and either `down` leaves it
       behind.
 - **Resources:** memory limit 2 GiB with no extra swap (`memswap_limit` = limit), Java heap 768 MiB, 1 executor.
-  The measured figures are in the project's checklist (P1-CON-05).
+  The measured figures are in [docs/memory-budget.md](../docs/memory-budget.md).
 
 ## Known pitfalls and limitations
 

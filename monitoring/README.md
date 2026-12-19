@@ -21,4 +21,4 @@ Notes:
 - **Grafana** admin password: `GRAFANA_ADMIN_PASSWORD` in `.env` (required; `make env` generates one). Usage reporting,
   update checks, plugin downloads and Gravatar are off.
 
-The kube-prometheus-stack values for Kubernetes (P1-OBS-09) will go here too.
+The kube-prometheus-stack values for Kubernetes are in [k8s/monitoring/](../k8s/monitoring/).

@@ -36,7 +36,7 @@ Everything stays on your machine: no registry, no cloud account, no Ingress; the
 | Stop or remove | [6](#6-stop-or-remove) | | |
 
 How far this was checked: the whole guide (sections 1 to 4, with `PROFILE=milk10k-fresh`) was followed from a fresh
-clone on a new cluster in November 2026: model download, image build, 3/3 Ready without monitoring, then 1 replica
+clone on a new cluster: model download, image build, 3/3 Ready without monitoring, then 1 replica
 with Prometheus and Grafana, API target up. Section 6 was run on the main cluster. What runs at the same time on a
 16 GB laptop: see "What you need".
 
@@ -334,7 +334,7 @@ If the CRDs were deleted first by mistake, install the monitoring again (section
 
 | Topic | Choice | Reason |
 |---|---|---|
-| Cluster | minikube, docker driver, own profile | The course's local cluster; image loading and host mounts are built in |
+| Cluster | minikube, docker driver, own profile | Image loading and host mounts are built in |
 | Packaging | Helm chart, values per environment | Replica count, image tag and model source are values, so the same chart can serve a cloud cluster later |
 | Image | Loaded into the node, pinned tag, `pullPolicy: Never` locally | No registry needed; the chart refuses an empty tag or `latest` |
 | Model | Host folder mounted read-only (hostPath), sha256 check in an init container | 1.4 GB is not downloaded again for every Pod, restart and rollout; the weights stay out of the image |
