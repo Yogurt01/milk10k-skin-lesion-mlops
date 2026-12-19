@@ -242,6 +242,8 @@ make -C dataplatform down PROFILE=stream
 
 Windows default to 5 min with a 1 min watermark delay (`WINDOW=5m WATERMARK=1m`); `WINDOW=1m` is the demo setting, which gives the first windows about 2 min after the events. Without a savepoint, a job resubmitted under the same consumer group continues from the group's committed offsets.
 
+The writer changes clinic-db for good: after a stream run, batch counts differ from the batch-stage evidence. `make -C dataplatform clinic-reseed` truncates the clinic tables and reloads the seed. Run it with the connector removed (`cdc-reset`) or the stream stack down, otherwise the reload becomes a burst of change events.
+
 | Target | What it does |
 |---|---|
 | `wal-check` | `wal_level`, slot settings, published tables with their replica identity, slots with retained WAL, the CDC role's attributes and grants |
@@ -274,6 +276,8 @@ make -C dataplatform stream-replay-test     # stack up; about 50 s; prints MATCH
 
 It writes a fixed list of out-of-order events ([flink/tests/replay_events.json](flink/tests/replay_events.json)) to 1-partition test topics. Then it runs both jobs bounded and compares every output window, and the late set, with the pure-Python reference model ([flink/jobs/window_model.py](flink/jobs/window_model.py)).
 
+**Lateness, live versus replay.** Both use the same rule: an event is late when its window has already closed under the watermark. The replay is exact, so its late set matches the model one to one. Live runs flag fewer events as late, for two reasons. The source watermark is the minimum over the 3 partitions. The DataStream job's Python window function also sees a new watermark only when a bundle of records is flushed. Live, an event that is clearly late (the writer's 10-minute-late visits) always reaches `stream.late-events` or `numLateRecordsDropped`, while one that is only seconds behind may still be counted in its window. Details: [docs/stream-design.md](docs/stream-design.md) §7.
+
 ### Screenshot commands
 
 Use a clean shell prompt (no user, host or folder name in it), e.g. `PS1='$ '` in bash or `PROMPT='$ '` in zsh, and run the commands from the repository root. Before the screenshots, the stream profile must be up, the connector RUNNING, the writer running (`writer RATE=1`), and both jobs submitted with `WINDOW=1m` for at least 3 minutes.
@@ -302,6 +306,21 @@ Before committing a screenshot, check it for user or host names, paths and crede
 | Windows and late events | replay test passed (6/6 and 5/5 windows, late set `['7']`); live: both jobs RUNNING on the session cluster, late visits in `stream.late-events`, late observations counted by `numLateRecordsDropped` |
 | Memory | peak 3.4-3.5 GiB in total with the writer and both jobs running (Flink TaskManager 1.2 GiB, Connect 0.9 GiB, Kafka 0.5 GiB) |
 | Tests | `make -C dataplatform test` (host: writer, reference model), `make -C dataplatform test-flink` (PyFlink), `make -C dataplatform stream-replay-test` (stack up) |
+
+Screenshots (taken 2026-12-19 on the live stream stack: writer at 1 visit/s, both jobs with `WINDOW=1m`; commands in "Screenshot commands" above):
+
+| What | Screenshot |
+|---|---|
+| CDC insert: `cdc.clinic.visits` events with `__op=c`, decoded through the registry (schema id, key, row, `__source_ts_ms`, `__source_lsn`) | [stream-cdc-insert.png](docs/images/stream-cdc-insert.png) |
+| CDC update: `cdc.clinic.lesion_observations` re-examinations with `__op=u` (new values and `observed_at`) | [stream-cdc-update.png](docs/images/stream-cdc-update.png) |
+| CDC delete: cancelled visits with `__op=d` and `__deleted=true`, carrying the full old row (`REPLICA IDENTITY FULL`) | [stream-cdc-delete.png](docs/images/stream-cdc-delete.png) |
+| Registry: rule BACKWARD (global and subject), `is_compatible: false`, **HTTP 409** on register, versions `[1]` before and after | [stream-registry-409.png](docs/images/stream-registry-409.png) |
+| Consumer lag of both Flink groups per partition (`kafka-consumer-groups.sh --describe`) | [stream-kafka-lag.png](docs/images/stream-kafka-lag.png) |
+| Flink UI: both jobs RUNNING on the session cluster (2 of 4 slots used) | [stream-flink-jobs.png](docs/images/stream-flink-jobs.png) |
+| Flink UI: Table API job graph with the low watermark of the window operator (`GlobalWindowAggregate`) | [stream-flink-watermarks.png](docs/images/stream-flink-watermarks.png) |
+| Flink UI: the window operator's Watermarks tab, per-subtask watermark and its time | [stream-flink-watermarks-subtask.png](docs/images/stream-flink-watermarks-subtask.png) |
+| Window output of the Table API job: `stream.lesion-activity` with `window_start`, `window_end`, `event_timestamp`, `ingest_run_id`, `record_hash` | [stream-window-lesion.png](docs/images/stream-window-lesion.png) |
+| Window output of the DataStream job: `stream.patient-visits` | [stream-window-patient.png](docs/images/stream-window-patient.png) |
 
 ## Data
 

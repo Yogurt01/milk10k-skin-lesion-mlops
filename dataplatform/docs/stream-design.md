@@ -159,6 +159,8 @@ Window sizes and the watermark delay are job arguments (`--window 5m --watermark
 
 **Bounded mode** (`--bounded`, used by the replay test): it reads from the earliest offset to the latest, sets parallelism 1 and no restarts, and waits for the job to finish. The DataStream job then also sets `python.fn-execution.bundle.size=1`.
 
+**Lateness, live versus replay.** Both use the rule of §4: an event is late when `window_end - 1 ms <= watermark`. In the replay this is exact: one partition, parallelism 1, bundle size 1, and a watermark after every record, so the late set matches `window_model.assign` one to one. Live runs flag fewer events as late, for two reasons. The Kafka source keeps one watermark per partition and emits the minimum over the 3 partitions (an idle partition drops out after 30 s). The DataStream job's Python window operator also sees a new watermark only when its bundle is flushed, so a record late within the same bundle still counts as on time. Live, therefore, an event that is clearly late (the writer's 10-minute-late visits) always reaches `stream.late-events` (DataStream) or `numLateRecordsDropped` (Table API). An event only seconds behind the watermark may still be counted in its window. Late counts from a live run are a lower bound; correctness is proven by the replay.
+
 **Running together** (B6, evidence `b6-jobs.log`): both jobs RUNNING on the session cluster with the writer at 1 visit/s and `WINDOW=1m`. `stream.lesion-activity` and `stream.patient-visits` received windows keyed by entity, and `stream.late-events` received the writer's 10-min-late visits (15 after ≈ 10 min). `flink-metrics` showed `numLateRecordsDropped` 3 on the Table API job's `GlobalWindowAggregate`.
 
 **Downstream.** `stream.lesion-activity` feeds the Feast freshen job (P2-FS-03, S6): an online push per `lesion_id` and an offline append with `event_timestamp`. A CDC event therefore changes the online features after at most window + watermark delay + checkpoint interval (≈ 6 min with the defaults, ≈ 2 min with `WINDOW=1m`).
@@ -243,6 +245,8 @@ Evidence logs (outside the repo, under `DP_REPORTS_DIR/stream/`):
 - `b6-jobs.log`
 - `b7-memory.log`
 
+Screenshots (decoded CDC events, registry 409, consumer lag, Flink UI with both jobs and the window operator's watermarks, window output): `docs/images/stream-*.png`, listed in the README "Evidence (stage S3)".
+
 ## 11. Spike (2026-12-17, throw-away, not committed)
 
 Stack: Kafka 4.4.0 (KRaft), Apicurio 3.4.1 (in-memory), PostgreSQL 18.7 (`wal_level=logical`), Debezium Connect 3.7.1, and a Flink 2.3.1 session cluster from an image built like §7.
@@ -263,7 +267,9 @@ Part B confirmed the open points: the flat envelope read by `avro-confluent` wor
 | Item | Status / next step |
 |---|---|
 | Flink image size | 3.14 GB (Flink 1.64 GB + CPython, PyFlink, Beam). **Slim it before the GKE stage**: a multi-stage build that copies only `/opt/venv` and drops build tools; check which Beam extras PyFlink needs. Open. |
-| Lateness in live Python windows | decided per bundle (default bundle size); exact only in bounded runs (bundle size 1). Documented. |
+| Spark job image | split into a runtime image and a test image before the GKE stage (pytest must not ship in the runtime image); carried over from the batch stage. Open. |
+| clinic-db after a stream run | it now holds writer rows, so batch counts differ from the batch-stage evidence. **For the orchestration stage:** GX row counts are not fixed (`expected_images` is computed from bronze at run time, and no clinic count is checked), and silver only logs its reconciliation counts. But `silver_clinic_observations` expects `observed_at` ≤ the sample release instant (2018-08-14), and the writer's re-examinations and first examinations set `observed_at` to the visit time, so a silver re-run on live clinic-db is expected to fail that expectation (from the code, not run). The DAG must decide: reseed before batch (`clinic-reseed`, reproducible counts), or read live data and change that expectation (for example, bound `observed_at` by the run time). Open. |
+| Lateness in live windows | per-partition minimum watermark, and decided per bundle in the Python window; exact only in bounded runs (§7 "Lateness, live versus replay"). Documented. |
 | Registry journal | KafkaSQL needs `kafkasql-journal` forever (`retention.ms=-1`); deleting `kafka-data` loses the schemas together with the topics that use them. |
 | Replication slot while the connector is down | `max_slot_wal_keep_size=1GB`; `make cdc-reset`. |
 | At-least-once sinks | a restart can repeat a window; consumers upsert by entity and window. |
