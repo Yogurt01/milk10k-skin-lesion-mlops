@@ -126,6 +126,26 @@ Checked on 2026-12-17 against the project pages, Docker Hub / Quay and Maven Cen
 | Kafka UI (`kafbat/kafka-ui`, Apache-2.0) | another JVM (about 250-400 MB [verify]) inside the 6 GB budget; topics, lag and messages are shown with the Kafka CLI in the broker image, jobs and watermarks in the Flink UI, schemas in the registry API. Not built (owner decision, 2026-12-19); port 18311 stays reserved. <https://github.com/kafbat/kafka-ui> |
 | Flink 2.3.1 on Java 21 (`sha256:62722dcb41153c6bc260e434dbe642ac05195734eef889963018f0ed39c27adf`) | Java 17 is the image default and the same Java as the Spark image |
 
+## Orchestration stage (researched 2026-12-19, not built yet)
+
+Checked on 2026-12-19 against PyPI, Docker Hub (`docker buildx imagetools inspect`) and the Airflow repository. Design: [orchestration-design.md](orchestration-design.md).
+
+| Component | Version | Pinned reference | Source |
+|---|---|---|---|
+| Apache Airflow | **3.4.1** (released 2026-12-11; newest stable on PyPI on 2026-12-19, newer only `3.4.1rc*` pre-releases; requires Python `>=3.11,!=3.15.*`) | base image below | <https://pypi.org/project/apache-airflow/3.4.1/> |
+| Airflow image (base of our thin image) | `slim-3.4.1-python3.12`: Python 3.12.16, user `airflow` (uid 50000, gid 0), 288 MiB compressed / 1.34 GB unpacked; contains `uv` 0.13.13, `psql`, providers `standard` 1.22.1, `common-sql` 3.2.0, `common-io`, `common-compat`, `smtp`; **no** PostgreSQL driver and no Docker provider | `apache/airflow@sha256:905da62be50f8121ff4ee61efd567bf196ac575dd86f5fce487fdb53ef06f4f8` (index; amd64 `sha256:2ca7b6b3fad9e0750e14dbc916a3b1678a9b28fb177e0b76c042050a51e2d0e6`) | <https://hub.docker.com/r/apache/airflow/tags>, <https://airflow.apache.org/docs/docker-stack/index.html> |
+| Regular image (not used) | `3.4.1-python3.12`: 657 MiB compressed (all common providers) | `apache/airflow@sha256:b988b8debfe3aa993395fb5d276547e50c0e4dd38f53ecac457cb38586b8e3e7` (amd64 `sha256:3279dee69259e0f1f0009c42a46fde793572d36dd1fa78632cdc0654a0dcdabb`) | same |
+| Constraints file | `constraints-3.4.1/constraints-3.12.txt` (generated 2026-12-11, 719 pins, sha256 `dbd0a9fe315eab527fe1bca014421bb03e046dc4e8b007e45ed067565f1a3c8e`) | to be committed as `airflow/constraints-3.12.txt` | <https://raw.githubusercontent.com/apache/airflow/constraints-3.4.1/constraints-3.12.txt> |
+| Provider: Docker | `apache-airflow-providers-docker` 4.6.1 (`docker` 7.2.0) | constraints file | <https://pypi.org/project/apache-airflow-providers-docker/4.6.1/> |
+| Provider: PostgreSQL | `apache-airflow-providers-postgres` 7.1.2 (`psycopg2-binary` 2.9.13, `asyncpg` 0.32.0) for the metadata database | constraints file | <https://pypi.org/project/apache-airflow-providers-postgres/7.1.2/> |
+| Provider: Kubernetes (GKE block, not now) | `apache-airflow-providers-cncf-kubernetes` 12.0.0 (`kubernetes` 37.0.3) | constraints file | same file |
+| Metadata database | PostgreSQL 18.7, the digest already pinned above (Airflow 3.4 is tested with PostgreSQL 14-18) | `postgres@sha256:5a7b763f…` | <https://airflow.apache.org/docs/apache-airflow/stable/installation/prerequisites.html> |
+| Docker API proxy | `wollomatic/socket-proxy` 1.14.0 (released 2026-11-21; Go, method + path regex allowlist, `-allowfrom`, `-allowbindmountfrom`; runs as 65534:65534) | `wollomatic/socket-proxy@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045` (amd64 `sha256:61e9b90f544813b7f2d5b63ecc927679a4e5da06a2929d092843c6ee5ff3c0c1`) | <https://github.com/wollomatic/socket-proxy/releases/tag/1.14.0> |
+
+**How the Airflow image is pinned.** The Airflow project supports pip and uv installs with its constraints file ("Only pip and uv installation is currently officially supported"; since Airflow 3.1 the constraints files contain no developer tools such as pytest). So the image is pinned the way Airflow is tested: the slim base by digest, plus `uv pip install "apache-airflow==3.4.1" apache-airflow-providers-docker==4.6.1 apache-airflow-providers-postgres==7.1.2 --constraint airflow/constraints-3.12.txt`, with the constraints file committed and its sha256 checked by `check-lock`. A uv lock of Airflow (about 700 packages) was rejected: it would re-resolve a tree that Airflow already tests and pins, and no job code runs in this image (the jobs run in the Spark image), so the image stays thin. pytest for the DAG tests comes in a separate test stage, pinned with hashes (no Airflow constraint covers it). The docker-stack docs say the images are multi-platform AMD/ARM; the 3.4.1 index lists only `linux/amd64` (plus attestations), which is enough for this laptop.
+
+**Not adopted:** CeleryExecutor (needs Redis and a worker container, about 0.5-1 GB more, for parallelism one laptop cannot use), the FAB auth manager (an extra provider with Flask-AppBuilder; the default SimpleAuthManager is enough for one local admin), the `tecnativa/docker-socket-proxy` (HAProxy; allows whole API sections such as `CONTAINERS` + `POST`, no per-path or bind-mount filter).
+
 ## Local tooling at the time of pinning
 
 Docker Engine 29.10.2, Docker Compose v5.8.1.
