@@ -1,7 +1,7 @@
-# Serving measurements (M1)
+# Serving measurements
 
 Cost, correctness and speed of serving the released `final-P1a-kg` model (15 checkpoints: 3 seeds × 5 folds),
-measured before designing the API and its deployment. Date: 2026-11-09.
+measured before designing the API and its deployment.
 
 > Research model, not a medical device. MILK10k data and the derived checkpoints: CC BY-NC 4.0, "MILK study team".
 
@@ -19,7 +19,7 @@ measured before designing the API and its deployment. Date: 2026-11-09.
 Defaults: PyTorch uses 12 intra-op threads on this CPU. CPU runs use fp32; GPU runs use fp16 autocast (as the reference run).
 Latency is the median of repeated runs for **one lesion** (dermoscopic + clinical image + 4 metadata fields), models already loaded.
 
-## 1. Size and memory (P1-DEC-01)
+## 1. Size and memory
 
 | Quantity | CPU (PyTorch fp32) | GPU (PyTorch fp16 autocast) |
 |---|---:|---:|
@@ -35,7 +35,7 @@ The release path (`predict_lesions`) loads, runs and frees one member at a time.
 15 members loaded; its predictions are identical to the release path (max |diff| 0.0 on the 6 sample lesions).
 The 807 MiB baseline comes from the CUDA build of torch; a CPU-only torch wheel was not measured.
 
-## 2. Latency per request (P1-DEC-01)
+## 2. Latency per request
 
 | Path | CPU 12 threads | CPU 4 threads | CPU 2 threads | GPU |
 |---|---:|---:|---:|---:|
@@ -48,7 +48,7 @@ The 807 MiB baseline comes from the CUDA build of torch; a CPU-only torch wheel 
 
 Going from 12 to 4 threads costs only about 5% on CPU, so 3 replicas × 4 CPU threads is a reasonable fit for a 12-core node.
 
-## 3. CPU parity (P1-DEC-02)
+## 3. CPU parity
 
 Reference: `training/results/predictions/final-P1a-kg.csv` (and `-tta.csv`), produced on a Kaggle T4 in fp16. Tolerance 0.002.
 
@@ -62,9 +62,9 @@ Reference: `training/results/predictions/final-P1a-kg.csv` (and `-tta.csv`), pro
 
 The 3 other sample lesions (`clinical_blank`, `clinical_nan`, `clinical_missing_file`) deliberately differ from the
 reference inputs (their clinical image is removed), so they differ by up to 0.085: they test missing-clinical
-handling, not parity. The full 479-lesion parity through the API is a later task (P1-TST-08).
+handling, not parity. The full 479-lesion parity through the API is in [parity_full.md](parity_full.md).
 
-## 4. Smaller variants (P1-DEC-03)
+## 4. Smaller variants
 
 ### 4a. OOF score of seed subsets
 
@@ -100,9 +100,9 @@ with the full 15-member mean (all from one GPU fp16 run).
 | 1 fold × 3 seeds (best / worst of 5) | 3 | 0.275 / 0.360 | 0.0175 / 0.0177 | 0 / 479 | 86.2–87.7% | 0.973–0.976 |
 | 1 member (best / worst of 15) | 1 | 0.432 / 0.759 | 0.030–0.031 | 0 / 479 | 79.1–79.3% | 0.930–0.934 |
 
-**No subset stays within the 0.002 parity tolerance**: choosing one would need its own reference predictions (P1-TST-06).
+**No subset stays within the 0.002 parity tolerance**: choosing one would need its own reference predictions.
 
-## 5. Export prototype (P1-DEC-04)
+## 5. Export prototype
 
 One member (seed 42, fold 0) wrapped with the same softmax/sigmoid as `inference.predict_views`, exported with
 `torch.onnx.export(dynamo=True)` (dynamic batch 1–64) and run with ONNX Runtime's CPU provider.
@@ -120,14 +120,14 @@ One member (seed 42, fold 0) wrapped with the same softmax/sigmoid as `inference
 
 The torch-free preprocessing in `milk10k_serving` (OpenCV + NumPy) is bit-identical to the release transforms,
 and the full ONNX ensemble matches the reference within 2.55e-4 on the 3 intact sample lesions
-(`notebooks/08_export_for_deployment.ipynb`, decision P1-DEC-05).
+(`notebooks/08_export_for_deployment.ipynb`), which settled the choice in section 6.
 
-## 6. What it means for serving (input to P1-DEC-05)
+## 6. What it means for serving
 
 | Option | OOF score | RAM per replica | CPU latency, 1 lesion, 4 threads | Parity vs stored reference | 3 replicas |
 |---|---:|---:|---:|---|---:|
 | A. Full 15, PyTorch CPU | 0.6505 | ≈ 2.4 GiB | 0.82 s | yes (2.5e-4) | ≈ 7.2 GiB |
-| B. Full 15, ONNX Runtime CPU (**chosen**, P1-DEC-05) | 0.6505 | ≈ 2.0 GiB | 0.70 s (measured in M4) | yes (2.55e-4, full ONNX path) | ≈ 6.0 GiB |
+| B. Full 15, ONNX Runtime CPU (**chosen**) | 0.6505 | ≈ 2.0 GiB | 0.70 s (measured with the serving package, §5) | yes (2.55e-4, full ONNX path) | ≈ 6.0 GiB |
 | C. 2 seeds (10), PyTorch CPU | 0.6466–0.6476 | ≈ 1.9 GiB (est.) | ≈ 0.55 s (est.) | no: new reference needed | ≈ 5.7 GiB |
 | D. 1 seed (5), PyTorch CPU | 0.6204–0.6446 | ≈ 1.4 GiB (est.) | ≈ 0.28 s (est.) | no: new reference needed | ≈ 4.2 GiB |
 | E. Full 15 + TTA4, PyTorch CPU | 0.6555 (gain unconfirmed) | ≈ 2.4 GiB | 3.31 s | yes vs `-tta.csv` (1.4e-4) | ≈ 7.2 GiB |
@@ -136,10 +136,10 @@ and the full ONNX ensemble matches the reference within 2.55e-4 on the 3 intact 
 Estimates (est.) scale the measured per-member numbers linearly. With the RAM already in use on this laptop during
 the runs (≈ 10 GiB), three full-ensemble replicas plus the monitoring stack do not fit at the same time; either other
 applications are closed, the parts run separately (the measured memory budget of Compose, Jenkins and minikube is in the
-[README](../README.md#memory-budget-what-runs-together-and-what-runs-separately); three replicas with monitoring did not fit), or memory is
+[memory budget](memory-budget.md); three replicas with monitoring did not fit), or memory is
 shared across replicas (not measured).
 
-## 7. Concurrency through the API (P1-API-05, 2026-11-14)
+## 7. Concurrency through the API
 
 Real model package through real HTTP (`make serve`, one uvicorn worker, `ORT_INTRA_OP_THREADS=4`), measured with
 `benchmarks/serving/concurrency.py`: 24 `POST /predict` per level (after 2 warm-up requests), the 3 intact sample
@@ -172,7 +172,7 @@ server's RSS (VmRSS of the uvicorn process) is sampled.
 - 5 × 503 with `Retry-After: 1`, each within 0.03–0.05 s.
 - During the overload `/ready` stayed 200 and `/health` answered in 3.2 ms.
 
-**Before the change** (project review, fake predictor sleeping 2 s, 60 parallel requests):
+**Before the limiter was added** (fake predictor sleeping 2 s, 60 parallel requests):
 - At most 40 predictions ran at once, the size of anyio's default threadpool.
 - The sync `/health` waited behind them for 1,879 ms.
 - With 40 blocked predictions, the regression test measured 9,624 ms when `/health` was made sync again.
@@ -184,14 +184,14 @@ server's RSS (VmRSS of the uvicorn process) is sampled.
 - Each queued request already holds its parsed upload. At most 2 images × `MAX_UPLOAD_MB` (10 MB) each, so 160 MB for 8 waiting requests: an upper bound from the limits, not measured.
 - Both values are settings, so a deployment with more CPUs or one replica per node can raise them.
 
-## 8. Decoded image size (P1-API-09, 2026-11-14)
+## 8. Decoded image size
 
 The upload limit (`MAX_UPLOAD_MB`) bounds the compressed size only. A small PNG can declare huge dimensions.
 
 OpenCV 5.0.0 (`opencv-python-headless` 5.0.0.93):
 - **When the cap is read:** OpenCV reads `OPENCV_IO_MAX_IMAGE_PIXELS` once, when `cv2` is imported. Set after the import, it had no effect.
 - **What happens above the cap:** `cv2.imdecode` *raises* `cv2.error` (`validateInputImageSize`) instead of returning `None`, before allocating the image.
-- **Exact default cap:** 2^30 = 1,073,741,824 pixels (measured 2026-12-15, OpenCV 5.0.0, grayscale decode, `OPENCV_IO_MAX_IMAGE_PIXELS` unset): a 32768 × 32768 PNG (exactly 2^30) decoded in 1.33 s (peak RSS 2,102 MiB); 32769 × 32768 (2^30 + 32,768) raised `cv2.error` before allocating (peak RSS 55 MiB). The 400 M-pixel and 1.2 G-pixel rows below are consistent with it.
+- **Exact default cap:** 2^30 = 1,073,741,824 pixels (OpenCV 5.0.0, grayscale decode, `OPENCV_IO_MAX_IMAGE_PIXELS` unset): a 32768 × 32768 PNG (exactly 2^30) decoded in 1.33 s (peak RSS 2,102 MiB); 32769 × 32768 (2^30 + 32,768) raised `cv2.error` before allocating (peak RSS 55 MiB). The 400 M-pixel and 1.2 G-pixel rows below are consistent with it.
 
 `milk10k_serving.preprocess` now sets the variable before importing `cv2` (default 25,000,000 pixels). Every MILK10k
 image is at most 600 × 450 = 270,000 pixels (`training/results/tables/01_image_sizes.csv`, 11,438 images).
@@ -206,7 +206,7 @@ image is at most 600 × 450 = 270,000 pixels (`training/results/tables/01_image_
 | 5001 × 5000 | 73 kB | 25,000,000 | rejected (`ImageTooLarge`) | < 0.001 s | 47 → 50 MiB |
 | 20000 × 20000 / 40000 × 30000 | 1.17 / 3.50 MB | 25,000,000 | rejected | ≤ 0.002 s | +3 / +5 MiB |
 
-## 9. Container: image, Compose, model fetch (M6a, 2026-11-15)
+## 9. Container: image, Compose, model fetch
 
 The API image ([`serving/Dockerfile`](../serving/Dockerfile)) in the Compose stack ([`compose.yaml`](../compose.yaml),
 `make up`), API service only, with the model package mounted read-only. Same script and settings as §7 B (defaults:
@@ -216,7 +216,7 @@ The API image ([`serving/Dockerfile`](../serving/Dockerfile)) in the Compose sta
 - **Load:** Chrome and VS Code were running. `free -m`: 9.2–11.3 GiB used, 3.9–6.0 GiB available; 2.1 GiB of swap was already in use by other processes.
 - **Noise:** same caveat as §7: one run per level, so the latency numbers are indicative.
 
-**Model fetch** (`scripts/fetch_model.sh`, P1-BSH-02; no token, empty environment):
+**Model fetch** (`scripts/fetch_model.sh`; no token, empty environment):
 
 | Step | Result |
 |---|---|
@@ -284,11 +284,11 @@ exist (set MODEL_DIR)`; the full path only in the log. A host folder that does n
 - **What it does:** onnxruntime 1.31.1 contains a telemetry client (`telemetry_1ds.cc`, collector `https://mobile.events.data.microsoft.com/OneCollector/1.0`). Creating one session opened an HTTPS connection: 2/2 runs, remote 20.184.175.15:443 and 20.184.175.17:443. The first address equals the DNS answer for `mobile.events.data.microsoft.com` at that moment; the second is in the same /24 as that run's DNS answer.
 - **Device ID:** it also tries to store one under `~/.cache/Microsoft/DeveloperTools/.onnxruntime`. That folder exists on the host, so host runs also used the client.
 - **Fix in the image:** with `ORT_DISABLE_TELEMETRY=1` there was no remote connection (2/2 runs, plus the app run) and no device-ID warning. The image sets it.
-- **Not checked:** what is sent. The host side (`make serve`, tests) is P1-API-13.
+- **Not checked:** what is sent. The host side (`make serve`, tests) is measured at the end of §10.
 
 Container parity: [parity_full.md](parity_full.md) (sample lesions 2.55e-4, 479 / 479 within 0.002, max 1.096e-3).
 
-## 10. Monitoring stack: metrics, dashboards, traces (M6b, 2026-11-15)
+## 10. Monitoring stack: metrics, dashboards, traces
 
 The whole Compose stack ([`compose.yaml`](../compose.yaml), `make up`): the API plus Prometheus, node-exporter,
 cAdvisor, Grafana and Jaeger, configured from [`monitoring/`](../monitoring/). Same laptop and API defaults as §9.
@@ -355,7 +355,7 @@ failed exports at WARNING; `/ready` stayed 200.
 
 | Check | Result |
 |---|---|
-| `/proc/net/tcp` of each service's network namespace, every 1 s for 90 s (the M6a method) | no public remote address for any service |
+| `/proc/net/tcp` of each service's network namespace, every 1 s for 90 s (the §9 method) | no public remote address for any service |
 | Control: Grafana with its defaults, same method | none either: the method misses short connections |
 | Header-only capture (outgoing TCP SYN + DNS question names) in the namespace, 120 s, Grafana with its defaults | 6 SYN to 34.120.177.193:443 (= the DNS answer for `grafana.com`); DNS questions `grafana.com` ×6, `storage.googleapis.com` ×34 |
 | Same capture, 150 s, the five stack services with the stack's settings (Grafana: analytics, update checks, plugin preinstall, plugin key download off) | no SYN to a public address for any service (1–6 SYN each, all to private addresses) |
@@ -364,7 +364,7 @@ failed exports at WARNING; `/ready` stayed 200.
 - **DNS column:** on Compose networks, lookups go to Docker's resolver on 127.0.0.11 (loopback), which this capture does not see. Only the default-bridge control shows DNS questions.
 - **Not checked:** connections after 150 s (e.g. Grafana's periodic checks); node-exporter and cAdvisor are only on the internal network, which has no route out.
 
-**onnxruntime telemetry on the host** (P1-API-13; the M6a method restricted to one process's sockets):
+**onnxruntime telemetry on the host** (the §9 method restricted to one process's sockets):
 
 | Run (serving venv, `ORT_DISABLE_TELEMETRY` unset in the environment) | Remote connections, 15–20 samples, 1 s apart |
 |---|---|
@@ -405,5 +405,5 @@ the alert used temporary scripts outside the repository (header-only capture in 
 service's network namespace).
 
 Each script writes a JSON file with every number in this document to `benchmarks/serving/out/` (gitignored). The
-end-to-end ONNX latency in §5 comes from notebook 08 and the `milk10k_serving` predictor. A re-run on 2026-11-09
+end-to-end ONNX latency in §5 comes from notebook 08 and the `milk10k_serving` predictor. A re-run
 reproduced the figures above (CPU ensemble 0.784 s vs 0.783 s; parity, OOF and RSS unchanged).

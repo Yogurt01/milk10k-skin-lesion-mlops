@@ -2,23 +2,25 @@
 
 > **Research model, not a medical device.** Its output is not a diagnosis and must not be used for clinical decisions.
 
-Status as of 2026-12-15: the API, its model package and the monitoring stack run with one command (`make up`); a
-local Jenkins, configured as code, runs the pipeline test → build → deploy → smoke → parity → Kubernetes on every
-push to `main`; Prometheus has 4 alert rules. The API also runs as 3 replicas on a local minikube cluster from a Helm
-chart (section 6, `make k8s-deploy`), and the pipeline deploys each build's image there (1 replica next to the Compose
-stack). Prometheus and Grafana run on that cluster from a pinned Helm chart (kube-prometheus-stack) and scrape each
-API Pod; checked with 1, 2 and 3 API replicas (3 replicas and monitoring together exceed the 16 GB laptop, so they run
-together only briefly, with Grafana stopped). The cloud part first ran by hand from the laptop on 2026-11-30: Terraform
-created a zonal GKE cluster, a registry and a private bucket, the same chart ran 3 replicas there with the model copied
-from the bucket through Workload Identity, kube-prometheus-stack scraped them, and everything was destroyed the same
-day ([deploy/README.md](../deploy/README.md)). A second run on 2026-12-03 deployed through the pipeline: its opt-in stage
-`GKE deploy` (build parameter `DEPLOY_GKE`, off for every normal build) waited for an approval, then pushed the build's
-image to Artifact Registry and upgraded the chart on GKE with a 1-hour access token of a CI service account, minted by
-the owner at the prompt (no key file), and passed smoke and parity on a GKE Pod; then everything was destroyed again.
-An nginx reverse proxy (official image, optional extension) runs in two Compose profiles next to the published
-API: `proxy` (`make up-proxy`) and `lb` (`make up-lb`, a second API replica). It adds edge limits (body size, timeouts,
-a rate limit on `/predict`) and an HTTP cache for `GET /openapi.json` only; the default stack is unchanged.
-The diagrams are derived from the code and are updated whenever a part is added.
+The API, its model package and the monitoring stack run with one command (`make up`). A local Jenkins, configured as
+code, runs the pipeline test → build → deploy → smoke → parity → Kubernetes on every push to `main`, and Prometheus
+has 4 alert rules. The API also runs as 3 replicas on a local minikube cluster
+from a Helm chart (section 6, `make k8s-deploy`), and the pipeline deploys each build's image there (1 replica next to
+the Compose stack). Prometheus and Grafana run on that cluster from a pinned Helm chart (kube-prometheus-stack) and
+scrape each API Pod. This was checked with 1, 2 and 3 API replicas; 3 replicas and monitoring together exceed the
+16 GB laptop, so they ran together only briefly, with Grafana stopped.
+
+The cloud part ran twice and was destroyed each time ([cloud-gke.md](cloud-gke.md)). The first run was by hand from
+the laptop: Terraform created a zonal GKE cluster, a registry and a private bucket; the same chart ran 3 replicas with
+the model copied from the bucket through Workload Identity; kube-prometheus-stack scraped them. The second run went
+through the pipeline. Its opt-in stage `GKE deploy` (build parameter `DEPLOY_GKE`, off for every normal build) waited
+for an approval, then pushed the build's image to Artifact Registry and upgraded the chart on GKE. It used a 1-hour
+access token of a CI service account, minted at the prompt (no key file), and passed smoke and parity on a GKE Pod.
+
+An optional nginx reverse proxy (official image) runs in two Compose profiles next to the published API: `proxy`
+(`make up-proxy`) and `lb` (`make up-lb`, a second API replica). It adds edge limits (body size, timeouts, a rate limit
+on `/predict`) and an HTTP cache for `GET /openapi.json` only; the default stack is unchanged. The diagrams are derived
+from the code and are updated whenever a part is added.
 
 Styling in every diagram:
 - **Solid** box or arrow: implemented.
@@ -122,19 +124,19 @@ flowchart LR
 | GitHub Release `model-v1.0.0` | implemented | 19 assets; [`scripts/fetch_model.sh`](../scripts/fetch_model.sh) (`make fetch-model`) downloads them without a token, pins the manifest's sha256 and checks every file |
 | `/metrics` (API and model metrics) | implemented | [`metrics.py`](../serving/src/milk10k_serving/metrics.py): requests by route template / method / status, latency histogram, running and waiting predictions, 503-busy counter, model ready / load time / info, stage durations, P(malignant) histogram; labels bounded (unmatched paths → `unmatched`) |
 | Prometheus, node-exporter, cAdvisor | implemented | [`monitoring/prometheus/`](../monitoring/prometheus/) (scrape config, 4 alert rules with promtool unit tests in `alert-rules.test.yml`: ApiDown incl. a missing target, ApiModelNotReady, ApiHighErrorRate, ApiHighLatencyP95); all 4 targets up. node-exporter and cAdvisor only on the internal network, host folders read-only; cAdvisor also reads the Docker and containerd sockets to name containers, which gives it control over Docker (accepted for a local stack) |
-| Grafana (machine resources and API dashboard) | implemented; dashboard checked by eye (2026-11-15) | [`monitoring/grafana/`](../monitoring/grafana/): provisioned datasource and one dashboard (host, containers, API rows; every panel query returns data through the Prometheus API). Admin password only from `.env`; analytics and update checks off |
-| Jaeger v2 via the OTLP exporter | implemented; UI and span tags checked by eye (2026-11-15) | [`tracing.py`](../serving/src/milk10k_serving/tracing.py): OTLP/HTTP to `jaeger:4318` when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, FastAPI instrumentation (probes and `/metrics` excluded), stage spans; [`monitoring/jaeger/config.yaml`](../monitoring/jaeger/config.yaml) (in-memory, 10,000 traces) |
-| nginx (reverse proxy, load balancing in a Compose profile, GET-only cache exercise) | implemented, optional extension (Compose profiles `proxy` and `lb`, 2026-12-15) | [`nginx/nginx.conf`](../nginx/nginx.conf) and the `nginx` and `api-2` services in [`compose.yaml`](../compose.yaml); `make up-proxy` / `make up-lb`. Official `nginx:1.30.9-alpine-slim` by digest, run as uid 101 with no capabilities, 127.0.0.1:8080, 128 MiB limit including a 64 MiB tmpfs for upload temp files and the cache. Body limit 21 MiB (the API's own), timeouts 5 s / 60 s, `/predict` limited to 10 requests/s per client (burst 20, then 429 with Retry-After), nginx's own errors as JSON, `/metrics` not proxied, `X-Request-ID` passed through or set. Cache on `GET /openapi.json` only (1 min, `X-Cache-Status`); `/predict` is never cached. Uploads are buffered in the tmpfs, never on disk; about 3 maximum-size uploads fit in flight (more get a JSON 500), real uploads are far smaller. Profile `lb`: `api-2` shares the DNS name `api`, nginx resolves it through Docker's DNS at request time, so requests reach both replicas (not in strict alternation); Prometheus scrapes both. Never the retired community Ingress NGINX on Kubernetes |
+| Grafana (machine resources and API dashboard) | implemented; dashboard checked by eye | [`monitoring/grafana/`](../monitoring/grafana/): provisioned datasource and one dashboard (host, containers, API rows; every panel query returns data through the Prometheus API). Admin password only from `.env`; analytics and update checks off |
+| Jaeger v2 via the OTLP exporter | implemented; UI and span tags checked by eye | [`tracing.py`](../serving/src/milk10k_serving/tracing.py): OTLP/HTTP to `jaeger:4318` when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, FastAPI instrumentation (probes and `/metrics` excluded), stage spans; [`monitoring/jaeger/config.yaml`](../monitoring/jaeger/config.yaml) (in-memory, 10,000 traces) |
+| nginx (reverse proxy, load balancing in a Compose profile, GET-only cache exercise) | implemented, optional (Compose profiles `proxy` and `lb`) | [`nginx/nginx.conf`](../nginx/nginx.conf) and the `nginx` and `api-2` services in [`compose.yaml`](../compose.yaml); `make up-proxy` / `make up-lb`. Official `nginx:1.30.9-alpine-slim` by digest, run as uid 101 with no capabilities, 127.0.0.1:8080, 128 MiB limit including a 64 MiB tmpfs for upload temp files and the cache. Body limit 21 MiB (the API's own), timeouts 5 s / 60 s, `/predict` limited to 10 requests/s per client (burst 20, then 429 with Retry-After), nginx's own errors as JSON, `/metrics` not proxied, `X-Request-ID` passed through or set. Cache on `GET /openapi.json` only (1 min, `X-Cache-Status`); `/predict` is never cached. Uploads are buffered in the tmpfs, never on disk; about 3 maximum-size uploads fit in flight (more get a JSON 500), real uploads are far smaller. Profile `lb`: `api-2` shares the DNS name `api`, nginx resolves it through Docker's DNS at request time, so requests reach both replicas (not in strict alternation); Prometheus scrapes both. Never the retired community Ingress NGINX on Kubernetes |
 | GitHub repository | implemented | Public repository |
 | Jenkins in Compose | implemented | [`ci/`](../ci/README.md): `jenkins/jenkins:2.580.2-lts-jdk21` by digest + Docker CLI, Buildx, Compose, make, uv; 69 pinned plugins; JCasC + Job DSL (no setup wizard, no anonymous access, UI on 127.0.0.1:8081); host Docker socket (root-equivalent, documented); `make ci-up` / `make ci-down`. [`Jenkinsfile`](../Jenkinsfile): section 3 |
-| Image registry | implemented for the GKE tests (run 2026-11-30 and 2026-12-03, then destroyed); used by the pipeline only in its opt-in stage `GKE deploy` | Artifact Registry repository created by Terraform (immutable tags). By hand: `make gke-push` through gcloud's credential helper. From Jenkins: `scripts/gke_ci.sh push` with `docker login --password-stdin` and the CI service account's 1-hour token, in a temporary Docker config. Normal builds need no registry: they tag `milk10k-api:<build>-<sha7>` locally and keep the newest 3 |
+| Image registry | implemented for the two GKE tests, then destroyed; used by the pipeline only in its opt-in stage `GKE deploy` | Artifact Registry repository created by Terraform (immutable tags). By hand: `make gke-push` through gcloud's credential helper. From Jenkins: `scripts/gke_ci.sh push` with `docker login --password-stdin` and the CI service account's 1-hour token, in a temporary Docker config. Normal builds need no registry: they tag `milk10k-api:<build>-<sha7>` locally and keep the newest 3 |
 | API image | implemented | [`serving/Dockerfile`](../serving/Dockerfile): pinned `python:3.12.16-slim-trixie` (tag + digest), pinned requirements then the package with its `api` extra, no torch, uid 10001, healthcheck on `/ready` with the Python standard library, uvicorn without `--workers` |
 | Docker Compose stack | implemented (api + 5 monitoring services; nginx and a second API replica in optional profiles) | [`compose.yaml`](../compose.yaml), `make up` / `make down`: images pinned by tag + digest, model mounted read-only, UIs on 127.0.0.1 only, internal network `monitoring` for scrapes and OTLP, every service `cap_drop: ALL` + `no-new-privileges` + a memory limit without swap + json-file log rotation (10 MB × 3), Jaeger's `/tmp` on a tmpfs (no anonymous volume per recreate), Prometheus starts with the API without waiting for its health, so an API that cannot load its model still shows up in monitoring (`milk10k_model_ready` 0); Grafana waits for a healthy Prometheus; checked with one command from a fresh clone |
 | Compose deploy by the pipeline | implemented | Deploy stage: `docker compose up -d --no-build --wait` with `API_IMAGE_TAG`, model from the CI copy (read-only), Grafana password from a Jenkins credential; then smoke test and HTTP parity against `http://api:8000`. No automatic rollback: a failed deploy is rolled back by hand ([ci/README.md](../ci/README.md)) |
 | minikube with a Helm chart, 3 replicas | implemented; checked with 3 replicas | [`k8s/`](../k8s/README.md): Helm chart `milk10k-api` (Deployment + ClusterIP Service, `replicaCount: 3`, a ServiceMonitor when the cluster has the CRD), local values, namespace; image loaded into the node with a pinned tag; model from the host folder, read-only, sha256-checked by an init container; section 6. The pipeline's Kubernetes stage deploys each build with [`scripts/k8s_deploy.sh`](../scripts/k8s_deploy.sh) (1 replica, rollback on failure; [ci/README.md](../ci/README.md#the-kubernetes-stage)) |
 | kube-prometheus-stack via Helm, local cluster | implemented; checked with 1, 2 and 3 API replicas (3 only briefly, Grafana stopped: memory) | [`k8s/monitoring/`](../k8s/monitoring/): chart 93.10.0 pinned by OCI digest, values file with only the changed keys (no Alertmanager, no control-plane scrapes minikube cannot serve, 1 day retention, memory limits), Grafana login from a gitignored file via a Secret, UIs by port-forward on 127.0.0.1; the API chart's ServiceMonitor (one target per Pod, job `api`), the API dashboard as a ConfigMap, the 4 alert rules as a PrometheusRule generated from `alert-rules.yml`; section 6 |
-| kube-prometheus-stack on GKE | implemented; run once (2026-11-30), then destroyed | The same pinned chart and values file plus [`values-kps-gke.yaml`](../k8s/monitoring/values-kps-gke.yaml) (kube-dns instead of CoreDNS); `make gke-monitoring`; every target up (api 3, kubelet 6, node-exporter 2); screenshots in [deploy/README.md](../deploy/README.md#screenshots-you-take-them-check-each-for-secrets-before-committing) |
-| Terraform, GKE, GCS copy of the package | implemented; run by hand on 2026-11-30 and 2026-12-03 (the second time with the Jenkins stage), each time torn down the same day and the project deleted | [`deploy/terraform/`](../deploy/terraform/) (17 resources, local state), [`scripts/gke.sh`](../scripts/gke.sh) behind `make tf-*` / `gke-*`; zonal Standard cluster, 2 × e2-standard-4; private bucket read by an init container through Workload Identity (no key file, no mounted token); `make gke-down` + leftover check by project; runbook and measured results in [deploy/README.md](../deploy/README.md) |
+| kube-prometheus-stack on GKE | implemented; run once, in the first GKE test, then destroyed | The same pinned chart and values file plus [`values-kps-gke.yaml`](../k8s/monitoring/values-kps-gke.yaml) (kube-dns instead of CoreDNS); `make gke-monitoring`; every target up (api 3, kubelet 6, node-exporter 2); screenshots in [cloud-gke.md](cloud-gke.md#screenshots) |
+| Terraform, GKE, GCS copy of the package | implemented; run twice (the second time with the Jenkins stage), each time torn down the same day and the project deleted | [`deploy/terraform/`](../deploy/terraform/) (17 resources, local state), [`scripts/gke.sh`](../scripts/gke.sh) behind `make tf-*` / `gke-*`; zonal Standard cluster, 2 × e2-standard-4; private bucket read by an init container through Workload Identity (no key file, no mounted token); `make gke-down` + leftover check by project; runbook and measured results in [deploy/README.md](../deploy/README.md) |
 
 ## 2. `POST /predict` request path
 
@@ -259,11 +261,11 @@ flowchart LR
 
 Unit tests, lint and hygiene run as parallel stages, then the Terraform checks; any failure skips every later stage, and the `post`
 block still detaches the network and deletes the sample images. Each stage has its own timeout; one executor, no
-concurrent builds. The required path ends with parity against the deployed image; the Kubernetes stage (local
-cluster, no registry: the image is copied into the node) and the opt-in GKE stage are bonus items. The GKE stage ran
-once for real (2026-12-03, build #22: approval, push, deploy, smoke and parity; the build ended UNSTABLE because the
-Kubernetes stage found minikube stopped on purpose); the approval wait holds the only executor for at most 15 minutes. Measured serving cost, which sizes the replicas and limits, is in
-[serving_measurements.md](serving_measurements.md).
+concurrent builds. The main path ends with parity against the deployed image. After it come the Kubernetes stage
+(local cluster, no registry: the image is copied into the node) and the opt-in GKE stage. The GKE stage ran once for
+real (build #22: approval, push, deploy, smoke and parity; the build ended UNSTABLE because the Kubernetes stage found
+minikube stopped on purpose). The approval wait holds the only executor for at most 15 minutes. Measured serving cost,
+which sizes the replicas and limits, is in [serving_measurements.md](serving_measurements.md).
 
 ## 4. CI network and Docker access
 
