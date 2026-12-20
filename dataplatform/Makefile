@@ -26,11 +26,12 @@ REQUIRED_orchestration := $(REQUIRED_batch) DP_DATA_DIR $(AIRFLOW_SECRETS)
 DATASET ?= isic2018_task3_train
 
 SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
-# Spark job image. `make spark-image` also tags it with the git short sha of the job code ("-dirty" when the code
-# folders have uncommitted changes); the Airflow tasks run that tag (DP_JOB_IMAGE in compose.yaml).
+# Spark job image. `make spark-image` also tags it with the git short sha of the last commit that changed the code
+# baked into it ("-dirty" when those folders have uncommitted changes); the Airflow tasks run that tag (DP_JOB_IMAGE
+# in compose.yaml). A commit that changes only docs, the DAG or Compose keeps the tag.
 JOB_IMAGE := milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12
-CODE_DIRS := spark quality ingest reference
-GIT_SHA := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)$(shell git status --porcelain -- $(CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
+CODE_DIRS := spark quality ingest reference .dockerignore
+GIT_SHA := $(or $(shell git log -1 --format=%h --abbrev=7 -- $(CODE_DIRS) 2>/dev/null),unknown)$(shell git status --porcelain -- $(CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
 export GIT_SHA
 # Group of the Docker socket, for the Docker API proxy of the orchestration profile (like phase 1's ci-up).
 DOCKER_GID := $(shell stat -c %g /var/run/docker.sock 2>/dev/null)
