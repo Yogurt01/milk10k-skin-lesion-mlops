@@ -502,7 +502,8 @@ services:
     ports:
       - "127.0.0.1:${AIRFLOW_PORT:-18410}:8080"
     volumes:
-      - airflow-auth:/opt/airflow/auth:ro
+      # writable: the auth manager opens the password file with a+ and locks it (one init per api-server worker)
+      - airflow-auth:/opt/airflow/auth
       - airflow-logs:/opt/airflow/logs
     healthcheck:
       test: ["CMD", "curl", "--fail", "-sS", "-o", "/dev/null", "http://localhost:8080/api/v2/version"]
@@ -549,6 +550,12 @@ services:
       airflow-apiserver:
         condition: service_healthy
       docker-api-proxy:
+        condition: service_healthy
+      minio-init:  # lake bucket and job user exist before the first job
+        condition: service_completed_successfully
+      catalog-db:
+        condition: service_healthy
+      clinic-db:
         condition: service_healthy
     mem_limit: 1g
     restart: unless-stopped

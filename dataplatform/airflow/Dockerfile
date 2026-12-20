@@ -15,6 +15,9 @@ RUN uv pip install --no-cache \
         "apache-airflow-providers-postgres==7.1.2" \
         --constraint /opt/airflow-constraints/constraints-3.12.txt \
     && uv pip check
+# Folder of the SimpleAuthManager password file (volume airflow-auth): created here as the airflow user, so the
+# new named volume takes its owner and mode, and only airflow can read it.
+RUN install -d -m 700 /opt/airflow/auth
 
 # Test stage (make airflow-test-image / test-dags): pytest pinned with hashes, resolved against the same constraints.
 FROM runtime AS test
