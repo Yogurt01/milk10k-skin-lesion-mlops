@@ -1,7 +1,7 @@
 """GX expectation suites on the silver tables, as reviewed code (docs/batch-design.md, section 6).
 
-One suite per table. Row counts are suite parameters ({"$PARAMETER": name}), computed by the checkpoint runner
-from the lake at run time, so a suite never hard-codes the size of one package.
+One suite per table. Row counts and the latest allowed clinic time are suite parameters ({"$PARAMETER": name}),
+computed by the checkpoint runner at run time, so a suite never hard-codes the size of one package or the day it runs.
 """
 
 from __future__ import annotations
@@ -14,9 +14,13 @@ from great_expectations import expectations as gxe
 HAM7 = ["akiec", "bcc", "bkl", "df", "mel", "nv", "vasc"]
 MILK11 = ["AKIEC", "BCC", "BEN_OTH", "BKL", "DF", "INF", "MAL_OTH", "MEL", "NV", "SCCKA", "VASC"]
 LICENCES = ["CC-0", "CC-BY", "CC-BY-NC"]
-# Release instant of the ISIC 2018 Task 3 sample (bronze event_timestamp): no clinic visit can be later.
-SAMPLE_RELEASE = datetime(2018, 8, 14, tzinfo=UTC)
-PARAMETERS = ("expected_images",)
+# Start of the synthetic clinic history: the seed's first visits start on this day (clinic/seed.py FIRST_VISIT_FROM;
+# earliest seeded observed_at 2015-01-01T08:27Z). An earlier observation means a broken source.
+CLINIC_HISTORY_START = datetime(2015, 1, 1, tzinfo=UTC)
+# observed_at_max = the checkpoint's start time + this margin (clock skew; the clinic writer stamps observed_at up to
+# 15 s after its write). Live clinic data keep growing, so the upper bound is "not in the future", never a fixed day.
+CLOCK_SKEW_MINUTES = 5
+PARAMETERS = ("expected_images", "observed_at_max")
 
 
 def parameter(name: str) -> dict:
@@ -56,7 +60,9 @@ def clinic_observations() -> list:
         gxe.ExpectColumnValuesToNotBeNull(column="isic_id"),
         gxe.ExpectColumnValuesToBeUnique(column="isic_id"),
         gxe.ExpectColumnValuesToBeBetween(column="diameter_mm", min_value=1, max_value=100),
-        gxe.ExpectColumnValuesToBeBetween(column="observed_at", max_value=SAMPLE_RELEASE),
+        gxe.ExpectColumnValuesToBeBetween(
+            column="observed_at", min_value=CLINIC_HISTORY_START, max_value=parameter("observed_at_max")
+        ),
         gxe.ExpectColumnValuesToBeInSet(column="clinic_data_origin", value_set=["synthetic"]),
     ]
 
