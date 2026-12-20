@@ -18,11 +18,24 @@ REQUIRED_lake := MINIO_ROOT_USER MINIO_ROOT_PASSWORD LAKE_S3_ACCESS_KEY LAKE_S3_
 CLINIC_ACCOUNTS := CLINIC_DB_USER CLINIC_DB_PASSWORD CLINIC_READER_USER CLINIC_READER_PASSWORD CLINIC_CDC_USER CLINIC_CDC_PASSWORD
 REQUIRED_batch := $(REQUIRED_lake) $(CLINIC_ACCOUNTS) DP_REPORTS_DIR
 REQUIRED_stream := $(CLINIC_ACCOUNTS) DP_DATA_DIR DP_REPORTS_DIR
+AIRFLOW_SECRETS := AIRFLOW_DB_USER AIRFLOW_DB_PASSWORD AIRFLOW_ADMIN_PASSWORD AIRFLOW_FERNET_KEY AIRFLOW_API_SECRET_KEY \
+	AIRFLOW_JWT_SECRET
+REQUIRED_orchestration := $(REQUIRED_batch) DP_DATA_DIR $(AIRFLOW_SECRETS)
 
 # Package folder under DP_DATA_DIR to ingest (its dataset_id; must have a row in ingest/dataset_releases.csv).
 DATASET ?= isic2018_task3_train
 
 SPARK_RUN = $(COMPOSE) run --rm --no-deps spark /opt/spark/bin/spark-submit
+# Spark job image. `make spark-image` also tags it with the git short sha of the job code ("-dirty" when the code
+# folders have uncommitted changes); the Airflow tasks run that tag (DP_JOB_IMAGE in compose.yaml).
+JOB_IMAGE := milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12
+CODE_DIRS := spark quality ingest reference
+GIT_SHA := $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo unknown)$(shell git status --porcelain -- $(CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
+export GIT_SHA
+# Group of the Docker socket, for the Docker API proxy of the orchestration profile (like phase 1's ci-up).
+DOCKER_GID := $(shell stat -c %g /var/run/docker.sock 2>/dev/null)
+export DOCKER_GID
+AIRFLOW_IMAGE := milk10k-data/airflow:3.4.1-py3.12
 # Phase 2 Python environment (uv project in this folder; never phase 1's serving/.venv).
 UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --group test --no-emit-project --no-header -q
 # Flink image environment: separate uv project (PyFlink pins pyarrow<21, pandas<2.3); runtime packages only.
@@ -46,6 +59,12 @@ check-env: check-profile
 	if [ -n "$$missing" ]; then echo "set these in dataplatform/.env (see .env.example):$$missing" >&2; exit 1; fi
 
 up: check-env ## Start the services of PROFILE in the background
+	@if [ "$(PROFILE)" = orchestration ]; then \
+		docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || { \
+			echo "job image $(JOB_IMAGE)-$(GIT_SHA) not built: make -C dataplatform spark-image" >&2; exit 1; }; \
+		docker image inspect $(AIRFLOW_IMAGE) >/dev/null 2>&1 || { \
+			echo "Airflow image not built: make -C dataplatform airflow-image" >&2; exit 1; }; \
+		echo "Airflow tasks will run $(JOB_IMAGE)-$(GIT_SHA)"; fi
 	@if [ -z "$$($(COMPOSE) --profile $(PROFILE) config --services)" ]; then \
 		echo "profile $(PROFILE) has no services yet: nothing started"; \
 	else $(COMPOSE) --profile $(PROFILE) up -d --wait; fi
@@ -62,8 +81,10 @@ config: ## Validate the Compose model (prints nothing, so no secret from .env is
 check-data:
 	@grep -qE '^DP_DATA_DIR=.+' .env 2>/dev/null || { echo "set DP_DATA_DIR in dataplatform/.env (see .env.example)" >&2; exit 1; }
 
-spark-image: ## Build the Spark job image (pinned base digest and jar checksums)
+spark-image: ## Build the Spark job image (pinned base, jar checksums, job code) and tag it with the git short sha
 	$(COMPOSE) --profile lake-jobs build spark
+	docker tag $(JOB_IMAGE) $(JOB_IMAGE)-$(GIT_SHA)
+	@echo "job image tagged $(JOB_IMAGE)-$(GIT_SHA)"
 
 catalog-check: ## Prove Spark and Trino share the Iceberg catalog (lake profile must be up)
 	$(SPARK_RUN) /opt/dataplatform/jobs/catalog_check.py create
@@ -96,12 +117,16 @@ lake-ls: ## List buckets, sizes, image objects and bronze files with mc, as the 
 trino-shell: ## Open the Trino CLI on catalog lake (lake profile must be up)
 	$(COMPOSE) exec trino trino --catalog lake
 
+AIRFLOW_CONSTRAINTS_SHA256 := dbd0a9fe315eab527fe1bca014421bb03e046dc4e8b007e45ed067565f1a3c8e
+AIRFLOW_TEST_COMPILE = uv pip compile airflow/requirements-test.in --constraint airflow/constraints-3.12.txt \
+	--generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 --no-header --quiet
 lock: ## Re-lock both phase 2 Python environments (uv.lock, flink/uv.lock) and export the image requirements (hashed)
 	uv lock --project .
 	$(UV_EXPORT) -o spark/requirements.txt
 	uv lock --project flink
 	$(FLINK_UV_EXPORT) -o flink/requirements.txt
 	$(FLINK_UV_EXPORT_TEST) -o flink/requirements-test.txt
+	$(AIRFLOW_TEST_COMPILE) -o airflow/requirements-test.txt
 
 check-lock: ## Fail when a lock is stale or an image requirements file differs from its lock
 	uv lock --project . --check
@@ -112,7 +137,11 @@ check-lock: ## Fail when a lock is stale or an image requirements file differs f
 		|| { echo "flink/requirements.txt differs from flink/uv.lock: run make -C dataplatform lock" >&2; exit 1; }
 	@$(FLINK_UV_EXPORT_TEST) | diff -q - flink/requirements-test.txt >/dev/null \
 		|| { echo "flink/requirements-test.txt differs from flink/uv.lock: run make -C dataplatform lock" >&2; exit 1; }
-	@echo "uv.lock, flink/uv.lock and the three requirements files are in sync"
+	@echo "$(AIRFLOW_CONSTRAINTS_SHA256)  airflow/constraints-3.12.txt" | sha256sum -c --quiet - \
+		|| { echo "airflow/constraints-3.12.txt is not the official Airflow 3.4.1 / Python 3.12 file" >&2; exit 1; }
+	@$(AIRFLOW_TEST_COMPILE) | diff -q - airflow/requirements-test.txt >/dev/null \
+		|| { echo "airflow/requirements-test.txt differs from its constraints: run make -C dataplatform lock" >&2; exit 1; }
+	@echo "uv.lock, flink/uv.lock, the four requirements files and the Airflow constraints (sha256) are in sync"
 
 test: ## Host tests of the phase 2 code (uv environment dataplatform/.venv); Spark tests are skipped here
 	uv run --project . pytest -q
@@ -312,5 +341,72 @@ test-flink: flink-test-image ## PyFlink unit tests in the Flink test image (loca
 		-w /opt/dataplatform/flink $(FLINK_IMAGE)-test python -m pytest -q -p no:cacheprovider tests
 
 DURATION ?= 120
-stream-stats: ## Sample docker stats of the project every 5 s for DURATION seconds; max per service and total
+stream-stats: stats
+stats: ## Sample docker stats (project and Airflow job containers) every 5 s for DURATION s; max per service and total
 	@python3 tools/sample_stats.py --project $(PROJECT) --seconds $(DURATION)
+
+# ---------------------------------------------------------------- orchestration (docs/orchestration-design.md)
+.PHONY: airflow-secrets airflow-image airflow-test-image test-dags airflow-trigger airflow-fault-demo airflow-runs \
+	airflow-tasks airflow-log airflow-pause airflow-unpause snapshot-report docker-api-check stats \
+	jenkins-phase2-lint jenkins-phase2-register jenkins-phase2-build jenkins-phase2-status
+AIRFLOW_EXEC = $(COMPOSE) exec -T airflow-scheduler
+RUN ?=
+TASK ?= snapshot_report
+TRY ?= 1
+
+airflow-secrets: ## Fill the missing Airflow secrets in .env with random values (names printed, values never)
+	@python3 tools/airflow_secrets.py .env
+
+airflow-image: ## Build the Airflow image (slim 3.4.1 digest + Docker and PostgreSQL providers, official constraints)
+	docker build -t $(AIRFLOW_IMAGE) airflow
+
+airflow-test-image: ## Build the Airflow test image (adds pytest, hashed)
+	docker build --target test -t $(AIRFLOW_IMAGE)-test airflow
+
+# DAG import and integrity tests in the Airflow test image, without network and without any running service.
+test-dags: airflow-test-image ## DAG import and integrity tests in the Airflow test image (--network none)
+	docker run --rm --network none -v "$(CURDIR)/airflow:/opt/dataplatform/airflow:ro" -w /opt/dataplatform/airflow \
+		-e PYTHONDONTWRITEBYTECODE=1 -e AIRFLOW_HOME=/tmp/airflow-home -e AIRFLOW__CORE__LOAD_EXAMPLES=False \
+		-e DP_JOB_IMAGE=$(JOB_IMAGE)-test --entrypoint python $(AIRFLOW_IMAGE)-test -m pytest -q -p no:cacheprovider tests
+
+airflow-unpause: ## Turn on the daily schedule of lake_batch (the scheduler then starts the last complete day's run)
+	$(AIRFLOW_EXEC) airflow dags unpause lake_batch
+
+airflow-pause: ## Turn off the schedule of lake_batch again
+	$(AIRFLOW_EXEC) airflow dags pause lake_batch
+
+airflow-trigger: ## Trigger a normal lake_batch run for DATASET (the DAG must be unpaused to run)
+	$(AIRFLOW_EXEC) airflow dags trigger lake_batch --conf '{"dataset_id": "$(DATASET)", "gx_demo_faults": false}'
+
+airflow-fault-demo: ## Trigger a lake_batch run that the GX gate stops (gate on a faulty copy; real silver untouched)
+	$(AIRFLOW_EXEC) airflow dags trigger lake_batch --conf '{"dataset_id": "$(DATASET)", "gx_demo_faults": true}'
+
+airflow-runs: ## List the runs of lake_batch with their states
+	$(AIRFLOW_EXEC) airflow dags list-runs lake_batch -o table
+
+airflow-tasks: ## Task states of one run: RUN=<run id from airflow-runs>
+	@test -n "$(RUN)" || { echo "set RUN to a run id (make -C dataplatform airflow-runs)" >&2; exit 1; }
+	$(AIRFLOW_EXEC) airflow tasks states-for-dag-run lake_batch '$(RUN)' -o table
+
+airflow-log: ## Print one task's log: RUN=<run id> TASK=<task id, default snapshot_report> TRY=<attempt, default 1>
+	@test -n "$(RUN)" || { echo "set RUN to a run id (make -C dataplatform airflow-runs)" >&2; exit 1; }
+	@$(AIRFLOW_EXEC) python /opt/airflow/dags/dp_common/show_log.py lake_batch '$(RUN)' '$(TASK)' '$(TRY)'
+
+snapshot-report: ## Current snapshot id of every silver and gold table and their digest (read-only; lake profile up)
+	$(SPARK_RUN) /opt/dataplatform/jobs/snapshot_report.py
+
+docker-api-check: ## Prove the Docker API proxy allows the operator's calls and refuses exec, pull and other mounts
+	@$(AIRFLOW_EXEC) python - < tools/docker_api_check.py
+
+# Jenkins job for the phase2 branch (ci/README.md): registered through the Jenkins REST API with JENKINS_USER and
+# JENKINS_API_TOKEN from .env; no phase 1 file is changed. Jenkins runs on demand (make ci-up at the repo root).
+JENKINS_URL ?= http://127.0.0.1:8081
+export JENKINS_URL
+jenkins-phase2-lint: ## Validate ci/Jenkinsfile with the Jenkins declarative linter
+	@ci/jenkins_job.sh lint
+jenkins-phase2-register: ## Create or update the Jenkins job milk10k-phase2 (polls the phase2 branch on GitHub)
+	@ci/jenkins_job.sh register
+jenkins-phase2-build: ## Start a build of milk10k-phase2
+	@ci/jenkins_job.sh build
+jenkins-phase2-status: ## Result of the last milk10k-phase2 build
+	@ci/jenkins_job.sh status

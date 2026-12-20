@@ -5,6 +5,9 @@
 # pinned by digest; uv checks the sha256 of the Python build it downloads) in the venv /opt/venv, which also holds
 # the packages of requirements.txt (exported from ../uv.lock, every package hash-checked). PYSPARK_PYTHON and
 # PYSPARK_DRIVER_PYTHON point Spark's driver and Python workers at that venv. Versions and sources: ../docs/versions.md.
+# Build context: the dataplatform folder (see ../.dockerignore, an allowlist). The job code is copied in as the last
+# layer, so the same image runs a job from Airflow (DockerOperator now, KubernetesPodOperator on GKE) without any
+# mount of the checkout; the make targets still mount the working tree over /opt/dataplatform/* (compose.yaml).
 FROM ghcr.io/astral-sh/uv@sha256:e85be844203885286c60ffad8a858d48afb6c5a5c237ca0e67f12e74b8f174b1 AS uv
 
 FROM spark@sha256:040e86d283e691901993de44750ba6a37226272f6c551700b4e6a7389959e52f
@@ -26,7 +29,7 @@ RUN chmod 0644 /opt/spark/jars/iceberg-spark-runtime-4.1_2.13-1.12.0.jar \
 
 # uv is used only while building: install the pinned Python, create the venv, install the hashed requirements.
 COPY --from=uv /uv /usr/local/bin/uv
-COPY requirements.txt /tmp/requirements.txt
+COPY spark/requirements.txt /tmp/requirements.txt
 ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_NO_CACHE=1 UV_PYTHON_PREFERENCE=only-managed
 RUN uv python install ${PYTHON_VERSION} \
     && uv venv --python ${PYTHON_VERSION} /opt/venv \
@@ -39,6 +42,16 @@ ENV PATH=/opt/venv/bin:${PATH} \
     PYSPARK_DRIVER_PYTHON=/opt/venv/bin/python \
     GX_ANALYTICS_ENABLED=False
 
-COPY conf/spark-defaults.conf conf/log4j2.properties /opt/spark/conf/
+COPY spark/conf/spark-defaults.conf spark/conf/log4j2.properties /opt/spark/conf/
+
+# Job code (read-only for the job user). GIT_SHA is the commit the code comes from (make spark-image passes it, with
+# "-dirty" when these folders have uncommitted changes); the image is also tagged with it (docs/orchestration-design.md).
+COPY spark/jobs /opt/dataplatform/jobs
+COPY quality /opt/dataplatform/quality
+COPY ingest /opt/dataplatform/ingest
+COPY reference /opt/dataplatform/reference
+ARG GIT_SHA=unknown
+LABEL org.opencontainers.image.revision=${GIT_SHA}
+ENV DP_CODE_REVISION=${GIT_SHA}
 
 USER spark

@@ -3,6 +3,7 @@
     python3 tools/sample_stats.py --project milk10k-data --seconds 180 [--every 5]
 
 The total peak is the largest sum within one sample (not the sum of the per-service peaks); both are printed.
+Job containers that Airflow starts (label dp.stage, not Compose services) are counted too, as "job-<task>".
 Memory as docker reports it (cgroup usage without the page cache), in MiB.
 """
 
@@ -25,25 +26,32 @@ def mib(text: str) -> float:
     return float(match.group(1)) * UNITS[match.group(2).lower()]
 
 
-def sample(project: str) -> dict[str, tuple[float, float]]:
-    """{service: (used MiB, limit MiB)} for the running containers of the project."""
-    ids = subprocess.run(
-        ["docker", "ps", "-q", "--filter", f"label=com.docker.compose.project={project}"],
+def _ps(label: str, fmt: str) -> list[str]:
+    return subprocess.run(
+        ["docker", "ps", "--no-trunc", "--filter", f"label={label}", "--format", fmt],
         capture_output=True,
         text=True,
         check=True,
-    ).stdout.split()
+    ).stdout.split("\n")
+
+
+def sample(project: str) -> dict[str, tuple[float, float]]:
+    """{service: (used MiB, limit MiB)} for the running containers of the project and the DAG's job containers."""
+    ids = [line for line in _ps(f"com.docker.compose.project={project}", "{{.ID}}") if line]
+    jobs = dict(line.split(" ", 1) for line in _ps("dp.stage", '{{.ID}} job-{{.Label "dp.task"}}') if " " in line)
+    ids += list(jobs)
     if not ids:
         return {}
     out = subprocess.run(
-        ["docker", "stats", "--no-stream", "--format", "{{json .}}", *ids], capture_output=True, text=True, check=True
-    ).stdout
+        ["docker", "stats", "--no-stream", "--format", "{{json .}}", *ids], capture_output=True, text=True, check=False
+    ).stdout  # a job container may exit between ps and stats
     prefix = f"{project}-"
     result = {}
     for line in out.splitlines():
         row = json.loads(line)
         used, limit = (part.strip() for part in row["MemUsage"].split("/"))
-        name = row["Name"].removeprefix(prefix)
+        job = next((task for cid, task in jobs.items() if cid.startswith(row["ID"])), None)
+        name = job or row["Name"].removeprefix(prefix)
         result[re.sub(r"-\d+$", "", name)] = (mib(used), mib(limit))
     return result
 

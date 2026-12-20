@@ -12,7 +12,7 @@ services:
   # ---------------------------------------------------------------- lake: object storage, table catalog, SQL
   minio:
     image: *minio-image
-    profiles: [lake, batch]
+    profiles: [lake, batch, orchestration]
     user: "65532:65532"
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
@@ -44,7 +44,7 @@ services:
 
   minio-init:
     image: *minio-image
-    profiles: [lake, batch]
+    profiles: [lake, batch, orchestration]
     user: "65532:65532"
     entrypoint: ["bash", "/init/init.sh"]
     environment:
@@ -61,7 +61,7 @@ services:
 
   catalog-db:
     image: *postgres-image
-    profiles: [lake, batch]
+    profiles: [lake, batch, orchestration]
     command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
     environment:
       POSTGRES_DB: iceberg_catalog
@@ -114,7 +114,10 @@ services:
   # that it is set, and the bind mount never creates a missing host folder.
   spark:
     build:
-      context: ../spark
+      context: ..
+      dockerfile: spark/Dockerfile
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
     image: *job-image
     profiles: [lake-jobs]
     environment:
@@ -151,7 +154,7 @@ services:
   # max_slot_wal_keep_size so a stopped connector cannot fill the disk (the slot is invalidated instead).
   clinic-db:
     image: *postgres-image
-    profiles: [batch, stream]
+    profiles: [batch, stream, orchestration]
     command:
       - postgres
       - -c
@@ -427,9 +430,198 @@ services:
       - ../flink:/opt/dataplatform/flink:ro
     mem_limit: 1g
 
+  # ---------------------------------------------------------------- orchestration: Airflow (docs/orchestration-design.md)
+  # Airflow 3.4.1 (thin image on the official slim image, ../airflow/Dockerfile), LocalExecutor: the task processes run
+  # in the scheduler container and only start job containers from the Spark job image, through docker-api-proxy.
+  # Trino, Kafka and Flink are off in this profile. Every Airflow secret comes from dataplatform/.env (make
+  # airflow-secrets fills missing ones), so no component ever uses a generated default.
+  airflow-db:
+    image: *postgres-image
+    profiles: [orchestration]
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "max_connections=40"]
+    environment:
+      POSTGRES_DB: airflow
+      POSTGRES_USER: ${AIRFLOW_DB_USER:-}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD:-}
+    volumes:
+      - airflow-db-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d airflow"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+    restart: unless-stopped
+
+  # One-shot: migrate the metadata database, create the one-slot pool "spark", and write the admin password file of the
+  # SimpleAuthManager (from AIRFLOW_ADMIN_PASSWORD; only this container gets that variable) into the airflow-auth volume.
+  airflow-init:
+    image: &airflow-image milk10k-data/airflow:3.4.1-py3.12
+    profiles: [orchestration]
+    environment:
+      <<: &airflow-env
+        AIRFLOW__CORE__EXECUTOR: LocalExecutor
+        AIRFLOW__CORE__PARALLELISM: "4"
+        AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+        AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
+        AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY:-}
+        AIRFLOW__CORE__AUTH_MANAGER: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+        AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+        AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/auth/passwords.json
+        AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+        AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:-}:${AIRFLOW_DB_PASSWORD:-}@airflow-db:5432/airflow
+        AIRFLOW__API__SECRET_KEY: ${AIRFLOW_API_SECRET_KEY:-}
+        AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:-}
+        AIRFLOW__API__WORKERS: "1"
+        AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "True"
+        DP_JOB_IMAGE: milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-${GIT_SHA:-unknown}
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-}
+    entrypoint: ["/bin/bash", "-ec"]
+    command:
+      - |
+        airflow db migrate
+        airflow pools set spark 1 "one Spark job at a time (each job container may use up to 3 GB)"
+        python - <<'PY'
+        import json, os
+        path = "/opt/airflow/auth/passwords.json"
+        with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+            json.dump({"admin": os.environ["AIRFLOW_ADMIN_PASSWORD"]}, f)
+        print("admin password file written")
+        PY
+    volumes:
+      - airflow-auth:/opt/airflow/auth
+    depends_on:
+      airflow-db:
+        condition: service_healthy
+
+  airflow-apiserver:
+    image: *airflow-image
+    profiles: [orchestration]
+    command: ["api-server"]
+    environment: *airflow-env
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-18410}:8080"
+    volumes:
+      - airflow-auth:/opt/airflow/auth:ro
+      - airflow-logs:/opt/airflow/logs
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "-sS", "-o", "/dev/null", "http://localhost:8080/api/v2/version"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    mem_limit: 768m
+    restart: unless-stopped
+
+  airflow-scheduler:
+    image: *airflow-image
+    profiles: [orchestration]
+    command: ["scheduler"]
+    environment:
+      <<: *airflow-env
+      # Read by dags/dp_common/runner.py when a task runs: host folders for the job containers' bind mounts, and the
+      # lake accounts the make targets give the Spark container (never the MinIO root or the clinic owner).
+      DP_RUNNER: docker
+      DP_DATA_DIR: ${DP_DATA_DIR:-}
+      DP_REPORTS_DIR: ${DP_REPORTS_DIR:-}
+      LAKE_S3_ACCESS_KEY: ${LAKE_S3_ACCESS_KEY:-}
+      LAKE_S3_SECRET_KEY: ${LAKE_S3_SECRET_KEY:-}
+      CATALOG_DB_USER: ${CATALOG_DB_USER:-}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-}
+      CLINIC_READER_USER: ${CLINIC_READER_USER:-}
+      CLINIC_READER_PASSWORD: ${CLINIC_READER_PASSWORD:-}
+    volumes:
+      - ../airflow/dags:/opt/airflow/dags:ro
+      - airflow-logs:/opt/airflow/logs
+    networks: [default, docker-api]
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "-sS", "-o", "/dev/null", "http://localhost:8974/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+      airflow-apiserver:
+        condition: service_healthy
+      docker-api-proxy:
+        condition: service_healthy
+    mem_limit: 1g
+    restart: unless-stopped
+
+  airflow-dag-processor:
+    image: *airflow-image
+    profiles: [orchestration]
+    command: ["dag-processor"]
+    environment: *airflow-env
+    volumes:
+      - ../airflow/dags:/opt/airflow/dags:ro
+      - airflow-logs:/opt/airflow/logs
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type DagProcessorJob --hostname \"$${HOSTNAME}\""]
+      interval: 30s
+      timeout: 20s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+    mem_limit: 512m
+    restart: unless-stopped
+
+  # Docker API proxy: the only way Airflow reaches Docker. Only the scheduler may connect (internal network docker-api,
+  # never published); only the calls DockerOperator makes are allowed (ping/version, image list, create, attach, start,
+  # wait, inspect, stop, remove a container); bind mounts only from DP_DATA_DIR and DP_REPORTS_DIR. No exec, pull,
+  # build, volume or network call. It cannot filter a create request's body (e.g. a privileged flag): see
+  # docs/orchestration-design.md, section 3. DOCKER_GID (group of the socket) is set by the Makefile.
+  docker-api-proxy:
+    image: wollomatic/socket-proxy@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045
+    profiles: [orchestration]
+    user: "65534:65534"
+    group_add:
+      - "${DOCKER_GID:-0}"
+    command:
+      - -loglevel=INFO
+      - -listenip=0.0.0.0
+      - -allowfrom=airflow-scheduler
+      - -allowhealthcheck
+      - -watchdoginterval=30
+      - -stoponwatchdog
+      - -shutdowngracetime=5
+      - -allowHEAD=^(/v[0-9.]+)?/_ping$$
+      - -allowGET=^(/v[0-9.]+)?/(_ping|version|images/json|containers/[a-zA-Z0-9_.-]+/json)$$
+      - -allowPOST=^(/v[0-9.]+)?/containers/(create|[a-zA-Z0-9_.-]+/(attach|start|wait|stop))$$
+      - -allowDELETE=^(/v[0-9.]+)?/containers/[a-zA-Z0-9_.-]+$$
+      - -allowbindmountfrom=${DP_DATA_DIR:-/dp-data-dir-not-set},${DP_REPORTS_DIR:-/dp-reports-dir-not-set}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker-api]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "./healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    mem_limit: 64m
+    restart: unless-stopped
+
+networks:
+  # Only the scheduler and the Docker API proxy; no route outside (the proxy reaches Docker through the socket).
+  docker-api:
+    internal: true
+
 volumes:
   minio-data:
   catalog-db-data:
   clinic-db-data:
   kafka-data:
   flink-data:
+  airflow-db-data:
+  airflow-auth:
+  airflow-logs:
