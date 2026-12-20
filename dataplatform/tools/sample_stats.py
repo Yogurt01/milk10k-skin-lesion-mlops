@@ -49,10 +49,12 @@ def sample(project: str) -> dict[str, tuple[float, float]]:
     result = {}
     for line in out.splitlines():
         row = json.loads(line)
-        used, limit = (part.strip() for part in row["MemUsage"].split("/"))
+        used, limit = (mib(part) for part in row["MemUsage"].split("/"))
+        if limit == 0:  # a container that is just stopping reports 0B / 0B
+            continue
         job = next((task for cid, task in jobs.items() if cid.startswith(row["ID"])), None)
         name = job or row["Name"].removeprefix(prefix)
-        result[re.sub(r"-\d+$", "", name)] = (mib(used), mib(limit))
+        result[re.sub(r"-\d+$", "", name)] = (used, limit)
     return result
 
 
@@ -71,7 +73,7 @@ def main() -> int:
             samples += 1
             for service, (used, limit) in current.items():
                 peaks[service] = max(peaks.get(service, 0.0), used)
-                limits[service] = limit
+                limits[service] = max(limits.get(service, 0.0), limit)
             total_peak = max(total_peak, sum(used for used, _ in current.values()))
         time.sleep(args.every)
     if not samples:
