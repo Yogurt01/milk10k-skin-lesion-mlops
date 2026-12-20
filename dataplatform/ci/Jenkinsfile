@@ -1,0 +1,44 @@
+// Pipeline of the data platform (dataplatform/), run by the Jenkins job milk10k-phase2 on the phase2 branch.
+// The job is defined in phase2-job.xml and registered through the Jenkins REST API (jenkins_job.sh); the job of the
+// main branch and its files are not changed. Runs on the same controller as that job (one executor, never in parallel).
+pipeline {
+    agent any
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        timeout(time: 30, unit: 'MINUTES')
+        buildDiscarder(logRotator(numToKeepStr: '20'))
+    }
+    // Also declared in phase2-job.xml, so the job polls right after it is registered.
+    triggers {
+        pollSCM('H/5 * * * *')
+    }
+    environment {
+        // No .env in CI: none of these stages needs a credential or a running service.
+        UV_FROZEN = '1'
+    }
+    stages {
+        stage('Ruff') {
+            steps {
+                sh 'uv run --project dataplatform ruff check dataplatform'
+                sh 'uv run --project dataplatform ruff format --check dataplatform'
+            }
+        }
+        stage('Host tests') {
+            steps {
+                sh 'make -C dataplatform test'
+            }
+        }
+        stage('Locks') {
+            steps {
+                sh 'make -C dataplatform check-lock'
+            }
+        }
+        stage('DAG tests') {
+            steps {
+                // Builds the Airflow test image and runs the DAG import and integrity tests with --network none.
+                sh 'make -C dataplatform test-dags'
+            }
+        }
+    }
+}
