@@ -7,7 +7,7 @@
 FROM apache/airflow@sha256:905da62be50f8121ff4ee61efd567bf196ac575dd86f5fce487fdb53ef06f4f8 AS runtime
 
 COPY constraints-3.12.txt /opt/airflow-constraints/constraints-3.12.txt
-# The image's virtualenv (/home/airflow/.local, VIRTUAL_ENV) is the install target; apache-airflow is named so that
+# The image's virtualenv (.local in the airflow user's home, VIRTUAL_ENV) is the install target; apache-airflow is named so that
 # the core can never move. `uv pip check` fails the build on any inconsistent dependency.
 RUN uv pip install --no-cache \
         "apache-airflow==3.4.1" \
