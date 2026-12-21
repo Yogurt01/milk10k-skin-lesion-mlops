@@ -1,0 +1,32 @@
+# Feast repository of the data platform (docs/feature-store-design.md). No credentials here: Feast expands the
+# ${...} variables from the container environment (dataplatform/.env through compose.yaml); the values are hex, so
+# they are safe inside the connection strings. PyIceberg's catalog settings come from lake_env.py.
+project: milk10k
+provider: local
+registry:
+  # SQL registry in its own database on catalog-db, with its own role (catalog-db/initdb/02-feast-registry.sh).
+  registry_type: sql
+  path: postgresql+psycopg://${FEAST_REGISTRY_DB_USER}:${FEAST_REGISTRY_DB_PASSWORD}@catalog-db:5432/feast_registry
+  cache_ttl_seconds: 60
+  sqlalchemy_config_kwargs:
+    pool_pre_ping: true
+offline_store:
+  # Spark offline store over the lake's Iceberg tables. The image's spark-defaults.conf holds the catalog settings
+  # (same as the Spark jobs); only the catalog database account is added here.
+  type: spark
+  spark_conf:
+    spark.master: local[2]
+    spark.driver.memory: 1g
+    spark.ui.enabled: "false"
+    spark.ui.showConsoleProgress: "false"
+    spark.sql.session.timeZone: UTC
+    spark.sql.catalog.lake.jdbc.user: ${CATALOG_DB_USER}
+    spark.sql.catalog.lake.jdbc.password: ${CATALOG_DB_PASSWORD}
+    # No cached table metadata: a Spark session that read a table before a push (or before a gold run of another
+    # process) must see the new snapshot in its next query.
+    spark.sql.catalog.lake.cache-enabled: "false"
+online_store:
+  # Feast's redis online store, served by Valkey (Redis-compatible, BSD-3).
+  type: redis
+  connection_string: valkey:6379,password=${VALKEY_PASSWORD}
+entity_key_serialization_version: 3

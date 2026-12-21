@@ -6,7 +6,7 @@ MAKEFLAGS += --no-print-directory
 .DEFAULT_GOAL := help
 
 PROJECT := milk10k-data
-PROFILES := lake batch stream orchestration features
+PROFILES := lake batch stream orchestration features freshen
 PROFILE ?=
 
 # The env file is optional: without dataplatform/.env the defaults of compose.yaml apply.
@@ -20,7 +20,10 @@ REQUIRED_batch := $(REQUIRED_lake) $(CLINIC_ACCOUNTS) DP_REPORTS_DIR
 REQUIRED_stream := $(CLINIC_ACCOUNTS) DP_DATA_DIR DP_REPORTS_DIR
 AIRFLOW_SECRETS := AIRFLOW_DB_USER AIRFLOW_DB_PASSWORD AIRFLOW_ADMIN_PASSWORD AIRFLOW_FERNET_KEY AIRFLOW_API_SECRET_KEY \
 	AIRFLOW_JWT_SECRET
-REQUIRED_orchestration := $(REQUIRED_batch) DP_DATA_DIR $(AIRFLOW_SECRETS)
+FEAST_SECRETS := FEAST_REGISTRY_DB_USER FEAST_REGISTRY_DB_PASSWORD VALKEY_PASSWORD
+REQUIRED_orchestration := $(REQUIRED_batch) DP_DATA_DIR $(AIRFLOW_SECRETS) $(FEAST_SECRETS)
+REQUIRED_features := $(REQUIRED_lake) $(FEAST_SECRETS)
+REQUIRED_freshen := $(REQUIRED_lake) $(CLINIC_ACCOUNTS) DP_DATA_DIR DP_REPORTS_DIR $(FEAST_SECRETS)
 
 # Package folder under DP_DATA_DIR to ingest (its dataset_id; must have a row in ingest/dataset_releases.csv).
 DATASET ?= isic2018_task3_train
@@ -33,12 +36,21 @@ JOB_IMAGE := milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12
 CODE_DIRS := spark quality ingest reference .dockerignore
 GIT_SHA := $(or $(shell git log -1 --format=%h --abbrev=7 -- $(CODE_DIRS) 2>/dev/null),unknown)$(shell git status --porcelain -- $(CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
 export GIT_SHA
+# Feast image (feast/Dockerfile, FROM the job image of GIT_SHA): tagged the same way, with the sha of the last commit
+# that changed the job image's code, the Feast requirements or the feature repository.
+FEAST_IMAGE := milk10k-data/feast:0.69.0-py3.12
+FEAST_CODE_DIRS := $(CODE_DIRS) feast feature_repo
+FEAST_GIT_SHA := $(or $(shell git log -1 --format=%h --abbrev=7 -- $(FEAST_CODE_DIRS) 2>/dev/null),unknown)$(shell git status --porcelain -- $(FEAST_CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
+export FEAST_GIT_SHA
 # Group of the Docker socket, for the Docker API proxy of the orchestration profile (like phase 1's ci-up).
 DOCKER_GID := $(shell stat -c %g /var/run/docker.sock 2>/dev/null)
 export DOCKER_GID
 AIRFLOW_IMAGE := milk10k-data/airflow:3.4.1-py3.12
 # Phase 2 Python environment (uv project in this folder; never phase 1's serving/.venv).
-UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --group test --no-emit-project --no-header -q
+UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --no-group feast --group test --no-emit-project --no-header -q
+# Feast image environment: the same lock with group feast, without the PyPI pyspark (the base image has Spark).
+FEAST_UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --group feast --group test --no-emit-project \
+	--no-emit-package pyspark --no-header -q
 # Flink image environment: separate uv project (PyFlink pins pyarrow<21, pandas<2.3); runtime packages only.
 FLINK_UV_EXPORT = uv export --project flink --frozen --no-dev --no-emit-project --no-header -q
 FLINK_UV_EXPORT_TEST = uv export --project flink --frozen --only-group test --no-emit-project --no-header -q
@@ -63,9 +75,11 @@ up: check-env ## Start the services of PROFILE in the background
 	@if [ "$(PROFILE)" = orchestration ]; then \
 		docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || { \
 			echo "job image $(JOB_IMAGE)-$(GIT_SHA) not built: make -C dataplatform spark-image" >&2; exit 1; }; \
+		docker image inspect $(FEAST_IMAGE)-$(FEAST_GIT_SHA) >/dev/null 2>&1 || { \
+			echo "Feast image $(FEAST_IMAGE)-$(FEAST_GIT_SHA) not built: make -C dataplatform feast-image" >&2; exit 1; }; \
 		docker image inspect $(AIRFLOW_IMAGE) >/dev/null 2>&1 || { \
 			echo "Airflow image not built: make -C dataplatform airflow-image" >&2; exit 1; }; \
-		echo "Airflow tasks will run $(JOB_IMAGE)-$(GIT_SHA)"; fi
+		echo "Airflow tasks will run $(JOB_IMAGE)-$(GIT_SHA) and $(FEAST_IMAGE)-$(FEAST_GIT_SHA)"; fi
 	@if [ -z "$$($(COMPOSE) --profile $(PROFILE) config --services)" ]; then \
 		echo "profile $(PROFILE) has no services yet: nothing started"; \
 	else $(COMPOSE) --profile $(PROFILE) up -d --wait; fi
@@ -124,6 +138,7 @@ AIRFLOW_TEST_COMPILE = uv pip compile airflow/requirements-test.in --constraint 
 lock: ## Re-lock both phase 2 Python environments (uv.lock, flink/uv.lock) and export the image requirements (hashed)
 	uv lock --project .
 	$(UV_EXPORT) -o spark/requirements.txt
+	$(FEAST_UV_EXPORT) -o feast/requirements.txt
 	uv lock --project flink
 	$(FLINK_UV_EXPORT) -o flink/requirements.txt
 	$(FLINK_UV_EXPORT_TEST) -o flink/requirements-test.txt
@@ -133,6 +148,8 @@ check-lock: ## Fail when a lock is stale or an image requirements file differs f
 	uv lock --project . --check
 	@$(UV_EXPORT) | diff -q - spark/requirements.txt >/dev/null \
 		|| { echo "spark/requirements.txt differs from uv.lock: run make -C dataplatform lock" >&2; exit 1; }
+	@$(FEAST_UV_EXPORT) | diff -q - feast/requirements.txt >/dev/null \
+		|| { echo "feast/requirements.txt differs from uv.lock: run make -C dataplatform lock" >&2; exit 1; }
 	uv lock --project flink --check
 	@$(FLINK_UV_EXPORT) | diff -q - flink/requirements.txt >/dev/null \
 		|| { echo "flink/requirements.txt differs from flink/uv.lock: run make -C dataplatform lock" >&2; exit 1; }
@@ -142,7 +159,7 @@ check-lock: ## Fail when a lock is stale or an image requirements file differs f
 		|| { echo "airflow/constraints-3.12.txt is not the official Airflow 3.4.1 / Python 3.12 file" >&2; exit 1; }
 	@$(AIRFLOW_TEST_COMPILE) | diff -q - airflow/requirements-test.txt >/dev/null \
 		|| { echo "airflow/requirements-test.txt differs from its constraints: run make -C dataplatform lock" >&2; exit 1; }
-	@echo "uv.lock, flink/uv.lock, the four requirements files and the Airflow constraints (sha256) are in sync"
+	@echo "uv.lock, flink/uv.lock, the five requirements files and the Airflow constraints (sha256) are in sync"
 
 test: ## Host tests of the phase 2 code (uv environment dataplatform/.venv); Spark tests are skipped here
 	uv run --project . pytest -q
@@ -368,7 +385,7 @@ airflow-test-image: ## Build the Airflow test image (adds pytest, hashed)
 test-dags: airflow-test-image ## DAG import and integrity tests in the Airflow test image (--network none)
 	docker run --rm --network none -v "$(CURDIR)/airflow:/opt/dataplatform/airflow:ro" -w /opt/dataplatform/airflow \
 		-e PYTHONDONTWRITEBYTECODE=1 -e AIRFLOW_HOME=/tmp/airflow-home -e AIRFLOW__CORE__LOAD_EXAMPLES=False \
-		-e DP_JOB_IMAGE=$(JOB_IMAGE)-test --entrypoint python $(AIRFLOW_IMAGE)-test -m pytest -q -p no:cacheprovider tests
+		-e DP_JOB_IMAGE=$(JOB_IMAGE)-test -e DP_FEAST_IMAGE=$(FEAST_IMAGE)-test --entrypoint python $(AIRFLOW_IMAGE)-test -m pytest -q -p no:cacheprovider tests
 
 airflow-unpause: ## Turn on the daily schedule of lake_batch (the scheduler then starts the last complete day's run)
 	$(AIRFLOW_EXEC) airflow dags unpause lake_batch
@@ -411,3 +428,97 @@ jenkins-phase2-build: ## Start a build of milk10k-phase2
 	@ci/jenkins_job.sh build
 jenkins-phase2-status: ## Result of the last milk10k-phase2 build
 	@ci/jenkins_job.sh status
+
+# ---------------------------------------------------------------- feature store (docs/feature-store-design.md)
+.PHONY: feast-secrets feast-image feast-registry-setup feast-apply feast-plan feast-objects feast-materialize \
+	feast-online feast-training-set test-feast feast-compact feast-snapshots freshen-start freshen-stop freshen-logs \
+	freshen-latency freshen-verify freshen-restart-check freshen-replay-check
+FEAST_RUN = $(COMPOSE) --profile features-jobs run --rm --no-deps feast-tools
+FEAST_JOBS := /opt/dataplatform/feature_repo/jobs
+FEAST_SUBMIT = $(COMPOSE) --profile features-jobs run --rm --no-deps --entrypoint /opt/spark/bin/spark-submit feast-tools
+FEAST_CLI = $(COMPOSE) --profile features-jobs run --rm --no-deps --entrypoint feast feast-tools
+ENTITY ?= lesion
+ID ?=
+RUNS ?= 3
+
+feast-secrets: ## Fill the missing feature store secrets in .env (registry account, Valkey password); names printed only
+	@python3 tools/airflow_secrets.py .env feast
+
+feast-image: ## Build the Feast image (FROM the job image of this commit, plus the hashed Feast lock) and tag it with the sha
+	@docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || { \
+		echo "job image $(JOB_IMAGE)-$(GIT_SHA) not built: make -C dataplatform spark-image" >&2; exit 1; }
+	$(COMPOSE) --profile features-jobs build feast-tools
+	docker tag $(FEAST_IMAGE) $(FEAST_IMAGE)-$(FEAST_GIT_SHA)
+	@echo "Feast image tagged $(FEAST_IMAGE)-$(FEAST_GIT_SHA)"
+
+feast-registry-setup: ## Create the registry role and database on the running catalog-db (idempotent; no secret printed)
+	$(COMPOSE) exec -T catalog-db bash /docker-entrypoint-initdb.d/02-feast-registry.sh
+	@$(COMPOSE) exec -T catalog-db sh -c 'PGPASSWORD="$$FEAST_REGISTRY_DB_PASSWORD" psql -h 127.0.0.1 -U "$$FEAST_REGISTRY_DB_USER" \
+		-d iceberg_catalog -qAt -c "SELECT 1" 2>&1' | grep -oE 'permission denied for database "[a-z_]+"' \
+		| sed 's/^/registry role on the Iceberg catalog database: /'
+
+feast-apply: ## Create the push table if missing, then feast apply (features or orchestration profile up)
+	$(FEAST_SUBMIT) $(FEAST_JOBS)/push_table.py create
+	$(FEAST_CLI) apply
+	@$(MAKE) feast-objects
+
+feast-plan: ## feast plan: what apply would change (nothing after an apply)
+	$(FEAST_CLI) plan
+
+feast-objects: ## The objects in the registry (entities, data sources, feature views)
+	@$(FEAST_CLI) entities list
+	@$(FEAST_CLI) data-sources list
+	@$(FEAST_CLI) feature-views list
+
+feast-materialize: ## Materialise the three gold views into Valkey up to now (incremental; the Airflow task runs the same)
+	$(FEAST_RUN) $(FEAST_JOBS)/materialize.py
+
+feast-online: ## Online lookup: ENTITY=image|lesion|patient ID=<key> (no ID: three sample keys from gold)
+	@$(FEAST_RUN) $(FEAST_JOBS)/online.py --entity $(ENTITY) $(if $(ID),--id $(ID),)
+
+test-feast: ## Point-in-time tests in the Feast image against the lake (fixture tables in lake.feast_test, dropped after)
+	$(COMPOSE) --profile features-jobs run --rm --no-deps -e PYTHONDONTWRITEBYTECODE=1 feast-tools \
+		-m pytest -q -p no:cacheprovider -s tests
+
+EXPIRE_MINUTES ?= 60
+KEEP_SNAPSHOTS ?= 5
+feast-compact: ## Push table upkeep: rewrite small files, expire snapshots older than EXPIRE_MINUTES (keep KEEP_SNAPSHOTS)
+	@$(FEAST_SUBMIT) $(FEAST_JOBS)/push_table.py compact --older-than-minutes $(EXPIRE_MINUTES) \
+		--retain-last $(KEEP_SNAPSHOTS) 2>&1 | grep -vE 'WARN|incubator|Container'
+	@$(MAKE) feast-snapshots
+
+feast-snapshots: ## Snapshots, data files and rows of the push table lake.stream.lesion_activity
+	@$(FEAST_SUBMIT) $(FEAST_JOBS)/push_table.py stats 2>&1 | grep -vE 'WARN|incubator|Container'
+
+FRESHEN = $(COMPOSE) --profile freshen-jobs
+freshen-start: ## Start the freshen consumer (stream.lesion-activity -> Feast push, online and offline); freshen profile up
+	$(FRESHEN) up -d --no-deps feast-freshen
+
+freshen-stop: ## Stop the freshen consumer (it finishes the current batch and commits its offsets)
+	$(FRESHEN) stop feast-freshen
+
+freshen-logs: ## Last lines of the freshen consumer
+	@$(FRESHEN) logs --no-log-prefix --tail 15 feast-freshen
+
+freshen-latency: ## Marker test: a CDC update -> Flink window -> consumer -> Valkey, RUNS times; then the offline check
+	@$(COMPOSE) --profile features-jobs run --rm --no-deps feast-latency --runs $(RUNS)
+
+freshen-verify: ## Topic vs stores: every lesion's last window is the online value; offline rows, duplicates, retrieval
+	@$(FEAST_RUN) $(FEAST_JOBS)/verify.py
+
+freshen-restart-check: ## Stop the consumer for 90 s while the writer runs, start it again, then freshen-verify
+	@$(MAKE) freshen-stop
+	@echo "consumer stopped; windows keep arriving in Kafka for 90 s"; sleep 90
+	@$(MAKE) freshen-start
+	@echo "consumer started; waiting 60 s for it to catch up"; sleep 60
+	@$(MAKE) kafka-lag GROUPS=feast-freshen
+	@$(MAKE) freshen-verify
+
+REPLAY ?= 100
+freshen-replay-check: ## Replay: stop the consumer, move its offsets back REPLAY records per partition, start, then verify
+	@$(MAKE) freshen-stop
+	@$(KAFKA_BIN)/kafka-consumer-groups.sh $(BOOTSTRAP) --group feast-freshen --topic stream.lesion-activity \
+		--reset-offsets --shift-by -$(REPLAY) --execute | awk 'NR > 1 && NF {print "offset moved back:", $$2, $$3, $$4}'
+	@$(MAKE) freshen-start
+	@echo "consumer started; waiting 30 s for the replay"; sleep 30
+	@$(MAKE) freshen-verify

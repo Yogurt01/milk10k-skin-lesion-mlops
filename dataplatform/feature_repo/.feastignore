@@ -1,0 +1,3 @@
+# feast apply and feast plan import every Python file of the repository: only the definitions, not the scripts.
+jobs/
+tests/
