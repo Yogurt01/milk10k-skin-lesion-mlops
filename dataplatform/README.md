@@ -377,6 +377,8 @@ Use a clean shell prompt (no user, host or folder name in it), e.g. `PS1='$ '` i
 | Idempotency | the next run on the same input: 0 new images, no silver snapshot, 0 gold versions; the snapshot report of both runs shows the same nine snapshot ids and digest, and so does a run after the fault demo |
 | Memory | one whole run sampled every 5 s: peak 2.7 GiB in total; Spark silver 1.6 GiB, gold 1.3 GiB, GX gate 1.2 GiB; Airflow 0.9 GiB (scheduler 533 MiB, api-server 175 MiB, dag-processor 134 MiB, database 37 MiB) |
 | Docker API limited | `make docker-api-check`: 5 allowed, 4 refused with HTTP 403 |
+| Jenkins job `milk10k-phase2` | reads `phase2` from GitHub (`ci/phase2-job.xml`, polls every 5 minutes); build #1 passed all stages: Ruff, host tests 84 passed, locks in sync, DAG tests 15 passed; Jenkins memory peak 1,277 MiB of 2 GiB |
+| Phase 1 job unchanged | the `milk10k` job config matches the repository root's `ci/jenkins/jobs.groovy`; build #34 is UNSTABLE only because its Kubernetes stage found the local minikube cluster stopped (by design); every other stage passed |
 
 Screenshots (commands in "Screenshot commands" above):
 
@@ -386,6 +388,9 @@ Screenshots (commands in "Screenshot commands" above):
 | Graph of the run stopped by GX: `gx_gate` failed, `gold` and `snapshot_report` upstream_failed, `drop_faults` green | [orch-airflow-gx-stopped.png](docs/images/orch-airflow-gx-stopped.png) |
 | Snapshot report of the first successful run | [orch-snapshot-run1.png](docs/images/orch-snapshot-run1.png) |
 | Snapshot report of the next run on the same input: the same nine ids and digest | [orch-snapshot-run2.png](docs/images/orch-snapshot-run2.png) |
+| Jenkins: both jobs | [orch-jenkins-jobs.png](docs/images/orch-jenkins-jobs.png) |
+| `milk10k-phase2` build #1, all stages green | [orch-jenkins-phase2.png](docs/images/orch-jenkins-phase2.png) |
+| `milk10k` build #34: all stages green except Kubernetes (UNSTABLE: the minikube cluster was not running) | [orch-jenkins-phase1.png](docs/images/orch-jenkins-phase1.png) |
 
 ## Data
 
