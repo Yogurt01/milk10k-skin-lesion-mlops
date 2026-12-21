@@ -378,6 +378,15 @@ Use a clean shell prompt (no user, host or folder name in it), e.g. `PS1='$ '` i
 | Memory | one whole run sampled every 5 s: peak 2.7 GiB in total; Spark silver 1.6 GiB, gold 1.3 GiB, GX gate 1.2 GiB; Airflow 0.9 GiB (scheduler 533 MiB, api-server 175 MiB, dag-processor 134 MiB, database 37 MiB) |
 | Docker API limited | `make docker-api-check`: 5 allowed, 4 refused with HTTP 403 |
 
+Screenshots (commands in "Screenshot commands" above):
+
+| What | Screenshot |
+|---|---|
+| Graph of a successful run: all tasks green, the fault branch skipped | [orch-airflow-success.png](docs/images/orch-airflow-success.png) |
+| Graph of the run stopped by GX: `gx_gate` failed, `gold` and `snapshot_report` upstream_failed, `drop_faults` green | [orch-airflow-gx-stopped.png](docs/images/orch-airflow-gx-stopped.png) |
+| Snapshot report of the first successful run | [orch-snapshot-run1.png](docs/images/orch-snapshot-run1.png) |
+| Snapshot report of the next run on the same input: the same nine ids and digest | [orch-snapshot-run2.png](docs/images/orch-snapshot-run2.png) |
+
 ## Data
 
 The data are ISIC Archive images. They are never stored in this repository: the script writes them to a folder outside it, set by `DP_DATA_DIR` in `dataplatform/.env`.
