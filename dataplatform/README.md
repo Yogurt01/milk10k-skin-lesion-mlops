@@ -28,7 +28,8 @@ One stage stack runs at a time (laptop memory). Each stage is a Compose profile:
 | `batch` | batch processing and its sources |
 | `stream` | change data capture, Kafka, stream processing |
 | `orchestration` | Airflow |
-| `features` | feature store and its online store |
+| `features` | feature store: registry, offline store (the lake) and the online store (Valkey) |
+| `freshen` | the stream stage plus the feature store, for the freshen demo |
 
 From the repository root:
 
@@ -42,7 +43,7 @@ make -C dataplatform down PROFILE=lake     # stop and remove them (volumes are k
 
 All targets use the Compose project name `milk10k-data`, so they never touch the phase 1 stack (`milk10k`). `PROFILE` must be one of the names above. Settings come from `dataplatform/.env`, created from `dataplatform/.env.example`; host ports are in [docs/ports.md](docs/ports.md).
 
-Profile `lake` has its services (MinIO, the Iceberg catalog database, Trino; Spark jobs run on demand); profile `batch` is `lake` plus `clinic-db`; profile `stream` is Kafka, the schema registry, Debezium Connect, `clinic-db` and a Flink session cluster (the writer and the tools are in `stream-jobs` and are started by make targets); profile `orchestration` is Airflow with MinIO, the catalog database and `clinic-db` (no Trino, Kafka or Flink). The `features` profile gets its services with its stage, and `up` starts nothing for it yet. Designs: [docs/lake-design.md](docs/lake-design.md), [docs/batch-design.md](docs/batch-design.md), [docs/stream-design.md](docs/stream-design.md), [docs/orchestration-design.md](docs/orchestration-design.md); versions: [docs/versions.md](docs/versions.md).
+Profile `lake` has its services (MinIO, the Iceberg catalog database, Trino; Spark jobs run on demand); profile `batch` is `lake` plus `clinic-db`; profile `stream` is Kafka, the schema registry, Debezium Connect, `clinic-db` and a Flink session cluster (the writer and the tools are in `stream-jobs` and are started by make targets); profile `orchestration` is Airflow with MinIO, the catalog database, `clinic-db` and Valkey (no Trino, Kafka or Flink); profile `features` is MinIO, the catalog database and Valkey (the Feast tools run on demand); profile `freshen` is `stream` plus MinIO, the catalog database and Valkey (the freshen consumer is started by a make target). Designs: [docs/lake-design.md](docs/lake-design.md), [docs/batch-design.md](docs/batch-design.md), [docs/stream-design.md](docs/stream-design.md), [docs/orchestration-design.md](docs/orchestration-design.md), [docs/feature-store-design.md](docs/feature-store-design.md); versions: [docs/versions.md](docs/versions.md).
 
 ## Lake: MinIO + Iceberg + Trino
 
@@ -326,13 +327,13 @@ Screenshots (taken 2026-12-19 on the live stream stack: writer at 1 visit/s, bot
 
 ## Orchestration: Airflow
 
-Airflow 3.4.1 runs the batch path as one DAG, `lake_batch`: upload → bronze → silver → image statistics → GX gate → gold → snapshot report. Each task starts one container of the Spark job image with the same command as its make target, through a Docker API proxy that allows only the calls the operator makes. The GX gate stops the run on a failed expectation: gold is not run, and the run fails. Design, decisions and measurements: [docs/orchestration-design.md](docs/orchestration-design.md).
+Airflow 3.4.1 runs the batch path as one DAG, `lake_batch`: upload → bronze → silver → image statistics → GX gate → gold → Feast materialise → snapshot report. Each task starts one container of the Spark job image (the Feast image for the materialise task) with the same command as its make target, through a Docker API proxy that allows only the calls the operator makes. The GX gate stops the run on a failed expectation: gold is not run, and the run fails. Design, decisions and measurements: [docs/orchestration-design.md](docs/orchestration-design.md).
 
 ### Run it
 
 ```bash
 make -C dataplatform airflow-secrets                 # once: fills the empty Airflow secrets in .env (prints names only)
-make -C dataplatform spark-image airflow-image       # the job image is tagged with the commit of its code
+make -C dataplatform spark-image airflow-image feast-image  # images tagged with the commit of their code
 make -C dataplatform up PROFILE=orchestration        # Airflow, MinIO, catalog-db, clinic-db, the Docker API proxy
 make -C dataplatform test-dags                       # DAG import and integrity tests (Airflow test image, no network)
 make -C dataplatform airflow-unpause                 # the DAG is created paused; this starts the daily schedule
@@ -391,6 +392,76 @@ Screenshots (commands in "Screenshot commands" above):
 | Jenkins: both jobs | [orch-jenkins-jobs.png](docs/images/orch-jenkins-jobs.png) |
 | `milk10k-phase2` build #1, all stages green | [orch-jenkins-phase2.png](docs/images/orch-jenkins-phase2.png) |
 | `milk10k` build #34: all stages green except Kubernetes (UNSTABLE: the minikube cluster was not running) | [orch-jenkins-phase1.png](docs/images/orch-jenkins-phase1.png) |
+
+## Feature store: Feast
+
+Feast 0.69.0 serves the gold features. The offline store is the lake: the Spark offline store reads the gold Iceberg tables in place. The online store is the Feast redis online store, served by Valkey (Redis-compatible, BSD-3). The registry is a SQL registry in its own database on `catalog-db`. Entities are `image`, `lesion` and `patient`; there are three gold feature views and one stream view, `lesion_activity`. A small consumer pushes each window of `stream.lesion-activity` to both stores; Airflow's `feast_materialize` task refreshes the online store from gold. Everything runs in one Feast image, built from the Spark job image. Design, decisions and measurements: [docs/feature-store-design.md](docs/feature-store-design.md).
+
+### Run it
+
+```bash
+make -C dataplatform feast-secrets                   # once: registry account and Valkey password in .env (names only)
+make -C dataplatform spark-image feast-image         # the Feast image is built FROM the job image of this commit
+make -C dataplatform up PROFILE=features             # MinIO, catalog-db, Valkey
+make -C dataplatform feast-registry-setup            # registry role and database (an existing catalog-db volume)
+make -C dataplatform feast-apply                     # push table if missing, feast apply, list the objects
+make -C dataplatform feast-materialize               # the three gold views into Valkey
+make -C dataplatform feast-online ENTITY=lesion      # three sample keys (or ID=<key>); ENTITY=image|lesion|patient
+make -C dataplatform test-feast                      # point-in-time tests against the lake
+make -C dataplatform down PROFILE=features
+```
+
+Freshen demo, with `WINDOW=1m` (target: a clinic change is online within 150 s; with the default 5-minute window, within about 6.5 min):
+
+```bash
+make -C dataplatform up PROFILE=freshen              # stream stage + MinIO, catalog-db, Valkey (no Trino, Spark, Airflow)
+make -C dataplatform cdc-register
+make -C dataplatform flink-submit-table WINDOW=1m WATERMARK=1m
+make -C dataplatform writer                          # later events move the watermark
+make -C dataplatform freshen-start                   # the consumer: Kafka -> push to the online and the offline store
+make -C dataplatform freshen-latency RUNS=3          # marker test: commit -> online, then the offline check
+make -C dataplatform freshen-restart-check           # stop 90 s, start, then compare the topic with both stores
+make -C dataplatform feast-snapshots                 # snapshots of the push table; make feast-compact to tidy it
+make -C dataplatform writer-stop freshen-stop
+make -C dataplatform down PROFILE=freshen
+```
+
+| Target | What it does |
+|---|---|
+| `feast-plan`, `feast-objects` | what `feast apply` would change; the entities, data sources and feature views in the registry |
+| `freshen-logs` | the consumer's last lines: windows per push, push time, `push_done - window_end` |
+| `freshen-verify` | online values against the latest window per lesion in the topic, every topic window in the push table, retrieval against an as-of answer |
+| `freshen-replay-check REPLAY=100` | moves the consumer's offsets back, starts it, then `freshen-verify` (duplicates offline, nothing changed online) |
+| `feast-compact EXPIRE_MINUTES=60 KEEP_SNAPSHOTS=5` | rewrites the push table's small files and expires old snapshots; run it after each demo |
+| `stats DURATION=900` | `docker stats` sample, as in the other stages |
+
+The DAG's `feast_materialize` task needs the Feast image of the current commit: `make up PROFILE=orchestration` checks it.
+
+### Screenshot commands
+
+Use a clean shell prompt (no user, host or folder name in it), e.g. `PS1='$ '` in bash or `PROMPT='$ '` in zsh, and run the commands from the repository root.
+
+| Screenshot | Command |
+|---|---|
+| Registered objects | profile `features` up: `make -C dataplatform feast-apply` (the end of the output: entities, data sources, feature views) |
+| Online lookup | `make -C dataplatform feast-online ENTITY=lesion ID=IL_0364539`, and `ENTITY=image`, `ENTITY=patient` |
+| Latency marker test | profile `freshen` up, Flink job and writer running, consumer started: `make -C dataplatform freshen-latency RUNS=3` |
+| Point-in-time tests | profile `features` up: `make -C dataplatform test-feast` (the fixture table, the push line, the lake test line, `4 passed`) |
+| Airflow graph with `feast_materialize` | profile `orchestration` up, one successful run: UI → Dags → `lake_batch` → Runs → a run with state success → Graph |
+
+### Evidence
+
+| Item | Evidence |
+|---|---|
+| Apply | `feast apply` on the SQL registry: 3 entities, 5 data sources, 4 feature views; `feast plan`: no changes to infrastructure |
+| Online lookups | three sample keys per view returned their gold values (nulls only where gold has nulls) |
+| Airflow run | `lake_batch` with `feast_materialize` succeeded; the task materialised the three views in 9.0 s; `make test-dags`: 17 passed |
+| Freshen latency | `WINDOW=1m`, 3 runs: commit → online 105.4 s, 115.7 s, 125.4 s (target ≤ 150 s); the marker window was in the offline store and historical retrieval returned it at `window_end` in all 3 runs |
+| Restart | consumer stopped 90 s, then started: lag 0; online 1,552 lesions, 0 mismatches with the topic; all 3,795 topic windows in the push table; retrieval of 200 windows, 0 mismatches |
+| Replay | offsets moved back 300 records: 300 duplicate rows offline, online unchanged (0 mismatches), retrieval over 100 duplicated windows unchanged (0 mismatches) |
+| Point-in-time tests | `make test-feast`: 4 passed: the fixture boundaries, tie-break and TTL; push, then retrieve in the same process; the lake test, 200 rows, 0 mismatches against an independent as-of query; no label from a feature view |
+| Push table upkeep | 21 snapshots and 21 files after about 17 minutes of pushes; after `feast-compact`, 5 snapshots and 1 file, rows unchanged |
+| Memory | freshen demo peak 3,927 MiB in one sample (with a check container), the demo services 3,144 MiB; Airflow run with `feast_materialize`: the task's container 868 MiB, the largest total 3,472 MiB (during silver) |
 
 ## Data
 

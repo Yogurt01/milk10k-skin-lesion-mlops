@@ -35,13 +35,30 @@ US, SEC, DAY = timedelta(microseconds=1), timedelta(seconds=1), timedelta(days=1
 L1, L2, L3 = "IL_T000001", "IL_T000002", "IL_T000003"
 
 
+def drop_test_project(store) -> None:
+    """Remove project pit_test from the registry. Feast's SqlRegistry.delete_project leaves the project's rows in
+    feature_view_version_history (Feast 0.69.0), and a second apply of the same views then fails on its primary key,
+    so they are deleted here too; run before and after the tests, so an interrupted run leaves nothing behind."""
+    from feast.errors import ProjectNotFoundException, ProjectObjectNotFoundException
+    from feast.infra.registry.sql import feature_view_version_history as history
+    from sqlalchemy import delete
+
+    try:
+        store.registry.delete_project(PROJECT, commit=True)
+    except (ProjectNotFoundException, ProjectObjectNotFoundException):  # nothing left over
+        pass
+    with store.registry.write_engine.begin() as conn:
+        conn.execute(delete(history).where(history.c.project_id == PROJECT))
+
+
 @pytest.fixture(scope="module")
 def fixture_store(tmp_path_factory):
     repo = tmp_path_factory.mktemp("repo")
     config = (REPO / "feature_store.yaml").read_text().replace("project: milk10k", f"project: {PROJECT}")
     (repo / "feature_store.yaml").write_text(config)
     lake_env.configure()
-    store = FeatureStore(repo_path=str(repo))
+    drop_test_project(FeatureStore(repo_path=str(repo)))  # leftovers of an interrupted run
+    store = FeatureStore(repo_path=str(repo))  # creating the store creates the project again
     spark = get_spark_session_or_start_new_with_repoconfig(store.config.offline_store)
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {NS}")
     versions = [
@@ -76,7 +93,7 @@ def fixture_store(tmp_path_factory):
     store.apply([lesion, push_source, *views])
     yield store, spark
     store._get_provider().teardown_infra(PROJECT, views, [lesion])
-    store.registry.delete_project(PROJECT, commit=True)
+    drop_test_project(store)
     for table in ("versions", "activity_batch", "pushed"):
         spark.sql(f"DROP TABLE IF EXISTS {NS}.{table} PURGE")
     spark.sql(f"DROP NAMESPACE IF EXISTS {NS}")

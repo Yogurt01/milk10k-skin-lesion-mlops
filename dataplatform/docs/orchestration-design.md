@@ -14,7 +14,7 @@ Memory budget: about 6 GB, with Trino, Kafka and Flink off. The DAG does not nee
 | Pinning | constraints file committed and hash-checked; no uv lock for Airflow | §2 and versions.md |
 | How tasks run jobs | **DockerOperator** on the Spark job image, through a **Docker API proxy** that allows only the calls the operator makes; the job code is baked into the image | §3 |
 | GKE later | the same image and argv with **KubernetesPodOperator**; one factory function picks the operator | §3.4 |
-| DAG | `lake_batch`: upload → bronze → silver → image_stats → gx_gate → gold → snapshot_report; a marked place for the feature store's materialisation | §4 |
+| DAG | `lake_batch`: upload → bronze → silver → image_stats → gx_gate → gold → feast_materialize → snapshot_report | §4 |
 | clinic-db | the DAG reads **live** clinic data; one GX expectation changed so it holds for live rows; `clinic-reseed` restores the seeded state | §5 |
 | Jenkins | a second job `milk10k-phase2` that polls the `phase2` branch on GitHub, like the job of `main`; registered through the Jenkins REST API from files under `dataplatform/ci/`; no file of the main job changes | §6 |
 | Auth | SimpleAuthManager with one `admin` user; every Airflow secret set from `.env` | §7 |
@@ -103,7 +103,7 @@ upload_images → bronze → silver → image_stats → choose_gate_input ─┬
 | `snapshot_report` | `spark-submit …/jobs/snapshot_report.py` | nothing (prints the current snapshot of every silver and gold table and a digest) | the same ids and digest as the run before |
 | `drop_faults` | demo runs only: `inject_faults.py drop`, trigger rule `none_skipped`, so it also runs after the gate failed | drops `lake.gx_faults` | skipped in normal runs |
 
-`image_stats` runs before the gate because the gate also validates `silver.image_stats`. The feature store's materialisation goes between `gold` and `snapshot_report`, with the same factory; the DAG file marks the place. `clinic-reseed` is **not** a task: it needs the clinic owner account, which stays out of Airflow (§5).
+`image_stats` runs before the gate because the gate also validates `silver.image_stats`. The feature store's materialisation, `feast_materialize`, runs between `gold` and `snapshot_report`. It uses the same factory with the Feast image and its own accounts, and no data folder is mounted ([feature-store-design.md](feature-store-design.md) §4). `clinic-reseed` is **not** a task: it needs the clinic owner account, which stays out of Airflow (§5).
 
 ### 4.2 Parameters, schedule, retries, idempotency
 

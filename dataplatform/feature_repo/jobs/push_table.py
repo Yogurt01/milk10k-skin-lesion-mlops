@@ -22,7 +22,7 @@ import _repo  # noqa: F401
 from lake_session import lake_session
 
 TABLE = "lake.stream.lesion_activity"
-# Not partitioned: PyIceberg 0.12 needs the extra pyiceberg-core package for partition transforms such as days(), and
+# Not partitioned: PyIceberg 0.12 needs the optional pyiceberg-core package for partition transforms such as days(), and
 # Feast's retrieval of an IcebergSource reads the whole table anyway (docs/feature-store-design.md, section 8).
 # lesion_id stays nullable: Feast turns the push DataFrame into an Arrow table whose fields are all nullable, and
 # PyIceberg refuses an append of an optional field into a required one. Flink never emits a null key.
