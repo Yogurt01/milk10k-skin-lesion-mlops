@@ -12,7 +12,7 @@ services:
   # ---------------------------------------------------------------- lake: object storage, table catalog, SQL
   minio:
     image: *minio-image
-    profiles: [lake, batch, orchestration]
+    profiles: [lake, batch, orchestration, features, freshen]
     user: "65532:65532"
     command: ["server", "/data", "--console-address", ":9001"]
     environment:
@@ -44,7 +44,7 @@ services:
 
   minio-init:
     image: *minio-image
-    profiles: [lake, batch, orchestration]
+    profiles: [lake, batch, orchestration, features, freshen]
     user: "65532:65532"
     entrypoint: ["bash", "/init/init.sh"]
     environment:
@@ -61,12 +61,15 @@ services:
 
   catalog-db:
     image: *postgres-image
-    profiles: [lake, batch, orchestration]
+    profiles: [lake, batch, orchestration, features, freshen]
     command: ["postgres", "-c", "shared_buffers=64MB", "-c", "max_connections=50"]
     environment:
       POSTGRES_DB: iceberg_catalog
       POSTGRES_USER: ${CATALOG_DB_USER:-}
       POSTGRES_PASSWORD: ${CATALOG_DB_PASSWORD:-}
+      # read by initdb/02-feast-registry.sh (also run on a running database by `make feast-registry-setup`)
+      FEAST_REGISTRY_DB_USER: ${FEAST_REGISTRY_DB_USER:-}
+      FEAST_REGISTRY_DB_PASSWORD: ${FEAST_REGISTRY_DB_PASSWORD:-}
     ports:
       - "127.0.0.1:${CATALOG_DB_PORT:-18112}:5432"
     volumes:
@@ -154,7 +157,7 @@ services:
   # max_slot_wal_keep_size so a stopped connector cannot fill the disk (the slot is invalidated instead).
   clinic-db:
     image: *postgres-image
-    profiles: [batch, stream, orchestration]
+    profiles: [batch, stream, orchestration, freshen]
     command:
       - postgres
       - -c
@@ -212,7 +215,7 @@ services:
   # docs/stream-design.md. Trino, Spark and MinIO are off in this profile (memory budget about 6 GB).
   kafka:
     image: apache/kafka@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
-    profiles: [stream]
+    profiles: [stream, freshen]
     environment:
       # one KRaft node (broker + controller); the cluster id is a fixed constant, not a secret
       CLUSTER_ID: bxwqXjt9ToqcQS1fepsOEw
@@ -248,7 +251,7 @@ services:
   # registry); idempotent. One-shot.
   kafka-init:
     image: apache/kafka@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
-    profiles: [stream]
+    profiles: [stream, freshen]
     entrypoint: ["bash", "/init/init.sh"]
     environment:
       KAFKA_OPTS: -Xmx128m
@@ -264,7 +267,7 @@ services:
   # to ids that no longer exist). Confluent-compatible API under /apis/ccompat/v7.
   schema-registry:
     image: apicurio/apicurio-registry@sha256:b60915d376d026340cb677286017e4f1df9351a3e4f95acbe63e0d43ab7dd962
-    profiles: [stream]
+    profiles: [stream, freshen]
     environment:
       APICURIO_STORAGE_KIND: kafkasql
       APICURIO_KAFKASQL_BOOTSTRAP_SERVERS: kafka:19092
@@ -286,7 +289,7 @@ services:
   # Global compatibility rule BACKWARD through the Confluent-compatible API (idempotent; the registry default is NONE).
   registry-init:
     image: apicurio/apicurio-registry@sha256:b60915d376d026340cb677286017e4f1df9351a3e4f95acbe63e0d43ab7dd962
-    profiles: [stream]
+    profiles: [stream, freshen]
     entrypoint: ["bash", "/init/init.sh"]
     environment:
       REGISTRY_URL: http://schema-registry:8080/apis/ccompat/v7
@@ -302,7 +305,7 @@ services:
   # environment through EnvVarConfigProvider, limited to the two CLINIC_CDC_* variables.
   connect:
     image: quay.io/debezium/connect@sha256:254bbc0b38130a78f825f751eaf383b9446cdccde8071468b82d865d7a2279ff
-    profiles: [stream]
+    profiles: [stream, freshen]
     environment:
       BOOTSTRAP_SERVERS: kafka:19092
       GROUP_ID: connect-cluster
@@ -343,7 +346,7 @@ services:
     build:
       context: ../flink
     image: &flink-image milk10k-data/flink:2.3.1-py3.12
-    profiles: [stream]
+    profiles: [stream, freshen]
     command: jobmanager
     environment:
       FLINK_PROPERTIES: |
@@ -377,7 +380,7 @@ services:
 
   flink-taskmanager:
     image: *flink-image
-    profiles: [stream]
+    profiles: [stream, freshen]
     command: taskmanager
     environment:
       FLINK_PROPERTIES: |
@@ -430,9 +433,93 @@ services:
       - ../flink:/opt/dataplatform/flink:ro
     mem_limit: 1g
 
+  # ---------------------------------------------------------------- features: Feast (docs/feature-store-design.md)
+  # Online store: Feast's redis store type, served by Valkey (Redis-compatible, BSD-3). A cache that materialise and
+  # the freshen consumer rebuild, so no persistence. The password is read from the environment and given to the
+  # server on stdin (config file "-"), so it is not on the server's command line.
+  valkey:
+    image: valkey/valkey@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+    profiles: [features, freshen, orchestration]
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+    entrypoint: ["sh", "-c"]
+    command:
+      - printf 'requirepass %s\n' "$$VALKEY_PASSWORD" | exec valkey-server - --save "" --appendonly no --maxmemory 192mb --maxmemory-policy noeviction
+    ports:
+      - "127.0.0.1:${VALKEY_PORT:-18610}:6379"
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    mem_limit: 256m
+    # Not needed by Valkey itself: in the features and freshen profiles nothing else waits for the one-shot
+    # minio-init, and `up --wait` would count its exit as a failure.
+    depends_on:
+      minio-init:
+        condition: service_completed_successfully
+    restart: unless-stopped
+
+  # One-shot Feast tools on the Feast image (feast apply, materialise, lookups, point-in-time tests, the latency and
+  # restart checks): never started by `make up`; the make targets run it with `docker compose run --rm --no-deps`.
+  # The working tree's feature_repo is mounted over the image's copy, like the Spark jobs.
+  feast-tools:
+    build:
+      context: ..
+      dockerfile: feast/Dockerfile
+      args:
+        JOB_IMAGE: milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-${GIT_SHA:-unknown}
+        GIT_SHA: ${FEAST_GIT_SHA:-unknown}
+    image: &feast-image milk10k-data/feast:0.69.0-py3.12
+    profiles: [features-jobs]
+    entrypoint: ["python"]
+    environment: &feast-env
+      CATALOG_DB_USER: ${CATALOG_DB_USER:-}
+      CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-}
+      AWS_ACCESS_KEY_ID: ${LAKE_S3_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${LAKE_S3_SECRET_KEY:-}
+      AWS_REGION: us-east-1
+      S3_ENDPOINT: http://minio:9000
+      FEAST_REGISTRY_DB_USER: ${FEAST_REGISTRY_DB_USER:-}
+      FEAST_REGISTRY_DB_PASSWORD: ${FEAST_REGISTRY_DB_PASSWORD:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
+      KAFKA_BOOTSTRAP: kafka:19092
+      REGISTRY_URL: http://schema-registry:8080/apis/ccompat/v7
+    volumes:
+      - ../feature_repo:/opt/dataplatform/feature_repo:ro
+    mem_limit: 3g
+
+  # The latency marker test (feature_repo/jobs/latency.py): the only Feast container with the clinic owner account,
+  # which it needs to write the marker observation (the writer uses the same account).
+  feast-latency:
+    image: *feast-image
+    profiles: [features-jobs]
+    entrypoint: ["python", "/opt/dataplatform/feature_repo/jobs/latency.py"]
+    environment:
+      <<: *feast-env
+      CLINIC_DB_USER: ${CLINIC_DB_USER:-}
+      CLINIC_DB_PASSWORD: ${CLINIC_DB_PASSWORD:-}
+    volumes:
+      - ../feature_repo:/opt/dataplatform/feature_repo:ro
+    mem_limit: 1536m  # 827 MiB measured (a Spark driver for the offline check)
+
+  # The freshen consumer (feature_repo/jobs/freshen.py): stream.lesion-activity -> Feast push to the online and the
+  # offline store. Plain Python, no JVM. `make freshen-start` / `freshen-stop`; not started by `make up`, so the
+  # restart check can stop and start it on its own. The clinic owner account is given only to the latency check.
+  feast-freshen:
+    image: *feast-image
+    profiles: [freshen-jobs]
+    entrypoint: ["python", "/opt/dataplatform/feature_repo/jobs/freshen.py"]
+    environment: *feast-env
+    volumes:
+      - ../feature_repo:/opt/dataplatform/feature_repo:ro
+    mem_limit: 512m
+    restart: unless-stopped
+
   # ---------------------------------------------------------------- orchestration: Airflow (docs/orchestration-design.md)
   # Airflow 3.4.1 (thin image on the official slim image, ../airflow/Dockerfile), LocalExecutor: the task processes run
-  # in the scheduler container and only start job containers from the Spark job image, through docker-api-proxy.
+  # in the scheduler container and only start job containers from the Spark job image (and the Feast image for
+  # feast_materialize), through docker-api-proxy.
   # Trino, Kafka and Flink are off in this profile. Every Airflow secret comes from dataplatform/.env (make
   # airflow-secrets fills missing ones), so no component ever uses a generated default.
   airflow-db:
@@ -475,6 +562,7 @@ services:
         AIRFLOW__API__WORKERS: "1"
         AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "True"
         DP_JOB_IMAGE: milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-${GIT_SHA:-unknown}
+        DP_FEAST_IMAGE: milk10k-data/feast:0.69.0-py3.12-${FEAST_GIT_SHA:-unknown}
       AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-}
     entrypoint: ["/bin/bash", "-ec"]
     command:
@@ -534,6 +622,10 @@ services:
       CATALOG_DB_PASSWORD: ${CATALOG_DB_PASSWORD:-}
       CLINIC_READER_USER: ${CLINIC_READER_USER:-}
       CLINIC_READER_PASSWORD: ${CLINIC_READER_PASSWORD:-}
+      # the feast_materialize task: the registry's own role and the Valkey password
+      FEAST_REGISTRY_DB_USER: ${FEAST_REGISTRY_DB_USER:-}
+      FEAST_REGISTRY_DB_PASSWORD: ${FEAST_REGISTRY_DB_PASSWORD:-}
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:-}
     volumes:
       - ../airflow/dags:/opt/airflow/dags:ro
       - airflow-logs:/opt/airflow/logs

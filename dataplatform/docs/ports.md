@@ -45,7 +45,7 @@ This table is a plan, amended as services are added. Checked for S1 on 2026-12-1
 | 18313 | 8083 | Kafka Connect (Debezium) REST | S3 |
 | 18314 | 8081 | Flink UI | S3 |
 | 18410 | 8080 | Airflow UI | S4 |
-| 18610 | 6379 | Redis (Feast online store) | S6 |
-| 18611 | 6566 | Feast feature server | S6 |
+| 18610 | 6379 | Valkey (Feast redis online store; `VALKEY_PORT`) | S6 |
+| 18611 | 6566 | Feast feature server (reserved, not built: lookups use the Python SDK) | S6 |
 
 Free for later additions: the rest of each block, and 18700-18999 (S5 port-forwards, S7, S8).

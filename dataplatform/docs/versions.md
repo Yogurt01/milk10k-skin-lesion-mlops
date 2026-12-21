@@ -150,6 +150,25 @@ Checked against PyPI, Docker Hub (`docker buildx imagetools inspect`) and the Ai
 
 **Not adopted:** CeleryExecutor (needs Redis and a worker container, about 0.5-1 GB more, for parallelism one laptop cannot use), the FAB auth manager (an extra provider with Flask-AppBuilder; the default SimpleAuthManager is enough for one local admin), the `tecnativa/docker-socket-proxy` (HAProxy; allows whole API sections such as `CONTAINERS` + `POST`, no per-path or bind-mount filter).
 
+## Feature store stage (spike-checked, then built)
+
+Checked against PyPI (JSON API), Docker Hub (`docker buildx imagetools inspect`) and the upstream repositories. The Feast facts below were read in the source of the 0.69.0 wheel (sha256 `f5703db35314d52c485f8364ee204c3a890701fd0eed1d5f922a1d49b0d6ff0e`) and tried in a throw-away spike, then in the build. Design: [feature-store-design.md](feature-store-design.md).
+
+| Component | Version | Pinned reference | Source |
+|---|---|---|---|
+| Feast | **0.69.0** (the newest stable release on PyPI; newer only `0.69.1.dev*` pre-releases; requires Python `>=3.11`; Apache-2.0) with the extras `spark` (`pyspark>=4.0.0`) and `redis` (`redis>=4.2.2,<8`, `hiredis>=2,<4`) | `uv.lock`, dependency group `feast`; `feast/requirements.txt` (hashed) | <https://pypi.org/project/feast/0.69.0/>, <https://github.com/feast-dev/feast/releases> |
+| PyIceberg (Feast's `IcebergSource` reads and appends through it) | **0.12.0** with the extras `pyarrow` and `sql-postgres` (`sqlalchemy>=2.0.18,<3`, `psycopg2-binary>=2.9.6`); no `s3fs`: PyArrow's own S3 file IO is used; no `pyiceberg-core` either, so the push table has no partition transform | `uv.lock`, group `feast` | <https://pypi.org/project/pyiceberg/0.12.0/> |
+| Kafka client of the freshen consumer | `confluent-kafka` **2.16.2** (cp312 manylinux wheel with librdkafka) | `uv.lock`, group `feast` | <https://pypi.org/project/confluent-kafka/2.16.2/> |
+| Avro decoder | `fastavro` 1.14.0 (the version already in `flink/uv.lock`) | `uv.lock`, group `feast` | <https://pypi.org/project/fastavro/1.14.0/> |
+| Online store server (Feast redis online store, served by Valkey) | **Valkey 9.2.2** (`9.2.2-alpine`, Alpine 3.25; BSD-3-Clause) | `valkey/valkey@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a` (index; amd64 `sha256:f5b61579b758a1fbaba19e06b7d75159a3ef280a7a856d3018aa11fab34447eb`) | <https://hub.docker.com/r/valkey/valkey>, <https://github.com/valkey-io/valkey/blob/9.2.2/COPYING> |
+| Redis (compared, not adopted) | 8.12.2 (`8.12.2-alpine`); Redis 8 is under RSALv2, SSPLv1 or AGPLv3 at the user's choice, Redis 7.2 and older stay BSD-3 | `redis@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2` (index) | <https://github.com/redis/redis/blob/8.12.2/LICENSE.txt> |
+
+**Why Valkey.** Feast's online store type `redis` talks the Redis protocol through `redis-py` (or, optionally, `valkey-glide`); it needs no Redis module. Valkey is the BSD-licensed fork of Redis 7.2 and speaks the same protocol, so the store is configured as `type: redis` against a Valkey server. The spike ran `feast materialize`, `get_online_features` and a push against Valkey 9.2.2 with `redis-py` 7.4.1, and so does the build (`compose.yaml`, service `valkey`).
+
+**Python environment.** Feast fits the existing uv project: adding `feast[spark,redis]==0.69.0`, `pyiceberg[pyarrow,sql-postgres]==0.12.0`, `confluent-kafka==2.16.2` and `fastavro==1.14.0` to a copy of `dataplatform/pyproject.toml` locks without moving any existing pin (`uv lock`: 53 → 107 packages; pyarrow 22.0.0, pandas 2.3.3, numpy 2.3.5, pyspark 4.1.4 and boto3 1.45.1 unchanged; resolved among others redis 7.4.1, hiredis 3.5.0, sqlalchemy 2.1.10, dask 2026.11.0, fastapi 0.168.3, protobuf 7.37.1, psycopg2-binary 2.9.13). PyIceberg's `s3fs` extra does not fit: s3fs needs a botocore range that excludes the botocore of boto3 1.45.1, so `uv lock` reports the project as unsatisfiable. A separate uv project, as for PyFlink, is therefore not needed. The build adds the four packages as the dependency group `feast` of the same project (107 packages in `uv.lock`); `make check-lock` also compares `feast/requirements.txt` with the lock. The group is left out of `spark/requirements.txt`, so the Spark job image does not change.
+
+**Image size.** The spike installed these packages on top of the Spark job image: +754 MB, of which 477 MB is the PyPI `pyspark` wheel that the `spark` extra pulls in. The job image already has PySpark in `/opt/spark/python`, so the build leaves that package out (`uv export --no-emit-package pyspark`, `FEAST_UV_EXPORT` in the Makefile). Measured: the Feast image `milk10k-data/feast:0.69.0-py3.12` is 3,900 MB, the job image it is built from 3,511 MB, so +389 MB (the estimate was about 280 MB). `PYTHONPATH` points at the job image's `pyspark.zip` and `py4j` zip.
+
 ## Local tooling at the time of pinning
 
 Docker Engine 29.10.2, Docker Compose v5.8.1.

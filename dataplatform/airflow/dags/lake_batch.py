@@ -1,4 +1,5 @@
-"""lake_batch: ingest (upload + bronze) -> silver -> image statistics -> GX gate -> gold -> snapshot report.
+"""lake_batch: ingest (upload + bronze) -> silver -> image statistics -> GX gate -> gold -> Feast materialise ->
+snapshot report.
 
 Every job runs in the Spark job image with the same command as its make target (dp_common/runner.py). Design and
 decisions: dataplatform/docs/orchestration-design.md.
@@ -10,6 +11,9 @@ decisions: dataplatform/docs/orchestration-design.md.
 - gx_demo_faults=true: the gate checks a throw-away copy of silver with known faults (lake.gx_faults, made by
   inject_faults.py create) instead of silver, so the run is stopped by the gate while real silver stays untouched;
   drop_faults removes the copy afterwards, whatever the gate did.
+- feast_materialize runs in the Feast image (FROM the job image) and writes the three gold feature views to the online
+  store (Valkey); it covers the whole time range each run, and the online store skips rows that are not newer, so a
+  re-run changes nothing (docs/feature-store-design.md, section 4).
 - Live clinic data: silver reads clinic-db as it is now (the stream stage's writer adds rows); `make clinic-reseed`
   (by hand, owner account, never from Airflow) restores the seeded state for reproducible numbers.
 """
@@ -21,7 +25,16 @@ from datetime import UTC, datetime, timedelta
 from airflow.providers.standard.operators.python import BranchPythonOperator
 from airflow.sdk import DAG, Param, TriggerRule
 from dp_common.params import DATASET_PATTERN, DEFAULT_DATASET
-from dp_common.runner import INGEST, JOBS, QUALITY, lake_job, spark_submit
+from dp_common.runner import (
+    FEAST_SECRET_ENV,
+    FEATURE_JOBS,
+    INGEST,
+    JOBS,
+    QUALITY,
+    feast_image,
+    lake_job,
+    spark_submit,
+)
 
 DATASET = "{{ params.dataset_id }}"
 GATE_NAMESPACE = "{{ 'gx_faults' if params.gx_demo_faults else 'silver' }}"
@@ -89,6 +102,14 @@ with DAG(
         execution_timeout=timedelta(minutes=15),
     )
     gold = lake_job("gold", spark_submit(f"{JOBS}/gold.py"), execution_timeout=timedelta(minutes=15))
+    feast_materialize = lake_job(
+        "feast_materialize",
+        ["python", f"{FEATURE_JOBS}/materialize.py"],
+        image=feast_image(),
+        secret_env=FEAST_SECRET_ENV,
+        bind_mounts={},
+        execution_timeout=timedelta(minutes=15),
+    )
     snapshot_report = lake_job(
         "snapshot_report", spark_submit(f"{JOBS}/snapshot_report.py"), execution_timeout=timedelta(minutes=10)
     )
@@ -100,7 +121,5 @@ with DAG(
     )
 
     upload_images >> bronze >> silver >> image_stats >> choose >> [prepare_faults, gx_gate]
-    prepare_faults >> gx_gate >> gold >> snapshot_report
+    prepare_faults >> gx_gate >> gold >> feast_materialize >> snapshot_report
     [prepare_faults, gx_gate] >> drop_faults
-    # Feature store stage: feast_materialize = lake_job("feast_materialize", [...]) between gold and snapshot_report
-    # (gold >> feast_materialize >> snapshot_report), with the same image and factory.

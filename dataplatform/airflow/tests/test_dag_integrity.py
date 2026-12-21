@@ -13,6 +13,7 @@ from dp_common import runner
 from dp_common.runner import LakeJobOperator
 
 JOB_IMAGE = "milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-test"
+FEAST_IMAGE = "milk10k-data/feast:0.69.0-py3.12-test"
 
 
 @pytest.fixture(scope="module")
@@ -51,7 +52,8 @@ def test_task_order(dag):
     assert down("choose_gate_input") == ["gx_gate", "prepare_faults"]
     assert down("prepare_faults") == ["drop_faults", "gx_gate"]
     assert down("gx_gate") == ["drop_faults", "gold"]
-    assert down("gold") == ["snapshot_report"]
+    assert down("gold") == ["feast_materialize"]
+    assert down("feast_materialize") == ["snapshot_report"]
     assert down("snapshot_report") == []
     assert down("drop_faults") == []
 
@@ -64,9 +66,9 @@ def test_trigger_rules(dag):
 
 def test_job_tasks_share_image_pool_retries_and_proxy(dag):
     jobs = [task for task in dag.tasks if isinstance(task, LakeJobOperator)]
-    assert len(jobs) == 9
+    assert len(jobs) == 10
     for task in jobs:
-        assert task.image == JOB_IMAGE
+        assert task.image == (FEAST_IMAGE if task.task_id == "feast_materialize" else JOB_IMAGE)
         assert task.pool == "spark"
         assert task.retries == 2
         assert task.docker_url == "tcp://docker-api-proxy:2375"
@@ -77,6 +79,17 @@ def test_job_tasks_share_image_pool_retries_and_proxy(dag):
         assert task.mounts == []  # built when the task runs, never part of the parsed DAG
         assert "AWS_SECRET_ACCESS_KEY" not in task.environment
     assert [task.task_id for task in jobs if task.gate] == ["gx_gate"]
+
+
+def test_feast_materialize_gets_only_the_feature_store_accounts(dag):
+    task = dag.get_task("feast_materialize")
+    assert task.secret_env == runner.FEAST_SECRET_ENV
+    assert set(task.secret_env) == {
+        "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "CATALOG_DB_USER", "CATALOG_DB_PASSWORD",
+        "FEAST_REGISTRY_DB_USER", "FEAST_REGISTRY_DB_PASSWORD", "VALKEY_PASSWORD",
+    }  # fmt: skip
+    assert task.bind_mounts == {}  # no host folder
+    assert dag.get_task("gold").secret_env == runner.SECRET_ENV
 
 
 def test_commands_are_the_make_targets_argv(dag):
@@ -100,6 +113,7 @@ def test_commands_are_the_make_targets_argv(dag):
     assert render("prepare_faults")[-1] == "create"
     assert render("drop_faults")[-1] == "drop"
     assert render("gold") == [submit, "/opt/dataplatform/jobs/gold.py"]
+    assert render("feast_materialize") == ["python", "/opt/dataplatform/feature_repo/jobs/materialize.py"]
     assert render("snapshot_report") == [submit, "/opt/dataplatform/jobs/snapshot_report.py"]
 
 
@@ -221,3 +235,18 @@ def test_missing_settings_are_named_and_no_container_starts(monkeypatch):
             monkeypatch, 0, gate=False, settings={k: v for k, v in SETTINGS.items() if k != "CLINIC_READER_PASSWORD"}
         )
     assert runner.missing_settings({}) == list(runner.SECRET_ENV.values()) + list(runner.MOUNTS)
+
+
+def test_feast_task_gets_its_accounts_and_no_mounts_at_run_time(monkeypatch):
+    feast = {"FEAST_REGISTRY_DB_USER": "f", "FEAST_REGISTRY_DB_PASSWORD": "g", "VALKEY_PASSWORD": "v"}
+    for name, value in {**SETTINGS, **feast}.items():
+        monkeypatch.setenv(name, value)
+    client = FakeClient(0)
+    task = LakeJobOperator(task_id="f", command=["true"], secret_env=runner.FEAST_SECRET_ENV, bind_mounts={})
+    monkeypatch.setattr(LakeJobOperator, "cli", property(lambda self: client))
+    monkeypatch.setattr(LakeJobOperator, "hook", property(lambda self: SimpleNamespace(get_conn=lambda: client)))
+    task.execute({})
+    env = client.created["environment"]
+    assert env["VALKEY_PASSWORD"] == "v" and env["FEAST_REGISTRY_DB_USER"] == "f" and env["CATALOG_DB_USER"] == "u"
+    assert "CLINIC_READER_USER" not in env and "CLINIC_READER_PASSWORD" not in env
+    assert client.created["host_config"]["mounts"] == []

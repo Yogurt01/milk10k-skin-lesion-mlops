@@ -1,7 +1,9 @@
 """One place that turns "run this command in the Spark job image" into an Airflow task.
 
 Every job task of lake_batch is `lake_job(task_id, argv)`. argv is exactly what the make targets run inside the job
-image (`docker compose run spark <argv>`), so a task and its make target run the same code the same way.
+image (`docker compose run spark <argv>`), so a task and its make target run the same code the same way. The feature
+store task passes `image=feast_image()` (the Feast image, built FROM the job image) and its own accounts
+(`secret_env=FEAST_SECRET_ENV`, no data folders).
 
 DP_RUNNER=docker (default, local): LakeJobOperator, a DockerOperator that talks to the Docker API through the proxy
   `docker-api-proxy` (it allows only the calls used here, docs/orchestration-design.md section 3). The job container
@@ -22,6 +24,7 @@ SPARK_SUBMIT = "/opt/spark/bin/spark-submit"
 JOBS = "/opt/dataplatform/jobs"
 QUALITY = "/opt/dataplatform/quality"
 INGEST = "/opt/dataplatform/ingest"
+FEATURE_JOBS = "/opt/dataplatform/feature_repo/jobs"
 
 DOCKER_URL = "tcp://docker-api-proxy:2375"
 JOB_NETWORK = "milk10k-data_default"
@@ -38,6 +41,17 @@ SECRET_ENV = {
     "CLINIC_READER_USER": "CLINIC_READER_USER",
     "CLINIC_READER_PASSWORD": "CLINIC_READER_PASSWORD",
 }
+# Feast tasks: the lake's MinIO user and catalog account (offline store), the registry's own role and Valkey. Never
+# the clinic accounts; no host folder is mounted.
+FEAST_SECRET_ENV = {
+    "AWS_ACCESS_KEY_ID": "LAKE_S3_ACCESS_KEY",
+    "AWS_SECRET_ACCESS_KEY": "LAKE_S3_SECRET_KEY",
+    "CATALOG_DB_USER": "CATALOG_DB_USER",
+    "CATALOG_DB_PASSWORD": "CATALOG_DB_PASSWORD",
+    "FEAST_REGISTRY_DB_USER": "FEAST_REGISTRY_DB_USER",
+    "FEAST_REGISTRY_DB_PASSWORD": "FEAST_REGISTRY_DB_PASSWORD",
+    "VALKEY_PASSWORD": "VALKEY_PASSWORD",
+}
 # Host folders (absolute paths from .env, never committed) -> mount point and mode.
 MOUNTS = {"DP_DATA_DIR": ("/source", True), "DP_REPORTS_DIR": ("/reports", False)}
 
@@ -51,25 +65,32 @@ def job_image() -> str:
     return os.environ.get("DP_JOB_IMAGE", "milk10k-data/spark:job-image-not-set")
 
 
-def missing_settings(environ: dict[str, str]) -> list[str]:
+def feast_image() -> str:
+    """The Feast image tagged with the git short sha of its code (make feast-image; DP_FEAST_IMAGE from make up)."""
+    return os.environ.get("DP_FEAST_IMAGE", "milk10k-data/feast:feast-image-not-set")
+
+
+def missing_settings(environ: dict[str, str], secret_env: dict[str, str] = SECRET_ENV, mounts=MOUNTS) -> list[str]:
     """Names (never values) of the scheduler settings a job container needs but that are empty."""
-    return [name for name in [*SECRET_ENV.values(), *MOUNTS] if not environ.get(name)]
+    return [name for name in [*secret_env.values(), *mounts] if not environ.get(name)]
 
 
-def lake_job(task_id: str, argv: list[str], *, gate: bool = False, **kwargs):
+def lake_job(task_id: str, argv: list[str], *, gate: bool = False, image: str | None = None, **kwargs):
     if os.environ.get("DP_RUNNER", "docker") == "kubernetes":
-        return _kubernetes_job(task_id, argv, **kwargs)
-    return LakeJobOperator(task_id=task_id, command=argv, gate=gate, **kwargs)
+        kwargs.pop("secret_env", None)
+        kwargs.pop("bind_mounts", None)
+        return _kubernetes_job(task_id, argv, image=image, **kwargs)
+    return LakeJobOperator(task_id=task_id, command=argv, gate=gate, **({"image": image} if image else {}), **kwargs)
 
 
-def _kubernetes_job(task_id: str, argv: list[str], **kwargs):
+def _kubernetes_job(task_id: str, argv: list[str], image: str | None = None, **kwargs):
     # GKE block: swap only. The Secret name and volumes are decided there (docs/orchestration-design.md 3.4).
     from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
     from kubernetes.client import models as k8s
 
     return KubernetesPodOperator(
         task_id=task_id,
-        image=job_image(),
+        image=image or job_image(),
         cmds=argv[:1],
         arguments=argv[1:],
         env_vars=PLAIN_ENV,
@@ -87,9 +108,15 @@ except ImportError:  # pragma: no cover - host only
 
 
 class LakeJobOperator(DockerOperator):  # type: ignore[misc,valid-type]
-    """DockerOperator for one job of the Spark job image; with gate=True it applies the GX gate's exit-code contract."""
+    """DockerOperator for one job of the Spark job image; with gate=True it applies the GX gate's exit-code contract.
 
-    def __init__(self, *, gate: bool = False, **kwargs):
+    secret_env (job variable -> scheduler variable) and bind_mounts (scheduler variable -> (mount point, read-only)) are
+    the accounts and host folders the job gets; the defaults are those of the Spark jobs.
+    """
+
+    def __init__(
+        self, *, gate: bool = False, secret_env: dict | None = None, bind_mounts: dict | None = None, **kwargs
+    ):
         defaults = {
             "image": job_image(),
             "docker_url": DOCKER_URL,
@@ -107,17 +134,19 @@ class LakeJobOperator(DockerOperator):  # type: ignore[misc,valid-type]
         }
         super().__init__(**{**defaults, **kwargs})
         self.gate = gate
+        self.secret_env = SECRET_ENV if secret_env is None else secret_env
+        self.bind_mounts = MOUNTS if bind_mounts is None else bind_mounts
 
     def execute(self, context):
         from docker.types import Mount
 
-        missing = missing_settings(dict(os.environ))
+        missing = missing_settings(dict(os.environ), self.secret_env, self.bind_mounts)
         if missing:
             raise AirflowException(f"scheduler settings missing (dataplatform/.env): {', '.join(missing)}")
-        self._private_environment = {job: os.environ[source] for job, source in SECRET_ENV.items()}
+        self._private_environment = {job: os.environ[source] for job, source in self.secret_env.items()}
         self.mounts = [
             Mount(target=target, source=os.environ[name], type="bind", read_only=read_only)
-            for name, (target, read_only) in MOUNTS.items()
+            for name, (target, read_only) in self.bind_mounts.items()
         ]
         self.log.info("job image %s, command %s", self.image, self.command)
         try:
@@ -153,4 +182,13 @@ class LakeJobOperator(DockerOperator):  # type: ignore[misc,valid-type]
             self.container = None
 
 
-__all__ = ["PASS", "LakeJobOperator", "job_image", "lake_job", "missing_settings", "spark_submit"]
+__all__ = [
+    "FEAST_SECRET_ENV",
+    "PASS",
+    "LakeJobOperator",
+    "feast_image",
+    "job_image",
+    "lake_job",
+    "missing_settings",
+    "spark_submit",
+]

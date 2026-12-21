@@ -22,13 +22,24 @@ dependencies = [
 [dependency-groups]
 # PySpark ships inside the Spark image (/opt/spark/python); the PyPI wheel of the same version is for the host only.
 spark = ["pyspark==4.1.4"]
+# Feature store (docs/feature-store-design.md): Feast with the Spark offline store and the Redis online store (served by
+# Valkey), PyIceberg for the push target, and the Kafka client and Avro decoder of the freshen consumer. Exported to
+# feast/requirements.txt for the Feast image (without the PyPI pyspark: the image uses the Spark install of the job
+# image); not part of the Spark job image. The pyiceberg s3fs extra is left out: it needs a botocore range that
+# excludes boto3 1.45.1; PyIceberg uses PyArrow's S3 file system instead.
+feast = [
+    "feast[spark,redis]==0.69.0",
+    "pyiceberg[pyarrow,sql-postgres]==0.12.0",
+    "confluent-kafka==2.16.2",
+    "fastavro==1.14.0",
+]
 # test: also exported into the job image (make test-image runs the same tests there, plus the Spark ones).
 test = ["pytest==9.2.0"]
 dev = [{ include-group = "test" }, "ruff==0.17.4"]
 
 [tool.uv]
 package = false
-default-groups = ["dev", "test", "spark"]
+default-groups = ["dev", "test", "spark", "feast"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
