@@ -235,6 +235,8 @@ Min 105.4 s, median 115.7 s, max 125.4 s: within the 150 s target. Offline check
 
 Per batch, `push_done − window_end` was 62.9-77.3 s in normal operation. One batch at 77.3 s, during the first compaction, was above the 75 s target. A push of 50-68 windows took 0.12-0.20 s. The first push after a start took 1.04-1.07 s, and the backlog of 2,486 earlier windows went in batches of 500 at 0.15-0.16 s each.
 
+A second series of 3 runs, taken for the screenshot: 88.6 s, 101.2 s, 109.1 s, offline checks 3/3.
+
 ### 10.4 Restart and replay
 
 - **Restart** (`make freshen-restart-check`). The consumer was stopped for 90 s while the writer ran, then started.
@@ -302,3 +304,10 @@ The services of the demo sum to 3,144 MiB at their peaks. The largest total in o
 | 4 | Patient visits | lesions only; a `patient_activity` view from `stream.patient-visits` is in the backlog (§3.2) |
 | 5 | Image | one Feast image built FROM the Spark job image, for materialise, the tests and the consumer (which never starts a JVM); the Spark job image is unchanged |
 | 6 | Online store | Feast redis online store, served by Valkey 9.2.2 (Redis-compatible, BSD-3) |
+
+## 12. Open for the cloud deployment
+
+- **Image size.** The Feast image is 3.9 GB because it is built on the Spark job image. It gets slimmer together with the Flink and Spark image splits.
+- **Push-table upkeep.** `feast-compact` runs by hand after a demo here; on GKE it becomes a daily job (§5.2).
+- **Credentials of the Feast task on Kubernetes.** The registry and Valkey accounts reach the Docker task from `.env`; how they reach a KubernetesPodOperator task (Secret and its mounting) is not decided (§4).
+- **Online store persistence.** Valkey keeps no data across restarts, so the online store is empty until `feast-materialize` runs. To decide and document: persistence (AOF or RDB on a volume), or an ephemeral store with a materialise on start. Note that a materialise rebuilds only the gold views; `lesion_activity` comes back only from new pushes or a replay of the topic.

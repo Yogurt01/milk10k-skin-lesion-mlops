@@ -399,6 +399,8 @@ Feast 0.69.0 serves the gold features. The offline store is the lake: the Spark 
 
 ### Run it
 
+Valkey keeps no data across restarts (no AOF or RDB file). After `up PROFILE=features` or `up PROFILE=freshen` the online store is empty until `make feast-materialize` runs, so run it before any online lookup.
+
 ```bash
 make -C dataplatform feast-secrets                   # once: registry account and Valkey password in .env (names only)
 make -C dataplatform spark-image feast-image         # the Feast image is built FROM the job image of this commit
@@ -416,6 +418,7 @@ Freshen demo, with `WINDOW=1m` (target: a clinic change is online within 150 s; 
 ```bash
 make -C dataplatform up PROFILE=freshen              # stream stage + MinIO, catalog-db, Valkey (no Trino, Spark, Airflow)
 make -C dataplatform cdc-register
+make -C dataplatform feast-materialize               # the online store starts empty
 make -C dataplatform flink-submit-table WINDOW=1m WATERMARK=1m
 make -C dataplatform writer                          # later events move the watermark
 make -C dataplatform freshen-start                   # the consumer: Kafka -> push to the online and the offline store
@@ -444,7 +447,7 @@ Use a clean shell prompt (no user, host or folder name in it), e.g. `PS1='$ '` i
 | Screenshot | Command |
 |---|---|
 | Registered objects | profile `features` up: `make -C dataplatform feast-apply` (the end of the output: entities, data sources, feature views) |
-| Online lookup | `make -C dataplatform feast-online ENTITY=lesion ID=IL_0364539`, and `ENTITY=image`, `ENTITY=patient` |
+| Online lookup | profile `features` up: `make -C dataplatform feast-materialize`, then `make -C dataplatform feast-online ENTITY=lesion` (and `ENTITY=image`, `ENTITY=patient`) |
 | Latency marker test | profile `freshen` up, Flink job and writer running, consumer started: `make -C dataplatform freshen-latency RUNS=3` |
 | Point-in-time tests | profile `features` up: `make -C dataplatform test-feast` (the fixture table, the push line, the lake test line, `4 passed`) |
 | Airflow graph with `feast_materialize` | profile `orchestration` up, one successful run: UI → Dags → `lake_batch` → Runs → a run with state success → Graph |
@@ -456,12 +459,20 @@ Use a clean shell prompt (no user, host or folder name in it), e.g. `PS1='$ '` i
 | Apply | `feast apply` on the SQL registry: 3 entities, 5 data sources, 4 feature views; `feast plan`: no changes to infrastructure |
 | Online lookups | three sample keys per view returned their gold values (nulls only where gold has nulls) |
 | Airflow run | `lake_batch` with `feast_materialize` succeeded; the task materialised the three views in 9.0 s; `make test-dags`: 17 passed |
-| Freshen latency | `WINDOW=1m`, 3 runs: commit → online 105.4 s, 115.7 s, 125.4 s (target ≤ 150 s); the marker window was in the offline store and historical retrieval returned it at `window_end` in all 3 runs |
+| Freshen latency | `WINDOW=1m`, two series of 3 runs: commit → online 105.4 s, 115.7 s, 125.4 s, and 88.6 s, 101.2 s, 109.1 s (target ≤ 150 s); in all 6 runs the marker window was in the offline store and historical retrieval returned it at `window_end` |
 | Restart | consumer stopped 90 s, then started: lag 0; online 1,552 lesions, 0 mismatches with the topic; all 3,795 topic windows in the push table; retrieval of 200 windows, 0 mismatches |
 | Replay | offsets moved back 300 records: 300 duplicate rows offline, online unchanged (0 mismatches), retrieval over 100 duplicated windows unchanged (0 mismatches) |
 | Point-in-time tests | `make test-feast`: 4 passed: the fixture boundaries, tie-break and TTL; push, then retrieve in the same process; the lake test, 200 rows, 0 mismatches against an independent as-of query; no label from a feature view |
 | Push table upkeep | 21 snapshots and 21 files after about 17 minutes of pushes; after `feast-compact`, 5 snapshots and 1 file, rows unchanged |
 | Memory | freshen demo peak 3,927 MiB in one sample (with a check container), the demo services 3,144 MiB; Airflow run with `feast_materialize`: the task's container 868 MiB, the largest total 3,472 MiB (during silver) |
+
+| What | Screenshot |
+|---|---|
+| `feast apply`: entities, data sources and feature views in the registry | [fs-feast-apply.png](docs/images/fs-feast-apply.png) |
+| Online lookup of three lesions right after `feast-materialize` | [fs-online-lookup.png](docs/images/fs-online-lookup.png) |
+| Latency marker test: 88.6, 101.2, 109.1 s, offline checks 3/3 | [fs-freshen-latency.png](docs/images/fs-freshen-latency.png) |
+| Point-in-time tests: fixture cases, push line, lake test with 0 mismatches, 4 passed | [fs-pit-test.png](docs/images/fs-pit-test.png) |
+| Airflow graph: `feast_materialize` green between `gold` and `snapshot_report` | [fs-airflow-materialize.png](docs/images/fs-airflow-materialize.png) |
 
 ## Data
 
