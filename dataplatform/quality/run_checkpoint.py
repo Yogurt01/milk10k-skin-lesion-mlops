@@ -5,7 +5,8 @@ the Data Docs site (gx/uncommitted/data_docs/local_site/index.html). One checkpo
 DataFrame per checkpoint run), all in one run with a shared run name. Prints a summary table and one JSON line,
 and writes the summary as Markdown to /reports/gx/results-<namespace>.md (for docs/gx-results.md).
 
-Usage (job image): spark-submit run_checkpoint.py [--namespace silver | gx_faults]
+Usage (job image): spark-submit run_checkpoint.py [--namespace silver | gx_faults] [--run-start ISO-8601]
+The DAG's gate task runs exactly this command; exit 1 fails the run without retry, exit 2 is retried.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ import argparse
 import json
 import sys
 import traceback
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, "/opt/dataplatform/jobs")
@@ -29,6 +30,21 @@ def exit_code(suites: dict[str, list[dict]]) -> int:
     if set(suites) != {f"silver_{t}" for t in TABLES} or any(not rows for rows in suites.values()):
         return ERROR
     return PASSED if all(r["success"] for rows in suites.values() for r in rows) else FAILED
+
+
+def suite_parameters(expected_images: int, run_start: datetime, skew_minutes: int) -> dict:
+    """Runtime values of the suites' parameters: the image count from the lake, and the latest allowed clinic time
+    (the checkpoint's start plus a small clock-skew margin), so live clinic rows pass and future ones fail."""
+    if run_start.tzinfo is None:
+        raise ValueError("run_start must be timezone-aware")
+    return {
+        "expected_images": expected_images,
+        "observed_at_max": run_start.astimezone(UTC) + timedelta(minutes=skew_minutes),
+    }
+
+
+def printable(parameters: dict) -> dict:
+    return {k: v.isoformat() if isinstance(v, datetime) else v for k, v in parameters.items()}
 
 
 def frames(spark, namespace: str) -> dict:
@@ -93,23 +109,23 @@ def markdown(namespace: str, run_name: str, summary: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def run(namespace: str, reports: Path) -> int:
+def run(namespace: str, reports: Path, run_start: datetime) -> int:
     import great_expectations as gx
     from great_expectations.checkpoint import UpdateDataDocsAction
     from great_expectations.core.run_identifier import RunIdentifier
     from lake_session import lake_session
 
     sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from suites import build_suite
+    from suites import CLOCK_SKEW_MINUTES, build_suite
 
     spark = lake_session(f"gx-{namespace}")
     try:
         context = gx.get_context(mode="file", project_root_dir=str(reports))
         source = context.data_sources.add_or_update_spark(name="lake")
         data = frames(spark, namespace)
-        parameters = {"expected_images": expected_images(spark, namespace)}
+        parameters = suite_parameters(expected_images(spark, namespace), run_start, CLOCK_SKEW_MINUTES)
         run_name = f"{namespace}-{datetime.now(UTC):%Y%m%dT%H%M%SZ}"
-        summary = {"namespace": namespace, "run_name": run_name, "parameters": parameters, "suites": {}}
+        summary = {"namespace": namespace, "run_name": run_name, "parameters": printable(parameters), "suites": {}}
         for table in TABLES:
             asset_name = f"{namespace}.{table}"
             try:
@@ -166,7 +182,7 @@ def run(namespace: str, reports: Path) -> int:
                     "run_name": run_name,
                     "success": summary["success"],
                     "failed": failed,
-                    "parameters": parameters,
+                    "parameters": printable(parameters),
                     "data_docs": "gx/uncommitted/data_docs/local_site/index.html",
                 }
             )
@@ -180,9 +196,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--namespace", default="silver")
     parser.add_argument("--reports", type=Path, default=Path("/reports"))
+    parser.add_argument(
+        "--run-start",
+        type=datetime.fromisoformat,
+        default=None,
+        help="start instant for the observed_at upper bound (default: now, UTC); for re-checks and tests",
+    )
     args = parser.parse_args()
     try:
-        return run(args.namespace, args.reports)
+        return run(args.namespace, args.reports, args.run_start or datetime.now(UTC))
     except Exception:  # the checkpoint could not run: configuration or runtime error, not a data problem
         traceback.print_exc()
         print(json.dumps({"gx": args.namespace, "error": True}))

@@ -1,0 +1,11 @@
+# Build context of the Spark job image (context: dataplatform/, see spark/Dockerfile). An allowlist: only the files the
+# image needs; never .env, data, reports, virtual environments or other stages' folders.
+*
+!spark/requirements.txt
+!spark/conf/
+!spark/jobs/
+!quality/
+!ingest/
+!reference/
+**/__pycache__
+**/*.pyc
