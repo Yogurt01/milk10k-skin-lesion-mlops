@@ -13423,14 +13423,14 @@
       "index": "b4X",
       "roundness": null,
       "seed": 43446302,
-      "version": 157,
-      "versionNonce": 595496688,
+      "version": 158,
+      "versionNonce": 1346521840,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1798027508238,
+      "updated": 1798056210585,
       "created": 1797974331811,
       "link": null,
-      "locked": true
+      "locked": false
     },
     {
       "id": "65EO9gk7ycnbeN2LSxRAX",
@@ -13488,14 +13488,14 @@
       "index": "b4Y",
       "roundness": null,
       "seed": 952056926,
-      "version": 164,
-      "versionNonce": 606872990,
+      "version": 165,
+      "versionNonce": 1587029744,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1798021715605,
+      "updated": 1798056253089,
       "created": 1797974331811,
       "link": null,
-      "locked": true
+      "locked": false
     },
     {
       "id": "383LJ8BPSNDc5A5p2SSak",
@@ -16323,14 +16323,14 @@
       "index": "b5l",
       "roundness": null,
       "seed": 686210078,
-      "version": 125,
-      "versionNonce": 1065509086,
+      "version": 126,
+      "versionNonce": 1540115696,
       "isDeleted": false,
       "boundElements": [],
-      "updated": 1798026153153,
+      "updated": 1798056257189,
       "created": 1798024872888,
       "link": null,
-      "locked": true
+      "locked": false
     },
     {
       "id": "w2--wLoNU3kwzgbpC1Nf6",
@@ -19441,7 +19441,7 @@
     "gridSize": 20,
     "gridStep": 5,
     "gridModeEnabled": true,
-    "viewBackgroundColor": "#fdf8f6",
+    "viewBackgroundColor": "#ffffff",
     "lockedMultiSelections": {}
   },
   "files": {
