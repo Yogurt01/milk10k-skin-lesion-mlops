@@ -11,7 +11,7 @@ A skin-lesion classifier served as an API. The model is an ensemble of 15 networ
 optional clinical image and four metadata fields, and returns P(malignant) and 11 class probabilities. A FastAPI
 service runs it with ONNX Runtime on the CPU, without torch. `make up` starts it with Prometheus, Grafana and Jaeger;
 a local Jenkins tests, builds and deploys every push to `main`. The API also ran as 3 replicas on minikube, and twice
-on a short-lived GKE cluster that Terraform created and tore down. This is the final project of an MLOps course.
+on a short-lived GKE cluster that Terraform created and tore down.
 
 Contents: [Architecture](#architecture) · [Components](#components) · [Quick start](#quick-start) · [Tests](#tests) · [Repository layout](#repository-layout) · [Documentation](#documentation) · [Known limitations](#known-limitations) · [Licence](#licence) · [Feedback](#feedback)
 
