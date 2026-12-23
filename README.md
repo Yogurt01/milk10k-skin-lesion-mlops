@@ -13,6 +13,8 @@ Contents: [Architecture](#architecture) · [Components](#components) · [Quick s
 
 ## Architecture
 
+![Architecture overview: model lifecycle, Docker Compose serving and observability stack, and delivery to local Kubernetes and Google Cloud](docs/diagrams/overview.svg)
+
 ```mermaid
 flowchart LR
     client(["Client<br/>curl, serving/client.py"])
