@@ -3,59 +3,21 @@
 > **Research model, not a medical device.** It was developed for the ISIC MILK10k research benchmark; its output is
 > not a diagnosis and must not be used for clinical decisions.
 
+**About this project.** This is my final project for an MLOps course, and also a portfolio project. It starts from a skin-lesion classifier built for the ISIC MILK10k research benchmark and shows how to turn a trained model into a service that can be run, monitored and delivered: an API, metrics, dashboards, traces, a CI/CD pipeline, Kubernetes and a short Google Cloud deployment. The focus is the engineering around the model: serving, monitoring, delivery and measurement.
+
+**Where to start:** [Quick start](#quick-start) to run it, [Architecture](#architecture) for the big picture, and [docs/](docs/README.md) for the details.
+
 A skin-lesion classifier served as an API. The model is an ensemble of 15 networks: it reads a dermoscopic image, an
 optional clinical image and four metadata fields, and returns P(malignant) and 11 class probabilities. A FastAPI
 service runs it with ONNX Runtime on the CPU, without torch. `make up` starts it with Prometheus, Grafana and Jaeger;
 a local Jenkins tests, builds and deploys every push to `main`. The API also ran as 3 replicas on minikube, and twice
 on a short-lived GKE cluster that Terraform created and tore down. This is the final project of an MLOps course.
 
-Contents: [Architecture](#architecture) · [Components](#components) · [Quick start](#quick-start) · [Tests](#tests) · [Repository layout](#repository-layout) · [Documentation](#documentation) · [Known limitations](#known-limitations) · [Licence](#licence)
+Contents: [Architecture](#architecture) · [Components](#components) · [Quick start](#quick-start) · [Tests](#tests) · [Repository layout](#repository-layout) · [Documentation](#documentation) · [Known limitations](#known-limitations) · [Licence](#licence) · [Feedback](#feedback)
 
 ## Architecture
 
 ![Architecture overview: model lifecycle, Docker Compose serving and observability stack, and delivery to local Kubernetes and Google Cloud](docs/diagrams/overview.svg)
-
-```mermaid
-flowchart LR
-    client(["Client<br/>curl, serving/client.py"])
-    release[("GitHub Release model-v1.0.0<br/>model package, sha256 manifest")]
-    subgraph stack["Docker Compose stack, make up"]
-        api["FastAPI API :8000<br/>ONNX Runtime on the CPU, 15 models"]
-        pkg[("Model package<br/>read-only mount")]
-        prom["Prometheus :9090<br/>alert rules"]
-        exporters["node-exporter, cAdvisor<br/>host and container resources"]
-        graf["Grafana :3000<br/>machine resources and API"]
-        jaeger["Jaeger :16686<br/>traces with model spans"]
-    end
-    subgraph cicd["CI/CD"]
-        repo["GitHub main"]
-        jenkins["Jenkins :8081<br/>test, Terraform checks, build, deploy, smoke, parity"]
-        registry[("Artifact Registry<br/>GKE test only")]
-        mk["minikube, Helm chart, 3 replicas<br/>+ kube-prometheus-stack"]
-        gke["GKE test cluster, Helm chart, 3 replicas<br/>torn down after each session"]
-        tf["Terraform"]
-    end
-
-    client -->|"POST /predict"| api
-    release -->|"make fetch-model"| pkg
-    pkg --> api
-    prom -->|scrape /metrics| api
-    prom -->|scrape| exporters
-    graf --> prom
-    api -->|OTLP traces| jaeger
-    repo -->|"poll every 5 min"| jenkins
-    jenkins -->|"docker build, compose up"| api
-    jenkins -->|"image into the node + helm upgrade"| mk
-    jenkins -->|"opt-in, after approval: push"| registry
-    jenkins -->|"opt-in, after approval: helm upgrade"| gke
-    registry --> gke
-    tf -->|creates| gke
-    tf -->|creates| registry
-
-    classDef implemented fill:#e6f4ea,stroke:#1e7e34,stroke-width:2px,color:#111111
-    classDef planned fill:#ffffff,stroke:#666666,stroke-width:1px,stroke-dasharray:5 5,color:#111111
-    class client,release,api,pkg,prom,exporters,graf,jaeger,repo,jenkins,mk,registry,gke,tf implemented
-```
 
 Every box was built and run. The cloud parts exist only during a GKE test and were torn down after each of the two
 runs. The detailed diagrams are in [docs/architecture.md](docs/architecture.md).
@@ -161,3 +123,7 @@ The parity tests need six sample lesions from the MILK10k dataset, which is not 
 - **Checkpoints and model package:** derived from the MILK10k data, so they may be used and shared for
   **non-commercial purposes only**, under compatible terms. They are not stored in git.
 - **Pretrained initialisation:** the `timm/resnet18.a1_in1k` weights are Apache-2.0.
+
+## Feedback
+
+Thank you for reading. If you found this project useful or interesting, a star on GitHub is very welcome. For questions, bug reports or suggestions, please open an issue on this repository.
