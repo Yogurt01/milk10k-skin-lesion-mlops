@@ -17,7 +17,7 @@ Contents: [Architecture](#architecture) · [Components](#components) · [Quick s
 
 ## Architecture
 
-![Architecture overview: model lifecycle, Docker Compose serving and observability stack, and delivery to local Kubernetes and Google Cloud](docs/diagrams/overview.svg)
+[![Architecture overview: model lifecycle, Docker Compose serving and observability stack, and delivery to local Kubernetes and Google Cloud](docs/diagrams/overview.svg)](docs/images/overview.png)
 
 Every box was built and run. The cloud parts exist only during a GKE test and were torn down after each of the two
 runs. The detailed diagrams are in [docs/architecture.md](docs/architecture.md).
