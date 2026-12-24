@@ -1,8 +1,8 @@
-"""Create the Jenkins secret files in ci/secrets/ (`make ci-secrets`, CI-D12). Standard library only.
+"""Create the Jenkins secret files in ci/secrets/ (`make ci-secrets`). Standard library only.
 
 - jenkins_admin_password: random (like `make env` does for Grafana), created once, never changed afterwards.
 - grafana_admin_password: copied from GRAFANA_ADMIN_PASSWORD in the repository's .env (the deploy stage needs the same
-  value as the running stack; DCK-D8), rewritten only when it differs.
+  value as the running stack), rewritten only when it differs.
 - kubeconfig: an empty placeholder if missing (the real one comes from `make ci-kubeconfig`), never overwritten here.
 
 Files are mode 600 in a mode 700 folder (gitignored). Values are never printed.

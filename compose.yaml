@@ -1,8 +1,8 @@
-# Local stack (P1-DCK-03..07, P1-OBS-03..07). One command: `make up` (creates .env with a random Grafana admin
+# Local stack. One command: `make up` (creates .env with a random Grafana admin
 # password if it is missing, fetches and verifies the model package, then `docker compose up -d --build --wait`);
 # `make down` stops it. Settings: .env (template .env.example; never committed).
 # UIs, all on 127.0.0.1 only: API :8000, Prometheus :9090, Grafana :3000, Jaeger :16686.
-# Optional extension (P1-NGX), as Compose profiles: `proxy` adds nginx on 127.0.0.1:8080 in front of the API
+# Optional extension, as Compose profiles: `proxy` adds nginx on 127.0.0.1:8080 in front of the API
 # (`make up-proxy`); `lb` adds nginx and a second API replica, api-2 (`make up-lb`). The default stack is unchanged.
 # Research model, not a medical device. Model package: CC BY-NC 4.0, non-commercial ("MILK study team").
 name: milk10k
@@ -15,7 +15,7 @@ x-logging: &logging
     max-file: "3"
 
 # Every service: no Linux capabilities unless listed, no privilege escalation (setuid binaries), swap off for the
-# memory limit (memswap_limit = limit; Docker's default allows as much swap again, which hid an overrun in M6a).
+# memory limit (memswap_limit = limit; Docker's default allows as much swap again, which once hid a memory overrun).
 x-hardening: &hardening
   cap_drop:
     - ALL
@@ -41,7 +41,7 @@ services:
     # Prometheus finds every replica through DNS service discovery. Only the published host port would move.
     build:
       context: ./serving
-    # dev for the manual flow; the pipeline sets API_IMAGE_TAG=<BUILD_NUMBER>-<sha7> (CI-D3, CI-D14)
+    # dev for the manual flow; the pipeline sets API_IMAGE_TAG=<BUILD_NUMBER>-<sha7>
     image: milk10k-api:${API_IMAGE_TAG:-dev}
     env_file:
       - path: .env
@@ -78,7 +78,7 @@ services:
           memory: ${API_MEMORY_LIMIT:-3g}
     memswap_limit: ${API_MEMORY_LIMIT:-3g}
 
-  # Profile `lb` only (P1-NGX-03): a second API replica, same image, model mount, limits and healthcheck as `api`, no
+  # Profile `lb` only: a second API replica, same image, model mount, limits and healthcheck as `api`, no
   # host port. The network alias `api` puts it under the same DNS name, so requests through nginx reach both replicas
   # (not in strict alternation) and Prometheus' DNS discovery scrapes both.
   api-2:
@@ -91,7 +91,7 @@ services:
       monitoring:
         aliases: [api]
 
-  # Profiles `proxy` and `lb` only (P1-NGX-01..04): reverse proxy in front of the API, config in nginx/nginx.conf.
+  # Profiles `proxy` and `lb` only: reverse proxy in front of the API, config in nginx/nginx.conf.
   # The official image as its `nginx` user (uid 101) with no capabilities; it listens on 8080 inside the container.
   nginx:
     <<: *hardening
@@ -126,7 +126,7 @@ services:
     deploy:
       resources:
         limits:
-          # 64 MiB of temp tmpfs + nginx's own memory (measured: see README, memory budget)
+          # 64 MiB of temp tmpfs + nginx's own memory (measured: see docs/memory-budget.md)
           memory: ${NGINX_MEMORY_LIMIT:-128m}
     memswap_limit: ${NGINX_MEMORY_LIMIT:-128m}
 
@@ -289,7 +289,7 @@ services:
     volumes:
       - ./monitoring/jaeger/config.yaml:/etc/jaeger/config.yaml:ro
     # The image declares VOLUME /tmp: without a mount there, every recreate left a new anonymous volume that `make down`
-    # keeps (P1-DCK-08). A tmpfs instead; it counts against the memory limit only when used.
+    # keeps. A tmpfs instead; it counts against the memory limit only when used.
     tmpfs:
       - /tmp:size=64m
     # UI on the host (127.0.0.1); OTLP/HTTP 4318 only on the internal network (the API sends to jaeger:4318).

@@ -1,4 +1,4 @@
-# Unit tests for alert-rules.yml (P1-OBS-08). Run from the repository root:
+# Unit tests for alert-rules.yml. Run from the repository root:
 #   docker run --rm --entrypoint promtool -v "$PWD/monitoring/prometheus:/p:ro" -w /p \
 #     prom/prometheus:v3.16.0 test rules alert-rules.test.yml
 # Each rule has a case where it fires and one where it does not. Series are synthetic.
@@ -30,7 +30,7 @@ tests:
               summary: "API target 10.0.0.2:8000 cannot be scraped"
               description: "Prometheus has not reached /metrics of 10.0.0.2:8000 for 1 minute."
 
-  # ApiDown, no target at all (P1-OBS-11): the only api target goes stale at 1m (removed from DNS discovery), so
+  # ApiDown, no target at all: the only api target goes stale at 1m (removed from DNS discovery), so
   # absent() is true from then on: pending at 1m30s, firing at 3m, with job="api" and no instance label.
   - interval: 15s
     input_series:

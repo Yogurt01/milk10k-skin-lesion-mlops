@@ -1,9 +1,9 @@
-# Alert rules (P1-OBS-08), evaluated by Prometheus; visible at http://127.0.0.1:9090/alerts.
+# Alert rules, evaluated by Prometheus; visible at http://127.0.0.1:9090/alerts.
 # No Alertmanager in the local stack: alerts are shown in Prometheus only (no notifications).
 groups:
   - name: milk10k-api
     rules:
-      # Two cases (P1-OBS-11): a known target that cannot be scraped (up == 0, labels per instance), and no api
+      # Two cases: a known target that cannot be scraped (up == 0, labels per instance), and no api
       # target at all: DNS discovery of `api` finds no container (e.g. `docker compose rm -sf api`), so the `up`
       # series go stale and only absent() sees it (labels: job="api", no instance).
       - alert: ApiDown
@@ -20,7 +20,7 @@ groups:
             }}Service discovery has found no api container for 1 minute.{{ end }}
 
       # The process answers /metrics, but the model package is not loaded: /predict returns 503. A load takes
-      # 2.4-3.2 s (load_seconds measured in P1-DCK-02 and P1-DCK-07); 2 minutes is well above that and above the
+      # 2.4-3.2 s (measured load_seconds); 2 minutes is well above that and above the
       # container healthcheck's 60 s start period, so only a failed or stuck load fires, not a normal start.
       # When the API is down the series is absent and ApiDown fires instead.
       - alert: ApiModelNotReady

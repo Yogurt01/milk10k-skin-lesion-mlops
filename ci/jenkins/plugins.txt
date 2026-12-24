@@ -1,4 +1,4 @@
-# Jenkins plugins at exact versions (CI-D11), installed with `jenkins-plugin-cli --latest false`.
+# Jenkins plugins at exact versions, installed with `jenkins-plugin-cli --latest false`.
 # Resolved on 2026-11-19 for Jenkins 2.580.2 (pipeline-graph-view added the same day) with jenkins-plugin-cli from the base image; the full closure is listed
 # (chosen plugins first, then their dependencies) so a rebuild never pulls a newer version. To update: resolve again
 # with `jenkins-plugin-cli --plugins <chosen names> --list` and replace the versions.
@@ -24,12 +24,12 @@ git:5.11.0
 junit:1458.1460.vd53b_087eeb_2c
 # `timestamps()` option
 timestamper:1.30
-# Secret-text credential type (Grafana admin password for the M7b-2 deploy)
+# Secret-text credential type (Grafana admin password for the deploy stage)
 plain-credentials:199.v9f8e1f741799
-# `withCredentials` (M7b-2 deploy stage)
+# `withCredentials` (deploy stage)
 credentials-binding:728.v902a_273b_8947
 
-# stage graph of a build ("Pipeline Overview"), to see parallel stages (P1-CI-10); added 2026-11-19
+# stage graph of a build ("Pipeline Overview"), to see parallel stages; added 2026-11-19
 pipeline-graph-view:1053.v9df19e6ceed2
 
 # Dependencies of the chosen plugins:

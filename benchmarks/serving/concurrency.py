@@ -1,4 +1,4 @@
-"""Latency, throughput, server RSS and /health latency of a running API under parallel /predict load (P1-API-05).
+"""Latency, throughput, server RSS and /health latency of a running API under parallel /predict load.
 
 Sends the 3 intact sample lesions (cycled) through real HTTP at each concurrency level: `--requests` requests per
 level, `c` in flight at a time, after 2 warm-up requests. Meanwhile it polls `GET /health` every 50 ms and samples the

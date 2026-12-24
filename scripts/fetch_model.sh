@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Download the model package (final-P1a-kg-onnx) from the public GitHub Release and verify every file against its
-# manifest (P1-BSH-02). No token and no gh CLI: plain HTTPS with curl.
+# manifest. No token and no gh CLI: plain HTTPS with curl.
 #
 # Usage: scripts/fetch_model.sh [--check] [DEST_DIR]
 #   DEST_DIR  default: MODEL_HOST_DIR as Compose reads it (environment, else .env), else

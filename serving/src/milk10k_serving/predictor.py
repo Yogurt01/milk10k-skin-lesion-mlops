@@ -1,6 +1,6 @@
 """Uploaded bytes + metadata -> prediction (one lesion).
 
-A missing or undecodable dermoscopic image raises `InvalidInput` (the API answers 422, decision P1-DEC-09); the
+A missing or undecodable dermoscopic image raises `InvalidInput` (the API answers 422); the
 release's prior-row fallback is not used. A missing or undecodable clinical image is treated as missing, as in the
 release (`[NULL]` clinical token, `clin_mask = False`).
 

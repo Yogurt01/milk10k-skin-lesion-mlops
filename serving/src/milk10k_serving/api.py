@@ -11,18 +11,18 @@ would make `/ready` unreachable (connection refused) instead of answering 503. `
 clients has absolute paths redacted (`<MODEL_DIR>/file`, other paths reduced to their file name); the full message
 and traceback go to the server log.
 
-Status contract of `POST /predict`: 200 ok; 422 missing or invalid field, or missing / undecodable dermoscopic image
-(decision P1-DEC-09). `age_approx` and `anatomical_site_general` are optional (P1-API-11): omitted or empty means
+Status contract of `POST /predict`: 200 ok; 422 missing or invalid field, or missing / undecodable dermoscopic image.
+`age_approx` and `anatomical_site_general` are optional: omitted or empty means
 missing, encoded as in the release (age-missing flag, site code 0), and listed in `metadata_missing`; `sex` and
 `fitzpatrick_type` are required; 413 oversized upload (`MAX_UPLOAD_MB`); 503 model not ready, or server busy (more
 than `MAX_CONCURRENT_PREDICTIONS` running plus `MAX_QUEUED_PREDICTIONS` waiting; `Retry-After`); 400 body that is not
 parseable multipart; 500 generic message for unexpected errors (no stack trace in the response).
 
-Concurrency (P1-API-05): `/health`, `/ready` and the `get_predictor` dependency are `async def` and never block, so
+Concurrency: `/health`, `/ready` and the `get_predictor` dependency are `async def` and never block, so
 they never wait for the threadpool. `/predict` waits for a slot of the `PredictionLimiter` in the event loop (a waiting
 request holds no thread) and only then runs the blocking work in the threadpool, so at most
 `MAX_CONCURRENT_PREDICTIONS` threads do inference. Overload is not "not ready": `/ready` stays 200. A request whose
-client disconnected while it was queued is not predicted once it gets its slot (P1-API-12): the slot is released at
+client disconnected while it was queued is not predicted once it gets its slot: the slot is released at
 once and the request is logged and counted with status 499 (nginx's "client closed request"; nobody receives it).
 """
 
@@ -59,7 +59,7 @@ MB = 1024 * 1024
 # Field names used by the predictor -> form field names of the API
 FORM_FIELDS = {"dermoscopic_image": "derm_image", "clinical_image": "clinical_image"}
 # Metadata fields that may be omitted (missing in 20 / 31 of 5,240 training lesions and 0 / 6 of 479 test lesions);
-# `sex` and `fitzpatrick_type` were never missing, so their missing code is untrained and stays a 422 (P1-API-11).
+# `sex` and `fitzpatrick_type` were never missing, so their missing code is untrained and stays a 422.
 OPTIONAL_METADATA = ("age_approx", "anatomical_site_general")
 RETRY_AFTER_BUSY = "1"  # seconds; one prediction takes ~0.7 s on 4 threads (docs/serving_measurements.md)
 CLIENT_CLOSED_REQUEST = 499  # nginx's status for a client that closed the connection before the response
@@ -119,7 +119,7 @@ PREDICT_RESPONSES: dict[int | str, dict[str, Any]] = {
     422: {
         "description": "`sex` or `fitzpatrick_type` is missing, a form field has an invalid value (allowed values come "
         "from the model package's `tabular_encoding.json`; `age_approx` 0-120), or the dermoscopic image is missing, "
-        "empty or not a decodable image (P1-DEC-09). Not errors: a missing or undecodable **clinical** image is "
+        "empty or not a decodable image. Not errors: a missing or undecodable **clinical** image is "
         "treated as missing, as in the release (`clinical_image_used: false`), and an omitted or empty `age_approx` "
         "or `anatomical_site_general` is encoded as missing (listed in `metadata_missing`)."
     },
@@ -425,7 +425,7 @@ async def predict(
     limiter: PredictionLimiter = request.app.state.limiter
     # Span for the time spent waiting for a slot (ended when the slot is acquired or the request is rejected).
     wait_span = request.app.state.tracer.start_span("queue_wait")
-    # Listens for the client's disconnect while the request waits (P1-API-12). `request.is_disconnected()` alone does
+    # Listens for the client's disconnect while the request waits. `request.is_disconnected()` alone does
     # not see it through the middleware's wrapped receive, so a task waits for the message instead.
     disconnect = asyncio.create_task(_client_disconnected(request))
     try:
@@ -529,7 +529,7 @@ def _predict_blocking(
 # App factory
 # --------------------------------------------------------------------------------------------------------------------
 # --------------------------------------------------------------------------------------------------------------------
-# Request ids and logging (P1-PY-07). Log lines carry ids, sizes, status and latency only: never image bytes or
+# Request ids and logging. Log lines carry ids, sizes, status and latency only: never image bytes or
 # metadata values (medical data).
 # --------------------------------------------------------------------------------------------------------------------
 REQUEST_ID_HEADER = "X-Request-ID"

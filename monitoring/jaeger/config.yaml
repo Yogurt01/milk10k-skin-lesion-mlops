@@ -1,4 +1,4 @@
-# Jaeger v2 all-in-one for the local Compose stack (P1-OBS-06). Mounted read-only; replaces the image's built-in
+# Jaeger v2 all-in-one for the local Compose stack. Mounted read-only; replaces the image's built-in
 # configuration, which also enables the Jaeger/Zipkin receivers, remote sampling, an MCP endpoint and debug pages.
 # Kept: OTLP over HTTP (4318, internal network only), in-memory storage with a cap, the UI/API (16686; the JSON API is
 # /api/v3, the legacy /api/traces is gone in 2.23) and a health endpoint (13133). Traces are lost when the container stops.

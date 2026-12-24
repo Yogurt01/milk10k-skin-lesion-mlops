@@ -8,7 +8,7 @@ PYTEST_FAST := -m "not parity and not slow"
 COV_MIN ?= 90
 API_BASE_URL ?= http://127.0.0.1:8000
 PARITY_JUNIT ?= reports/junit-parity.xml
-# Jenkins (ci/compose.yaml, CI-D1..CI-D12): host folder for JENKINS_HOME and the CI model copy (same paths inside)
+# Jenkins (ci/compose.yaml): host folder for JENKINS_HOME and the CI model copy (same paths inside)
 CI_HOME ?= $(HOME)/milk10k-ci
 CI_MODEL_SRC ?= artifacts/model_package/final-P1a-kg-onnx
 CI_COMPOSE = CI_HOME=$(CI_HOME) DOCKER_GID=$$(stat -c %g /var/run/docker.sock) docker compose -f ci/compose.yaml

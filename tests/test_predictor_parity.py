@@ -1,4 +1,5 @@
-"""The torch-free ONNX path reproduces the stored reference predictions (P1-DEC-05 hard condition)."""
+"""The torch-free ONNX path reproduces the stored reference predictions within 0.002, the condition for serving
+the ONNX ensemble."""
 
 import math
 

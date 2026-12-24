@@ -1,4 +1,4 @@
-# Jenkins controller for the MILK10k pipeline (P1-CI-01; decisions CI-D1, CI-D9..CI-D11). See ci/README.md.
+# Jenkins controller for the MILK10k pipeline. Design choices: see ci/README.md.
 # Also kubectl and Helm for the deploy to the local Kubernetes cluster.
 # Base: current Jenkins LTS on JDK 21, pinned by tag and digest (checked 2026-11-19: 2.580.2, Java 21 supported).
 FROM jenkins/jenkins:2.580.2-lts-jdk21@sha256:74401de6a6f92e1afe1b02d1c8e3d0c33f263bfb5275dd8813f9150355f2367b

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Smoke test of a running MILK10k API (P1-BSH-04): the check after a deploy. Python standard library only.
+"""Smoke test of a running MILK10k API: the check after a deploy. Python standard library only.
 
 Usage (from anywhere; exit 0 = every check passed, 1 = a check failed, 2 = usage error):
 

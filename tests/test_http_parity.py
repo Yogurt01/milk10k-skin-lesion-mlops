@@ -1,11 +1,11 @@
 """Parity through real HTTP: the API, served by uvicorn with the real model package, reproduces the stored reference
 predictions (`final-P1a-kg.csv`) within 0.002.
 
-- P1-TST-04: the 6 sample lesions (3 intact compared with the reference; 3 without a clinical image must be valid).
-- P1-TST-08: all 479 reference test lesions with their stored metadata (needs the prepared MILK10k dataset via
+- The 6 sample lesions (3 intact compared with the reference; 3 without a clinical image must be valid).
+- All 479 reference test lesions with their stored metadata (needs the prepared MILK10k dataset via
   MILK10K_DATA_DIR; skipped without it, also under REQUIRE_MODEL_PACKAGE=1, because CI never needs the full set).
   Writes a summary to reports/parity_full.json (gitignored).
-- P1-TST-05: with API_BASE_URL set (e.g. http://127.0.0.1:8000, the Compose stack), the same tests talk to that
+- With API_BASE_URL set (e.g. http://127.0.0.1:8000, the Compose stack), the same tests talk to that
   running server instead of starting uvicorn here; no model package is loaded in the test process
   (`make test-container`).
 

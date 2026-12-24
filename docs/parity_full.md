@@ -1,9 +1,9 @@
-# Full parity through the API (P1-TST-08)
+# Full parity through the API
 
 > Research model, not a medical device. MILK10k data and the derived model package: CC BY-NC 4.0, "MILK study team".
 
 All 479 reference test lesions were sent through real HTTP `POST /predict` and compared with the stored reference
-predictions `training/results/predictions/final-P1a-kg.csv` (Kaggle T4, fp16). Date: 2026-11-14.
+predictions `training/results/predictions/final-P1a-kg.csv` (Kaggle T4, fp16).
 
 **Result: 479 / 479 lesions within the tolerance of 0.002**. The largest difference was 1.096e-3 (column `DF`, lesion
 ISIC_6071998), about half the tolerance.
@@ -67,7 +67,7 @@ The reference was produced on a GPU in fp16 and the API runs on a CPU in fp32. T
 lesions matched the reference within 3.1e-4 ([serving_measurements.md](serving_measurements.md) §3). This CPU ONNX run
 through the API stays within 1.1e-3.
 
-## Through the container (P1-TST-05, 2026-11-15)
+## Through the container
 
 The same tests against the API container of the Compose stack (`make up`, image `serving/Dockerfile`, model package
 mounted read-only, default settings, Python 3.12.16 in the image). With `API_BASE_URL` set, `tests/test_http_parity.py`

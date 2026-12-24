@@ -14,7 +14,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-# onnxruntime telemetry (P1-API-13): onnxruntime 1.31 opens an HTTPS connection to its Microsoft collector
+# onnxruntime telemetry: onnxruntime 1.31 opens an HTTPS connection to its Microsoft collector
 # (mobile.events.data.microsoft.com) when a session is created, unless ORT_DISABLE_TELEMETRY=1. It reads the variable
 # when onnxruntime is imported (measured: setting it after the import, before the session, still connected), so set
 # the default before anything here imports onnxruntime; an explicit value in the environment still wins. If

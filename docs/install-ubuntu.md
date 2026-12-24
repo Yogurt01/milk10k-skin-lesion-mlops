@@ -2,7 +2,7 @@
 
 > **Research model, not a medical device.** Its output is not a diagnosis and must not be used for clinical decisions.
 
-What a machine needs before `make up` (see the [README](../README.md#install-and-run-on-ubuntu)). Written for
+What a machine needs before `make up` (see the [README](../README.md#quick-start)). Written for
 Ubuntu 26.04 LTS. The Docker step reads the release name from `/etc/os-release`, so it also picks the right repository
 on other Ubuntu releases; only 26.04 was checked.
 
@@ -11,7 +11,7 @@ run the project.
 
 ## Reference machine
 
-The machine every number in this repository was measured on (output of the commands, 2026-11-19):
+The machine every number in this repository was measured on (output of the commands):
 
 | Command | Value |
 |---|---|
@@ -107,7 +107,7 @@ uv python find 3.12
 
 ## How this guide was checked
 
-On the reference machine, 2026-11-19, as the normal user:
+On the reference machine, as the normal user:
 - Run and passing: every check command above (`--version`, `id -nG`, `docker run --rm hello-world`,
   `uv python install 3.12`, `uv python find 3.12`), `gpg --show-keys` on a downloaded copy of Docker's key (fingerprint
   as shown), the `Suites:` and `Architectures:` expressions (`resolute`, `amd64`), and the uv installer into a
@@ -118,7 +118,8 @@ On the reference machine, 2026-11-19, as the normal user:
 
 ## 4. Next
 
-Clone the repository and start the stack: [README, Install and run](../README.md#install-and-run-on-ubuntu).
+Clone the repository and start the stack: [README, Quick start](../README.md#quick-start), and
+[compose-stack.md](compose-stack.md) for the details.
 
 Tools for the Kubernetes part (minikube, Helm): [k8s/README.md](../k8s/README.md#what-you-need); for the cloud part
 (Terraform, gcloud, optional kubeconform and tflint): [deploy/README.md](../deploy/README.md#what-you-need).

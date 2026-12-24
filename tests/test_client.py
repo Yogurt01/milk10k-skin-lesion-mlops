@@ -1,4 +1,4 @@
-"""P1-API-08: the example client (serving/client.py) against a real server with the fake predictor."""
+"""The example client (serving/client.py) against a real server with the fake predictor."""
 
 import csv
 import importlib.util

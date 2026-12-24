@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .settings import MAX_IMAGE_PIXELS_DEFAULT
 
-# Decoded-image cap (P1-API-09). OpenCV reads OPENCV_IO_MAX_IMAGE_PIXELS once, when cv2 is first imported (measured:
+# Decoded-image cap. OpenCV reads OPENCV_IO_MAX_IMAGE_PIXELS once, when cv2 is first imported (measured:
 # setting it after the import has no effect), and rejects a larger image before allocating it. Without a cap a
 # 1.2 MB PNG decoded to 20000 x 20000 x 3 and the process grew by ~2.3 GiB. Set the default before the import.
 # If cv2 was imported earlier without the variable, OpenCV's own (much higher) default applies: say so loudly.

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CI network and Docker access</title>
+<style>
+  body { margin: 0; background: #f1f3f5; font-family: 'Segoe UI', 'Helvetica Neue', Arial, sans-serif; color: #1e1e1e; }
+  .bar { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; align-items: center; padding: 8px 16px; background: #fff; border-bottom: 1px solid #dee2e6; }
+  .bar button { font: inherit; font-size: 14px; padding: 4px 12px; border: 1px solid #adb5bd; border-radius: 6px; background: #fff; cursor: pointer; }
+  .bar button:hover { background: #e9ecef; }
+  .bar span { font-size: 14px; color: #495057; }
+  main { width: fit-content; max-width: calc(100% - 24px); margin: 12px auto; overflow-x: auto; background: #fff; box-shadow: 0 1px 4px #0002; }
+  svg { display: block; width: auto; height: auto; max-width: none; }
+  .step { cursor: pointer; transition: opacity .15s; }
+  svg.focus .step, svg.focus .note { opacity: .22; }
+  svg.focus .step.on { opacity: 1; }
+  .step.on .hit { fill: #fff3bf; }
+  .step.on .lblbg { fill: #fff3bf; }
+</style>
+</head>
+<body>
+<div class="bar">
+  <button id="prev" title="previous step (left arrow)">&#9664; Prev</button>
+  <button id="next" title="next step (right arrow)">Next &#9654;</button>
+  <button id="all" title="show every step (Esc)">Show all</button>
+  <span id="info">Click a step, or use ← → (Esc shows all)</span>
+</div>
+<main id="main">
+<svg id="flow" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 648" width="1140" height="648" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" role="img" aria-label="CI network and Docker access">
+<title>CI network and Docker access</title>
+<defs><marker id="ah1971c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1971c2"/></marker><marker id="ao1971c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10" fill="none" stroke="#1971c2" stroke-width="1.6"/></marker><marker id="ah237a3b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#237a3b"/></marker><marker id="ao237a3b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10" fill="none" stroke="#237a3b" stroke-width="1.6"/></marker><marker id="ah495057" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#495057"/></marker><marker id="ao495057" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10" fill="none" stroke="#495057" stroke-width="1.6"/></marker><marker id="ah7048e8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7048e8"/></marker><marker id="ao7048e8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10" fill="none" stroke="#7048e8" stroke-width="1.6"/></marker></defs>
+<rect width="100%" height="100%" fill="#ffffff"/>
+<line x1="117.1" y1="66" x2="117.1" y2="582" stroke="#adb5bd" stroke-width="1.5"/>
+<line x1="419.1" y1="66" x2="419.1" y2="582" stroke="#adb5bd" stroke-width="1.5"/>
+<line x1="721.1" y1="66" x2="721.1" y2="582" stroke="#adb5bd" stroke-width="1.5"/>
+<line x1="1023.1" y1="66" x2="1023.1" y2="582" stroke="#adb5bd" stroke-width="1.5"/>
+
+<rect x="16.0" y="16" width="202.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="117.1" y="37.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Jenkins container</text>
+<text x="117.1" y="54.0" font-size="13" fill="#1e1e1e" text-anchor="middle">network milk10k-ci_default</text>
+<rect x="318.0" y="16" width="202.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="419.1" y="37.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Host Docker daemon</text>
+<text x="419.1" y="54.0" font-size="13" fill="#1e1e1e" text-anchor="middle">/var/run/docker.sock</text>
+<rect x="620.0" y="16" width="202.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="721.1" y="37.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Stack network</text>
+<text x="721.1" y="54.0" font-size="13" fill="#1e1e1e" text-anchor="middle">milk10k_default</text>
+<rect x="922.0" y="16" width="202.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="1023.1" y="37.0" font-size="13" fill="#1e1e1e" text-anchor="middle">api:8000</text>
+<text x="1023.1" y="54.0" font-size="13" fill="#1e1e1e" text-anchor="middle">milk10k-api:build-sha7</text>
+<rect x="16.0" y="582" width="202.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="117.1" y="603.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Jenkins container</text>
+<text x="117.1" y="620.0" font-size="13" fill="#1e1e1e" text-anchor="middle">network milk10k-ci_default</text>
+<rect x="318.0" y="582" width="202.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="419.1" y="603.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Host Docker daemon</text>
+<text x="419.1" y="620.0" font-size="13" fill="#1e1e1e" text-anchor="middle">/var/run/docker.sock</text>
+<rect x="620.0" y="582" width="202.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="721.1" y="603.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Stack network</text>
+<text x="721.1" y="620.0" font-size="13" fill="#1e1e1e" text-anchor="middle">milk10k_default</text>
+<rect x="922.0" y="582" width="202.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="1023.1" y="603.0" font-size="13" fill="#1e1e1e" text-anchor="middle">api:8000</text>
+<text x="1023.1" y="620.0" font-size="13" fill="#1e1e1e" text-anchor="middle">milk10k-api:build-sha7</text>
+<g class="step" data-step="1">
+<rect class="hit" x="0" y="88" width="1140" height="62" fill="transparent"/><g class="vis">
+<rect class="lblbg" x="209.7" y="96.0" width="116.7" height="18" fill="#ffffff"/>
+<text x="218.7" y="109.5" font-size="14" fill="#1e1e1e">docker build -t</text>
+<rect class="lblbg" x="154.8" y="114.0" width="226.5" height="18" fill="#ffffff"/>
+<text x="163.8" y="127.5" font-size="14" fill="#1e1e1e">milk10k-api:build-sha7 serving</text>
+<line x1="117.1" y1="138.0" x2="417.1" y2="138.0" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
+<circle cx="117.1" cy="138.0" r="11" fill="#1971c2"/><text x="117.1" y="142.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
+</g></g>
+<g class="step" data-step="2">
+<rect class="hit" x="0" y="150" width="1140" height="80" fill="transparent"/><g class="vis">
+<rect class="lblbg" x="127.6" y="158.0" width="281.0" height="18" fill="#ffffff"/>
+<text x="136.6" y="171.5" font-size="14" fill="#1e1e1e">docker compose up -d --no-build --wait;</text>
+<rect class="lblbg" x="145.1" y="176.0" width="246.0" height="18" fill="#ffffff"/>
+<text x="154.1" y="189.5" font-size="14" fill="#1e1e1e">bind mounts resolved on the host:</text>
+<rect class="lblbg" x="124.0" y="194.0" width="288.2" height="18" fill="#ffffff"/>
+<text x="133.0" y="207.5" font-size="14" fill="#1e1e1e">workspace and model at the same paths</text>
+<line x1="117.1" y1="218.0" x2="417.1" y2="218.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
+<circle cx="117.1" cy="218.0" r="11" fill="#7048e8"/><text x="117.1" y="222.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
+</g></g>
+<g class="step" data-step="3">
+<rect class="hit" x="0" y="230" width="1140" height="44" fill="transparent"/><g class="vis">
+<rect class="lblbg" x="436.7" y="238.0" width="266.7" height="18" fill="#ffffff"/>
+<text x="445.7" y="251.5" font-size="14" fill="#1e1e1e">create network, start the 6 services</text>
+<line x1="419.1" y1="262.0" x2="719.1" y2="262.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
+<circle cx="419.1" cy="262.0" r="11" fill="#7048e8"/><text x="419.1" y="266.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
+</g></g>
+<g class="step" data-step="4">
+<rect class="hit" x="0" y="274" width="1140" height="62" fill="transparent"/><g class="vis">
+<rect class="lblbg" x="177.1" y="282.0" width="181.9" height="18" fill="#ffffff"/>
+<text x="186.1" y="295.5" font-size="14" fill="#1e1e1e">docker network connect</text>
+<rect class="lblbg" x="133.6" y="300.0" width="269.0" height="18" fill="#ffffff"/>
+<text x="142.6" y="313.5" font-size="14" fill="#1e1e1e">milk10k_default (skipped if attached)</text>
+<line x1="117.1" y1="324.0" x2="417.1" y2="324.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
+<circle cx="117.1" cy="324.0" r="11" fill="#7048e8"/><text x="117.1" y="328.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
+</g></g>
+<g class="step" data-step="5">
+<rect class="hit" x="0" y="336" width="1140" height="44" fill="transparent"/><g class="vis">
+<rect class="lblbg" x="465.1" y="344.0" width="209.9" height="18" fill="#ffffff"/>
+<text x="474.1" y="357.5" font-size="14" fill="#1e1e1e">GET /ready until 200 (120 s)</text>
+<line x1="117.1" y1="368.0" x2="1021.1" y2="368.0" stroke="#237a3b" stroke-width="1.8" marker-end="url(#ah237a3b)"/>
+<circle cx="117.1" cy="368.0" r="11" fill="#237a3b"/><text x="117.1" y="372.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+</g></g>
+<g class="step" data-step="6">
+<rect class="hit" x="0" y="380" width="1140" height="44" fill="transparent"/><g class="vis">
+<rect class="lblbg" x="432.8" y="388.0" width="274.5" height="18" fill="#ffffff"/>
+<text x="441.8" y="401.5" font-size="14" fill="#1e1e1e">smoke test: /health, /predict, /metrics</text>
+<line x1="117.1" y1="412.0" x2="1021.1" y2="412.0" stroke="#237a3b" stroke-width="1.8" marker-end="url(#ah237a3b)"/>
+<circle cx="117.1" cy="412.0" r="11" fill="#237a3b"/><text x="117.1" y="416.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+</g></g>
+<g class="step" data-step="7">
+<rect class="hit" x="0" y="424" width="1140" height="44" fill="transparent"/><g class="vis">
+<rect class="lblbg" x="439.5" y="432.0" width="261.2" height="18" fill="#ffffff"/>
+<text x="448.5" y="445.5" font-size="14" fill="#1e1e1e">parity: 6 sample lesions over HTTP</text>
+<line x1="117.1" y1="456.0" x2="1021.1" y2="456.0" stroke="#237a3b" stroke-width="1.8" marker-end="url(#ah237a3b)"/>
+<circle cx="117.1" cy="456.0" r="11" fill="#237a3b"/><text x="117.1" y="460.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+</g></g>
+<g class="note"><rect x="16.0" y="472" width="806.1" height="32" rx="4" fill="#fff9db" stroke="#e9c46a"/>
+<text x="419.1" y="492.5" font-size="14" fill="#1e1e1e" text-anchor="middle">post always, also after a failure</text>
+</g>
+<g class="step" data-step="8">
+<rect class="hit" x="0" y="510" width="1140" height="62" fill="transparent"/><g class="vis">
+<rect class="lblbg" x="166.9" y="518.0" width="202.3" height="18" fill="#ffffff"/>
+<text x="175.9" y="531.5" font-size="14" fill="#1e1e1e">docker network disconnect</text>
+<rect class="lblbg" x="204.0" y="536.0" width="128.1" height="18" fill="#ffffff"/>
+<text x="213.0" y="549.5" font-size="14" fill="#1e1e1e">milk10k_default</text>
+<line x1="117.1" y1="560.0" x2="417.1" y2="560.0" stroke="#495057" stroke-width="1.8" marker-end="url(#ah495057)"/>
+<circle cx="117.1" cy="560.0" r="11" fill="#495057"/><text x="117.1" y="564.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+</g></g>
+</svg>
+</main>
+<script>
+(function () {
+  var HINT = "Click a step, or use \u2190 \u2192 (Esc shows all)";
+  var svg = document.getElementById("flow"), main = document.getElementById("main");
+  var steps = Array.prototype.slice.call(svg.querySelectorAll(".step"));
+  var info = document.getElementById("info");
+  var cur = -1;
+  function reveal(g) {
+    var r = g.querySelector(".hit").getBoundingClientRect();
+    if (r.top < 60 || r.bottom > window.innerHeight) window.scrollBy({ top: r.top + r.height / 2 - window.innerHeight / 2, behavior: "smooth" });
+    var b = g.querySelector(".vis").getBBox(), w = main.clientWidth, left;
+    if (b.x >= main.scrollLeft && b.x + b.width <= main.scrollLeft + w) return;
+    if (b.width + 80 <= w) left = b.x + b.width / 2 - w / 2;          // the whole step fits: centre it
+    else {                                                            // keep the numbered start in view
+      var cx = +g.querySelector("circle").getAttribute("cx");
+      left = (cx - b.x < b.x + b.width - cx) ? b.x - 40 : b.x + b.width - w + 40;
+    }
+    main.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+  }
+  function show(i) {
+    steps.forEach(function (g) { g.classList.remove("on"); });
+    if (i < 0) { cur = -1; svg.classList.remove("focus"); info.textContent = HINT; return; }
+    cur = i; svg.classList.add("focus"); steps[i].classList.add("on");
+    var t = "Step " + steps[i].getAttribute("data-step") + " (" + (i + 1) + " of " + steps.length + ")";
+    if (i === steps.length - 1) t += ", last step";
+    if (i === 0) t += ", first step";
+    info.textContent = t;
+    reveal(steps[i]);
+  }
+  steps.forEach(function (g, i) { g.addEventListener("click", function () { show(cur === i ? -1 : i); }); });
+  function prev() { show(cur <= 0 ? 0 : cur - 1); }
+  function next() { show(cur < 0 ? 0 : Math.min(cur + 1, steps.length - 1)); }
+  document.getElementById("prev").onclick = prev;
+  document.getElementById("next").onclick = next;
+  document.getElementById("all").onclick = function () { show(-1); };
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "ArrowRight") { e.preventDefault(); next(); }
+    else if (e.key === "ArrowLeft") { e.preventDefault(); prev(); }
+    else if (e.key === "Escape") { show(-1); }
+  });
+})();
+</script>
+</body>
+</html>

@@ -9,9 +9,9 @@ Kubernetes Engine cluster: the API with 3 replicas, Prometheus and Grafana from 
 Artifact Registry and the model package in Cloud Storage. Terraform creates and destroys the cloud resources; the
 whole test is meant to run for a few hours and then be removed, project included.
 
-**Status (2026-12-03): run twice, end to end, each time torn down and the project deleted; the second run deployed through Jenkins behind an approval ([Second session](#second-session-jenkins-deploys-to-gke-behind-an-approval-56-december)).** Measured results are in
-[First run](#first-run-2026-11-30-measured), the real cost in [Cost](#cost) (37,937 VND before credits, about $1.47;
-0 after the trial credit); what is still marked **[verify]** below was not settled by that run.
+**Status: run twice, end to end, each time torn down and the project deleted; the second run deployed through Jenkins behind an approval ([Second session](#second-session-jenkins-deploys-to-gke-behind-an-approval)).** Measured results are in
+[First run](#first-run-measured), the real cost in [Cost](#cost) (37,937 VND before credits, about $1.47;
+0 after the trial credit).
 
 | File | What it is |
 |---|---|
@@ -61,8 +61,8 @@ whole test is meant to run for a few hours and then be removed, project included
 
 ## Cost
 
-Prices for `us-central1`, on demand, November 2026. VM prices from a third-party mirror of Google's price list
-(gcloud-compute.com, updated 2026-11-22; matched by the bill below); the GKE fee, free tier, load balancer and registry
+Prices for `us-central1`, on demand, as read before the first run (they may have changed since). VM prices from a
+third-party mirror of Google's price list (gcloud-compute.com; matched by the bill below); the GKE fee, free tier, load balancer and registry
 prices from Google's pricing pages; disk and external IP prices could not be read (assumed small; see the bill below).
 
 | Item | Per hour |
@@ -85,7 +85,7 @@ Alternatives priced the same way: the same nodes on Spot about $0.18/h (can be p
 Autopilot with the same Pod requests about $0.26/h by calculation (3 API Pods of 1.5 vCPU and 2.5 GiB plus the monitoring requests: 4.9 vCPU and 8.5 GiB at $0.0445 per vCPU-hour and $0.0049225 per GiB-hour in `us-central1`; the rates come from search results quoting Google's pricing page and were not re-read on the page; Autopilot's minimum Pod sizes and system Pods are not included, and no Autopilot cluster was run, so this is not verified yet); a regional cluster with one node per zone
 about $0.51/h (12 vCPU, the whole all-regions limit, and the fee is not covered).
 
-**Measured: the first run (2026-11-30), read from the bill on 2026-12-01.** Billing → Reports for the project, grouped by
+**Measured: the first run, read from the bill the next day.** Billing → Reports for the project, grouped by
 SKU, Savings "None" (`gke-cost.png`). Gross cost before credits **37,937 VND**, about **$1.47** at about 25,800 VND/USD
 (the rate implied by the cluster fee line: 9,894 VND for 3.83 hours at $0.10/h; approximate, not an official rate). Net
 cost after credits **0 VND**: the Free Trial credit paid all of it.
@@ -96,8 +96,8 @@ cost after credits **0 VND**: the Free Trial credit paid all of it.
 | Zonal Kubernetes Clusters (the management fee) | 3.83 hours | 9,894 | 0.38 |
 | E2 Instance Ram running in Americas | 115.54 GiB hours (32 GiB × 3.61 h) | 8,731 | 0.34 |
 | Balanced PD Capacity | 0.5 GiB month | 1,292 | 0.05 |
-| Networking Private Service Connect Partner Select End Point **[unidentified]** | 3.76 hours | 972 | 0.04 |
-| Network Intelligence Center: three SKUs (Network Analyzer, Topology and Performance, Internet to Google Cloud Performance) **[unidentified]** | 9 counts each | 698 | 0.03 |
+| Networking Private Service Connect Partner Select End Point (not identified) | 3.76 hours | 972 | 0.04 |
+| Network Intelligence Center: three SKUs (Network Analyzer, Topology and Performance, Internet to Google Cloud Performance) (not identified) | 9 counts each | 698 | 0.03 |
 | Cloud Load Balancer Forwarding Rule Minimum | 0.1 hours | 64 | under 0.01 |
 | Network Data Transfer Out via Carrier Peering Network | 0 GiB | 0 | 0 |
 
@@ -111,8 +111,8 @@ cost after credits **0 VND**: the Free Trial credit paid all of it.
   fee $0.38 + small items $0.07.
 - **Small items, not identified.** "Private Service Connect Partner Select End Point" (about $0.01/h for about the
   cluster's lifetime) and three "Network Intelligence Center" lines (about 700 VND together) were not in the estimate
-  and are not created by this repository's code **[unidentified]**.
-- **Days in the report** are Pacific time: the run (05:52–09:43 UTC on 30 Nov) shows on 29 and 30 Nov.
+  and are not created by this repository's code; their source was not identified.
+- **Days in the report** are Pacific time: the run (05:52–09:43 UTC) shows on two days.
 - **No budget e-mail was expected:** 37,937 VND is about 15 % of 250,000, below the first threshold (25 %).
 
 **How to check the bill (next day).** Billing → Reports for the project, grouped by SKU, Savings "None" (gross cost),
@@ -124,9 +124,9 @@ excluded. The budget e-mails lag by about a day.
 
 ## Quotas and other risks
 
-- **CPU quota.** Measured in this account (step 6, 2026-11-29, usage 0): `CPUS` 32 in us-central1 and
+- **CPU quota.** Measured in this account (step 6, usage 0): `CPUS` 32 in us-central1 and
   `CPUS_ALL_REGIONS` 12 in total. These are the values of this account, not a rule for every trial: the step stays a
-  measurement, and with less than 8 CPUs you stop (upgrading the account is the owner's decision). 2 × e2-standard-4 =
+  measurement, and with less than 8 CPUs you stop (upgrading the account is your own decision). 2 × e2-standard-4 =
   8 vCPU fits with 4 to spare; the design is not resized for that (cost and the 1.5 CPU per Pod stay as designed), and
   no other VM may run in the project meanwhile.
 - **SSD quota.** Measured 250 GB. pd-balanced disks count as SSD: 2 × 50 GB = 100 GB (the default pool's temporary
@@ -138,7 +138,7 @@ excluded. The budget e-mails lag by about a day.
   from GKE 1.36.4-gke.1469000 on. The replacement (no default pool at all) fails on older versions, and the default
   version of the release channel can only be read with the account, so the setting that works on every version stays.
   Read in step 8 of the first run: REGULAR's default was 1.36.4-gke.2377000 (past that mark); the setting was kept
-  (owner) and worked: the temporary default pool was created and removed inside the cluster's 8-minute create.
+  and worked: the temporary default pool was created and removed inside the cluster's 8-minute create.
 - **Workload Identity without a mounted token.** The Pods mount no ServiceAccount token (`automountServiceAccountToken:
   false`); the GKE metadata server answered the init container without one (confirmed in the first run: 1.4 GB copied
   in 46 s).
@@ -155,7 +155,7 @@ excluded. The budget e-mails lag by about a day.
 
 ## Offline checks
 
-None of these needs a Google Cloud account; they were run before the first apply (November 2026).
+None of these needs a Google Cloud account; they were run before the first apply.
 
 | Check | Command | Result |
 |---|---|---|
@@ -194,27 +194,27 @@ None of these needs a Google Cloud account; they were run before the first apply
 - [ ] A free afternoon: the run takes about 2–3 hours, the teardown 20 minutes. Set a phone alarm for **3 hours after
   the apply** (step 8): budget e-mails lag by about a day and the first alert comes late, so the alarm is the real stop.
 
-Who does what: **you** = the account owner in the browser or the terminal; **agent** = commands run from this
-repository on your go. Times are estimates; the first run's are in brackets.
+Who does what: **you** = by hand, in the browser or the terminal; **make** = commands run from this repository,
+started when you are ready. Times are estimates; the first run's are in brackets.
 
 | # | Who | Step | Command or place | Time | Cost |
 |---:|---|---|---|---|---|
 | 1 | you | Register the Free Trial; note the billing account's **currency** | console.cloud.google.com | 10 min | $0 |
 | 2 | you | **Budget first**: Billing → Budgets & alerts → create; all projects, all services; about 10 USD **in the billing account's currency** (this run: 250,000 VND, about $9.7 at the rate implied by the bill); thresholds 25 / 50 / 90 / 100 %, all on actual spend; in the **Savings** group (Savings programs, Other savings; all ticked by default) untick every box so the alert follows the gross cost | console, see [the details](#steps-17-in-detail) | 5 min | $0 |
 | 3 | you | A project only for this test, **created in the console** (the gcloud login of step 4 comes after it), linked to the billing account | console: project picker → New project; check the link under Billing → My projects | 5 min | $0 |
-| 4 | you | Own gcloud configuration and logins, in a **separate terminal** (never with `!` inside Claude Code: the output contains your e-mail) | the five commands in [the details](#steps-17-in-detail) | 5 min | $0 |
+| 4 | you | Own gcloud configuration and logins, in a **separate terminal** (never in a shared or recorded session: the output contains your e-mail) | the five commands in [the details](#steps-17-in-detail) | 5 min | $0 |
 | 5 | you | Enable the 9 APIs; `services list --enabled` then shows about 41 APIs (defaults and dependencies), not 9 | the two commands in [the details](#steps-17-in-detail) | 3 min | $0 |
 | 6 | you | **Read the quotas** (a measurement, not an assumption); stop below 8 CPUs, 100 GB SSD or 3 addresses | the two commands in [the details](#steps-17-in-detail) | 2 min | $0 |
 | 7 | you | `terraform.tfvars` from the example, mode 600: project ID, billing account, `admin_cidrs = ["<your IP>/32"]`, budget in the billing account's currency, `ci_token_creator` (your Google account's e-mail, for the Jenkins GKE stage); **you type the values yourself in an editor** (no `echo`, no heredoc, never pasted) | `cd deploy/terraform && cp terraform.tfvars.example terraform.tfvars && chmod 600 terraform.tfvars` | 3 min | $0 |
-| 8 | agent | Preflight, init, plan (review the resource count: 22 to add since the CI identity was added; 17 in the first run), apply; the budget is created first (the cluster depends on it, so a failing budget stops the apply before any node exists) | first `curl -4` check of your IP (see [Your IP changed](#your-ip-changed)); `gcloud container get-server-config --configuration=milk10k --project="$GKE_PROJECT" --zone us-central1-a --format="value(channels)"` (the version question above); `make gke-preflight tf-init tf-plan`, then `make tf-apply`; **set the phone alarm for 3 hours later** | 10–15 min (first run: apply 9 min 48 s) | from here on about $0.29/h |
-| 9 | agent | Cluster access; second plan must show no changes | `make gke-credentials` (`kubectl --context milk10k-gke get nodes`), `make tf-plan` → "No changes"; by hand: `export CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k` first | 3 min | |
-| 10 | agent | Image to the registry (afterwards the local tag with the registry path is removed again; `milk10k-api:<tag>` stays. Until 2026-12-03 it stayed behind: one from the first run was found and removed) | `make gke-registry-login gke-push TAG=<tag>` | 5–15 min (upload speed; first run 25 s) | |
-| 11 | agent | Model package to the private bucket | `make gke-model-upload` | 5–20 min (1.4 GB upload; first run 30 s) | |
-| 12 | agent | Prometheus + Grafana | `make gke-monitoring` | 5 min (first run 3 min 30 s) | |
-| 13 | agent | API, 3 replicas; each Pod logs its sha256 check | `make gke-deploy TAG=<tag>` | 5–10 min (first run 108 s) | |
-| 14 | agent | Smoke test and sample-lesion parity through a port-forward | `make gke-test` | 2 min (first run 22 s) | |
-| 15 | agent | Outside the cluster: load balancer for your IP only, `curl /health`; no Ingress NGINX; then remove the load balancer | in **your own terminal** (your IP never reaches the agent; the recipe does not echo it): `make gke-expose CIDR="$(curl -4 -s https://ifconfig.me)/32"` (the first `/health` may time out while the load balancer warms up: the script retries for 3 minutes), `kubectl --context milk10k-gke get pods -A -l app.kubernetes.io/name=ingress-nginx` (empty); then the agent runs `make gke-unexpose` | 5 min | +$0.025/h |
-| 16 | agent + you | Grafana and Prometheus by port-forward; you take the screenshots | `kubectl --context milk10k-gke -n monitoring port-forward --address 127.0.0.1 svc/kps-grafana 13000:80` (user admin, password in `k8s/secrets/grafana-admin-password`), Prometheus on 19090 as in `k8s/` | 20 min | |
+| 8 | make | Preflight, init, plan (review the resource count: 22 to add since the CI identity was added; 17 in the first run), apply; the budget is created first (the cluster depends on it, so a failing budget stops the apply before any node exists) | first `curl -4` check of your IP (see [Your IP changed](#your-ip-changed)); `gcloud container get-server-config --configuration=milk10k --project="$GKE_PROJECT" --zone us-central1-a --format="value(channels)"` (the version question above); `make gke-preflight tf-init tf-plan`, then `make tf-apply`; **set the phone alarm for 3 hours later** | 10–15 min (first run: apply 9 min 48 s) | from here on about $0.29/h |
+| 9 | make | Cluster access; second plan must show no changes | `make gke-credentials` (`kubectl --context milk10k-gke get nodes`), `make tf-plan` → "No changes"; by hand: `export CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k` first | 3 min | |
+| 10 | make | Image to the registry (afterwards the local tag with the registry path is removed again; `milk10k-api:<tag>` stays. Earlier versions of the script left it behind: one from the first run was found and removed) | `make gke-registry-login gke-push TAG=<tag>` | 5–15 min (upload speed; first run 25 s) | |
+| 11 | make | Model package to the private bucket | `make gke-model-upload` | 5–20 min (1.4 GB upload; first run 30 s) | |
+| 12 | make | Prometheus + Grafana | `make gke-monitoring` | 5 min (first run 3 min 30 s) | |
+| 13 | make | API, 3 replicas; each Pod logs its sha256 check | `make gke-deploy TAG=<tag>` | 5–10 min (first run 108 s) | |
+| 14 | make | Smoke test and sample-lesion parity through a port-forward | `make gke-test` | 2 min (first run 22 s) | |
+| 15 | make | Outside the cluster: load balancer for your IP only, `curl /health`; no Ingress NGINX; then remove the load balancer | in **your own terminal** (the recipe does not echo your IP): `make gke-expose CIDR="$(curl -4 -s https://ifconfig.me)/32"` (the first `/health` may time out while the load balancer warms up: the script retries for 3 minutes), `kubectl --context milk10k-gke get pods -A -l app.kubernetes.io/name=ingress-nginx` (empty); then `make gke-unexpose` | 5 min | +$0.025/h |
+| 16 | make + you | Grafana and Prometheus by port-forward; you take the screenshots | `kubectl --context milk10k-gke -n monitoring port-forward --address 127.0.0.1 svc/kps-grafana 13000:80` (user admin, password in `k8s/secrets/grafana-admin-password`), Prometheus on 19090 as in `k8s/` | 20 min | |
 | 17 | you | **Teardown** (next section); `terraform destroy` asks for `yes`, so it runs in your terminal | `make gke-down` | 15–20 min | stops the cost |
 | 18 | you | **Delete the project** and check | `gcloud projects delete "$GKE_PROJECT" --configuration=milk10k` | 2 min | $0 |
 
@@ -243,8 +243,8 @@ Project picker → New project: name `milk10k-gke`, ID `milk10k-gke-<4 random di
 and hyphens; it cannot be changed later), no organization. Then check Billing → My projects: the project must be linked
 to the billing account (a link, not an upgrade).
 
-**4. Configuration and logins**, in a **separate terminal** (never with `!` inside Claude Code: the output contains your
-e-mail):
+**4. Configuration and logins**, in a **separate terminal** (never in a shared or recorded session: the output contains
+your e-mail):
 
 ```bash
 gcloud config configurations create milk10k --no-activate
@@ -270,14 +270,14 @@ The list shows about 41 APIs: the nine plus the defaults of a new project and th
 (`gke-apis.png`, not taken in the first run) must be filtered to the relevant names.
 
 **6. Quotas** (a measurement: read them, do not assume them). Stop below 8 CPUs, 100 GB SSD or 3 addresses; upgrading the
-account is then the owner's decision, not a step of this guide.
+account is then your decision, not a step of this guide.
 
 ```bash
 gcloud compute regions describe us-central1 --configuration=milk10k --project=<project id> --format="table(quotas.metric,quotas.limit,quotas.usage)" --flatten=quotas | grep -E "^(METRIC|CPUS|SSD_TOTAL_GB|IN_USE_ADDRESSES) "
 gcloud compute project-info describe --configuration=milk10k --project=<project id> --format="table(quotas.metric,quotas.limit,quotas.usage)" --flatten=quotas | grep -E "^(METRIC|CPUS_ALL_REGIONS) "
 ```
 
-Values read in this run (the account's own, 2026-11-29, usage 0 everywhere):
+Values read in this run (the account's own, usage 0 everywhere):
 
 | Metric | Limit | The plan needs |
 |---|---:|---:|
@@ -308,7 +308,7 @@ restart) makes `kubectl` and Helm time out.
   cluster), the local clean-up and the leftover check. A load balancer made by a Kubernetes Service is then not removed
   by Terraform: the check lists it; delete it with `gcloud compute forwarding-rules delete <name> --region=us-central1 --configuration=milk10k --project=<project id>`, or delete the project.
 
-### First run (2026-11-30): measured
+### First run: measured
 
 The guide was followed once from step 8 to step 18 on a Free Trial project (billing in VND). All times are wall
 clock from this laptop; the cost comes from the billing report the next day.
@@ -347,7 +347,7 @@ count as IPs too: the Prometheus target page and Grafana's instance selector sho
 | File in `docs/images/` | What it shows | Step | First run |
 |---|---|---:|---|
 | `gke-apis.png` | `gcloud services list --enabled --configuration=milk10k --project="$GKE_PROJECT"`, **filtered** to the relevant names (the full list has about 41 lines): container, artifactregistry, storage, compute, iam | 5 | not taken |
-| `gke-budget.png` | The budget's Edit page: amount, thresholds on actual spend, Savings unticked, Cost trend chart with the run's month (no account ID) | next day | taken (2026-12-01) |
+| `gke-budget.png` | The budget's Edit page: amount, thresholds on actual spend, Savings unticked, Cost trend chart with the run's month (no account ID) | next day | taken (the next day) |
 | `gke-terraform-apply.png` | `make tf-apply 2>&1 \| tee <log outside the repo>` at step 8, then `sed -E 's/ \[id=[^]]*\]//' <log> \| grep -E 'Creation complete\|Apply complete'` (the raw output shows the billing account ID and your IP); delete the log afterwards | 8 | taken (from the saved apply log, filtered) |
 | `gke-plan-no-changes.png` | `make tf-plan 2>&1 \| grep -E 'No changes\|Your infrastructure matches'` | 9 | taken |
 | `gke-nodes.png` | `kubectl --context milk10k-gke get nodes`: 2 Ready | 9 | taken |
@@ -360,22 +360,22 @@ count as IPs too: the Prometheus target page and Grafana's instance selector sho
 | `gke-grafana-api.png` | "MILK10k: API on Kubernetes" with 3 Pods (optional) | 16 | taken |
 | `gke-prom-targets.png` | Prometheus query `sum by (job) (up)` as a table (`api` 3): the target page shows Pod and node IPs (optional) | 16 | taken |
 | `gke-teardown.png` | `scripts/gke.sh leftovers 2>&1 \| sed "s/$GKE_PROJECT/<project>/g"` right after `make gke-down`: every count 0 | 17 | taken |
-| `gke-cost.png` | Billing → Reports, grouped by SKU, Savings "None", the day after the run (no account ID, e-mail or project ID) | next day | taken (2026-12-01) |
+| `gke-cost.png` | Billing → Reports, grouped by SKU, Savings "None", the day after the run (no account ID, e-mail or project ID) | next day | taken (the next day) |
 | `gke-project-deleted.png` | `gcloud projects describe "$GKE_PROJECT" --configuration=milk10k --format="value(lifecycleState)"`: DELETE_REQUESTED | 18 | taken |
 
-### Evidence for the grading row "Use the cloud"
+### Evidence
 
 | Claim | Evidence |
 |---|---|
 | GKE cluster provisioned with Terraform | `terraform/`, `gke-terraform-apply.png`, `gke-plan-no-changes.png`, `gke-nodes.png` |
 | API with 3 replicas on GKE (the same chart) | `k8s/values-gke.yaml`, `gke-pods.png`, `gke-verify-model.png` |
 | Prometheus + Grafana via Helm on GKE | `k8s/monitoring/values-kps-gke.yaml`, `gke-grafana-nodes.png`, `gke-grafana-pods.png` |
-| Image in Artifact Registry, model in Cloud Storage with Workload Identity (no key file) | `gke-verify-model.png`, `gke-pods.png`, `terraform/main.tf`; the push and the bucket upload in [First run](#first-run-2026-11-30-measured) (no image-list screenshot: the registry was destroyed before it was taken) |
+| Image in Artifact Registry, model in Cloud Storage with Workload Identity (no key file) | `gke-verify-model.png`, `gke-pods.png`, `terraform/main.tf`; the push and the bucket upload in [First run](#first-run-measured) (no image-list screenshot: the registry was destroyed before it was taken) |
 | Reachable from outside, restricted, no Ingress NGINX | `gke-loadbalancer.png` |
 | Jenkins deploys to GKE behind an approval, with a 1-hour token and no key | `ci/jenkins/`, `Jenkinsfile` (stage `GKE deploy`), `terraform/ci.tf`, `gke-ci-approval.png`, `gke-ci-stages.png`, `gke-ci-console.png`, `gke-ci-pods.png`, `gke-ci-image.png` |
 | Cost controlled and torn down | budget code (`terraform/budget.tf`), `gke-budget.png`, `gke-cost.png` (37,937 VND gross, about $1.47; 0 after credits), `gke-teardown.png`, `gke-project-deleted.png` |
 
-## Second session: Jenkins deploys to GKE behind an approval (5–6 December)
+## Second session: Jenkins deploys to GKE behind an approval
 
 The pipeline's opt-in stage `GKE deploy` (Jenkinsfile, [`ci/README.md`](../ci/README.md)) pushes the build's image
 to Artifact Registry and upgrades the chart on GKE, but only in a build started with **`DEPLOY_GKE=true`** and only
@@ -393,7 +393,7 @@ Polling builds never wait and never touch GKE (the stage is skipped).
   after `gke-ci-static` and restarted after the clean-up. With an empty directory (the normal state) Jenkins starts
   normally: each missing file gives one warning in its log and an empty credential, and the stage stops before its
   prompt.
-- Timing (measured 2026-12-03 in test builds with fake values): the stages before `GKE deploy` took 62.5 s in all
+- Timing (measured in test builds with fake values): the stages before `GKE deploy` took 62.5 s in all
   (new Jenkinsfile, Docker build cached, minikube stopped), and the prompt followed the stage's start by 0.3–0.4 s, so
   the prompt appears about 1 minute after the build starts; a changed image or an empty uv cache makes it later.
   The approval wait holds Jenkins' only executor (at most 15 minutes; then the build is aborted). The whole build
@@ -408,8 +408,8 @@ runs a catch-up build of the new commits (about 1–2 minutes, UNSTABLE with min
 `make ci-down`. A later restart without new commits starts no catch-up build, so no billed time is spent on one.
 
 At most **3 hours from T0**; the stop rules of the first run apply (any failure not explained and fixed in
-20 minutes: teardown; the owner says "stop": teardown). **Fallback:** if impersonation fails and cannot be fixed in
-15 minutes, **you decide** whether to use your own 1-hour token instead, never the agent and never automatically:
+20 minutes: teardown; you say "stop": teardown). **Fallback:** if impersonation fails and cannot be fixed in
+15 minutes, **you decide** whether to use your own 1-hour token instead, never automatically:
 `(umask 077; gcloud auth print-access-token --configuration=milk10k > ci/secrets/gke/token && date -u +%s > ci/secrets/gke/minted_at)`
 at the prompt, then approve (that token can do everything your account can, for an hour).
 
@@ -420,39 +420,39 @@ at the prompt, then approve (that token can do everything your account can, for 
 | 3 | you | The 9 APIs (with `iamcredentials.googleapis.com`) | step 5 | |
 | 4 | you | Read the quotas again (stop below 8 CPUs, 100 GB SSD, 3 addresses) | step 6 | stop rule |
 | 5 | you | `terraform.tfvars` with the new project ID, billing account, `admin_cidrs`, budget, `ci_token_creator` | step 7 | |
-| 6 | agent | `curl -4` IP check by eye; `make gke-preflight tf-init tf-plan`: **22 to add** | | **you approve the plan** |
-| 7 | agent | **T0 = the moment `make tf-apply` starts** (write it down); phone alarm for T0 + 3 h | | |
-| 8 | agent | `make gke-credentials`, `make gke-registry-login gke-push TAG=<tag>`, `make gke-model-upload`, `make gke-deploy TAG=<tag>` (the first, manual release; the monitoring stack is skipped to save time) | | 3/3 Ready |
-| 9 | agent | `make gke-ci-rbac`: Role and RoleBinding for the CI service account, 14 can-i checks | | all as expected |
-| 10 | agent | `make gke-ci-static`, then `make ci-up` (Jenkins reads the static values) | | |
+| 6 | make | `curl -4` IP check by eye; `make gke-preflight tf-init tf-plan`: **22 to add** | | **you approve the plan** |
+| 7 | make | **T0 = the moment `make tf-apply` starts** (write it down); phone alarm for T0 + 3 h | | |
+| 8 | make | `make gke-credentials`, `make gke-registry-login gke-push TAG=<tag>`, `make gke-model-upload`, `make gke-deploy TAG=<tag>` (the first, manual release; the monitoring stack is skipped to save time) | | 3/3 Ready |
+| 9 | make | `make gke-ci-rbac`: Role and RoleBinding for the CI service account, 14 can-i checks | | all as expected |
+| 10 | make | `make gke-ci-static`, then `make ci-up` (Jenkins reads the static values) | | |
 | 11 | you | `make gke-ci-token`, then `make gke-ci-preflight TAG=<tag>`: with the **real** token, pods in `milk10k` readable, `kube-system` forbidden, a test tag `preflight-<UTC>` pushed (retries up to 5 minutes while IAM propagates) | your terminal | preflight passed |
 | 12 | you | Jenkins → `milk10k` → **Build with Parameters**, tick `DEPLOY_GKE`; **watch the build's Stage View** (Pipeline Overview) from the start: the stage `GKE deploy` asks "Deploy milk10k-api:<build>-<sha7> to GKE?" about **1 minute** after the build starts (72 s in the second session). There is **no popup**: the stage only shows a small blue **pause icon**; click it (or open the build's console) to see the prompt (screenshot) | http://127.0.0.1:8081 | |
 | 13 | you | Right away: `make gke-ci-token`, then click **Deploy to GKE**. The prompt waits **15 minutes**; missing them aborts the build (ABORTED, nothing pushed): start a new build. The token must also be at most 10 minutes old when you click | | |
 | 14 | pipeline | token check, push `<build>-<sha7>`, `helm upgrade --rollback-on-failure`, rollout status, smoke + parity on a GKE Pod (screenshots) | | stage green |
-| 15 | agent | `make gke-ci-token-clean` (the token) | | |
-| 16 | agent | `make ci-down`, `make gke-ci-token-clean ALL=1`, `make ci-up` (Jenkins with the empty directory: the static values leave its memory), or leave Jenkins stopped | | `ls -A ci/secrets/gke` empty |
-| 17 | you + agent | `make gke-down` (you type `yes`): releases, `terraform destroy`, leftover check | | every count 0 |
+| 15 | make | `make gke-ci-token-clean` (the token) | | |
+| 16 | make | `make ci-down`, `make gke-ci-token-clean ALL=1`, `make ci-up` (Jenkins with the empty directory: the static values leave its memory), or leave Jenkins stopped | | `ls -A ci/secrets/gke` empty |
+| 17 | you + make | `make gke-down` (you type `yes`): releases, `terraform destroy`, leftover check | | every count 0 |
 | 18 | you | Delete the project; check `DELETE_REQUESTED` | step 18 above | |
 | 19 | you | Local clean-up as after the first run: `terraform.tfstate*`, `~/.kube/gke_gcloud_auth_plugin_cache`, `gcloud auth application-default revoke`, the test account's login, `gcloud config configurations delete milk10k` | [Teardown](#teardown) item 6 | |
 
-**Second session (2026-12-03): measured.** T0 = 07:07:45 UTC (start of the apply).
+**Second session: measured.** T0 = 07:07:45 UTC (start of the apply).
 
 | What | Result |
 |---|---|
 | Pre-T0 Jenkins | catch-up build #21 on the pushed commit, 66.3 s, UNSTABLE (stage `GKE deploy` skipped); Jenkins stopped again |
 | Plan, apply | 22 to add, 0 change, 0 destroy; apply 10 min 39 s (cluster 8 min 29 s, node pool 1 min 38 s, the four CI resources 6–17 s each) |
-| Manual first release | push 52 s; model upload 487 s (2.8 MiB/s: this network was slower than on 30 Nov); `make gke-deploy` 112 s to 3/3 Ready, three "sha256 check passed: 18 files" |
+| Manual first release | push 52 s; model upload 487 s (2.8 MiB/s: this network was slower than in the first run); `make gke-deploy` 112 s to 3/3 Ready, three "sha256 check passed: 18 files" |
 | `make gke-ci-rbac` | Role and RoleBinding applied; 12 of 14 checks as planned. Two checks of the script were wrong, not the rights: `can-i create pods/portforward` reads as "a pod named portforward" (rechecked with `--subresource=portforward`: yes; `--subresource=log`: yes; `--subresource=exec`: no), and the ServiceMonitor check said no because this cluster had no monitoring CRD (skipped on purpose). Fixed afterwards (offline): subresources are checked with `--subresource`, and the ServiceMonitor check is skipped with "skipped: no ServiceMonitor CRD" when the CRD is missing; the last line gives the counts; not rerun against a cluster, covered by offline tests with a kubectl stand-in that parses like the real one |
 | `make gke-ci-token` | token written, identity checked (tokeninfo named the CI service account) |
 | `make gke-ci-preflight` | passed with the real token: pods in `milk10k` readable, `kube-system` Forbidden, test tag pushed; **0 retries** (IAM had about 29 minutes since the apply) |
 | Build #22, `DEPLOY_GKE=true` | started 07:50:46, prompt 07:51:58 (72 s); approved 08:05:10 (13 min 12 s later, close to the 15-minute limit: the prompt is only a small pause icon); token check ok (about 59 min left); push of `22-881d700` 40.4 s; `helm upgrade` and rollout 4 min 36 s (three Pods replaced one at a time, each copying the model again); smoke 4/4 and parity max abs diff 2.55e-04 on a GKE Pod in 26.4 s; clean-up ran; build UNSTABLE (the Kubernetes stage, minikube stopped) with `GKE deploy` green; whole build 20 min 9 s |
-| Console of build #22 | none of the values was printed: project, control-plane endpoint, registry path, bucket, CI e-mail, owner e-mail and token 0 times each (counted with the real values; the one IPv4-looking string was a package version). Jenkins' own `****` masking was therefore **not measured**. `gke_ci.sh`'s mask printed the project as `<project>` in one Pod line |
+| Console of build #22 | none of the values was printed: project, control-plane endpoint, registry path, bucket, CI e-mail, the operator's e-mail and token 0 times each (counted with the real values; the one IPv4-looking string was a package version). Jenkins' own `****` masking was therefore **not measured**. `gke_ci.sh`'s mask printed the project as `<project>` in one Pod line |
 | Cluster afterwards | 3/3 Pods on `milk10k-api:22-881d700`, Helm revision 2 ("Upgrade complete") from Jenkins; the control plane accepted Jenkins' traffic (same public IP as the laptop) and the push through the host's Docker daemon worked |
 | Build #23, `DEPLOY_GKE=true` | prompt after about 1 minute (08:34:53) then "Rejected by admin" (Abort): ABORTED, nothing pushed or deployed, clean-up ran |
 | Model bucket before the teardown | 19 objects (manifest + 18 files), measured at 08:59:40Z by listing the bucket, before `make gke-down` and the project deletion |
-| Teardown | `make gke-ci-token-clean`; IP checked; `make gke-down` (owner typed yes): `ci-token-clean --all`, release uninstalled ("kps: release: not found": expected, the monitoring stack was skipped), **22 destroyed**, kube context, cluster and user entries and the Docker helper removed, leftover check 0 for all 10 lists; project deleted by the owner: `DELETE_REQUESTED` at 09:13Z, about **T0 + 2 h 06 min** (billed time; the real cost comes from the bill) |
+| Teardown | `make gke-ci-token-clean`; IP checked; `make gke-down` (yes typed by hand): `ci-token-clean --all`, release uninstalled ("kps: release: not found": expected, the monitoring stack was skipped), **22 destroyed**, kube context, cluster and user entries and the Docker helper removed, leftover check 0 for all 10 lists; project deleted by hand: `DELETE_REQUESTED` at 09:13Z, about **T0 + 2 h 06 min** (billed time; the real cost comes from the bill) |
 | Jenkins after the teardown | restarted with the empty `ci/secrets/gke` (8 missing-file warnings in its log, credentials empty); build #24 with `DEPLOY_GKE=true` stopped at `check-static` ("static values empty") before any prompt: FAILURE, as designed; Jenkins stopped again |
-| Local clean-up | Terraform state, plan and `terraform.tfvars` removed; auth plugin cache removed; two local image tags with a registry path removed (one left from 30 Nov: `make gke-push` tags the local image and does not untag it); Docker config backup removed; owner revoked the test account and the Application Default Credentials and deleted the configuration `milk10k` |
+| Local clean-up | Terraform state, plan and `terraform.tfvars` removed; auth plugin cache removed; two local image tags with a registry path removed (one left from the first run: `make gke-push` tags the local image and does not untag it); Docker config backup removed; the test account and the Application Default Credentials revoked and the configuration `milk10k` deleted by hand |
 
 **Screenshots of the second session** (`PS1='$ '` and `export CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k GKE_PROJECT=…` in
 the terminal first; none may show a project ID, e-mail, IP or registry path):
@@ -477,7 +477,7 @@ the terminal first; none may show a project ID, e-mail, IP or registry path):
 4. Cleans the local machine and runs the leftover check. The kube context `milk10k-gke` is removed together with the
    cluster and user entries it names (read from the context, kept if another context still uses them); the Docker
    credential helper line for the registry host that `gcloud auth configure-docker` wrote is removed by parsing and
-   rewriting `config.json` as JSON, after a copy of the original in `~/.local/state/milk10k/` (owner-only). If the cluster
+   rewriting `config.json` as JSON, after a copy of the original in `~/.local/state/milk10k/` (readable only by you). If the cluster
    cannot be reached (for example your IP changed), step 1 is skipped after a 30-second check, and the script says so;
    steps 3 and 4 still run, and a failed destroy is reported at the end, after the leftover check.
 

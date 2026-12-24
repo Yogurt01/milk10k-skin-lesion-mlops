@@ -1,4 +1,4 @@
-"""Tracing with OpenTelemetry (P1-OBS-06, P1-OBS-07): OTLP over HTTP to Jaeger, FastAPI auto-instrumentation and
+"""Tracing with OpenTelemetry: OTLP over HTTP to Jaeger, FastAPI auto-instrumentation and
 manual spans for the stages of `/predict`.
 
 - **On/off:** on when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (e.g. `http://jaeger:4318`; `/v1/traces` is appended),
