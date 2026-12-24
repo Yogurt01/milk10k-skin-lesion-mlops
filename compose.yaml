@@ -126,7 +126,7 @@ services:
     deploy:
       resources:
         limits:
-          # 64 MiB of temp tmpfs + nginx's own memory (measured: see README, memory budget)
+          # 64 MiB of temp tmpfs + nginx's own memory (measured: see docs/memory-budget.md)
           memory: ${NGINX_MEMORY_LIMIT:-128m}
     memswap_limit: ${NGINX_MEMORY_LIMIT:-128m}
 

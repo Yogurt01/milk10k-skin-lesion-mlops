@@ -8,7 +8,7 @@ Common problems with the [Compose stack](compose-stack.md) on Ubuntu. Jenkins ha
 
 | Problem | Check | What to look for |
 |---|---|---|
-| `make up` fails with "port is already allocated" | `ss -tlnp` | Something else listens on 127.0.0.1 port 8000, 9090, 3000 or 16686 (8081 for Jenkins). Processes of other users, such as `docker-proxy`, are only named with `sudo` |
+| `make up` fails with "port is already allocated" | `ss -tlnp` | Something else listens on 127.0.0.1 port 8000, 9090, 3000 or 16686 (8081 for Jenkins; 8080 for nginx in the Compose profiles `proxy` and `lb`). Processes of other users, such as `docker-proxy`, are only named with `sudo` |
 | `permission denied` on `/var/run/docker.sock` | `id -nG` | `docker` is missing: see [Docker without sudo](install-ubuntu.md#docker-without-sudo), then log in again |
 | A container restarts or is unhealthy | `docker compose ps`, then `docker compose logs api` | The API waits for its model package; `/ready` explains a failed load |
 | The Docker daemon misbehaves | `journalctl -u docker --since '-10 min' --no-pager` | Errors from `dockerd` (readable for members of the `adm` group or with `sudo`) |
