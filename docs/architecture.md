@@ -22,9 +22,11 @@ An optional nginx reverse proxy (official image) runs in two Compose profiles ne
 on `/predict`) and an HTTP cache for `GET /openapi.json` only; the default stack is unchanged. The diagrams are derived
 from the code and are updated whenever a part is added.
 
-Styling in every diagram:
+Styling in the component and Kubernetes diagrams (sections 1 and 6):
 - **Solid** box or arrow: implemented.
 - **Dashed**: planned.
+
+Everything in the sequence diagrams of sections 2 to 4 is implemented; there a dashed arrow is a reply.
 
 ## 1. Components
 
@@ -147,84 +149,35 @@ before the body of the `predict` handler. `predict` is an `async def` that waits
 threadpool, so at most `MAX_CONCURRENT_PREDICTIONS` threads do inference. `/health`, `/ready` and
 `get_predictor` are `async def` and never wait for the threadpool.
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant C as Client
-    participant U as uvicorn / FastAPI
-    participant G as get_predictor
-    participant Q as PredictionLimiter
-    participant R as read_limited
-    participant M as metadata_errors
-    participant P as Predictor
-    participant T as to_response
-    participant L as model-loader thread
-    participant J as Jaeger (OTLP)
+[![Sequence diagram: steps 1 to 31 of a POST /predict request, between Client, uvicorn / FastAPI, get_predictor, PredictionLimiter, read_limited, metadata_errors, Predictor, to_response, the model-loader thread and Jaeger (OTLP)](diagrams/predict-request-path.svg)](images/predict-request-path.png)
 
-    Note over U,L: Startup: the lifespan hook calls ModelState.start() and returns at once
-    U->>L: start background load
-    L->>L: verify_package: size and sha256 of every manifest file
-    L->>L: create 15 ONNX Runtime CPU sessions
-    alt load succeeds
-        L-->>U: predictor set, then status ready (OpenAPI schema rebuilt with the vocabulary)
-    else load fails
-        L-->>U: status failed, error with absolute paths redacted (full detail in the server log)
-    end
+Details not shown in the diagram:
 
-    C->>U: POST /predict (multipart form)
-    Note over C,U: Optional, through nginx (profiles proxy and lb, 127.0.0.1:8080): 413 above 21 MiB and 429 above 10 requests/s come from nginx itself. nginx reads the whole body first, and closes the API connection when its client leaves
-    U->>U: OpenTelemetry server span starts (only when tracing is on)
-    U->>U: request_context middleware: request id from X-Request-ID or generated
-    opt Content-Length above 2 x MAX_UPLOAD_MB + 1 MB
-        U-->>C: 413 from the limit_request_size middleware
-    end
-    U->>U: parse the multipart body
-    opt body is not parseable multipart
-        U-->>C: 400
-    end
-    U->>G: resolve the dependency
-    alt model loading
-        G-->>C: 503 with Retry-After
-    else model failed to load
-        G-->>C: 503 with the redacted load error
-    else model ready
-        G-->>U: Predictor
-    end
-    U->>U: validate fields: derm_image, sex, fitzpatrick_type required, age_approx 0-120
-    opt field missing or invalid
-        U-->>C: 422
-    end
-    U->>Q: wait for a slot in the event loop (span queue_wait)
-    alt MAX_CONCURRENT_PREDICTIONS running and MAX_QUEUED_PREDICTIONS waiting
-        Q-->>C: 503 with Retry-After 1 (busy, /ready stays 200, busy counter +1)
-    else slot free, or one frees up while queued
-        Q-->>U: slot held until the prediction finishes
-    end
-    opt the client disconnected while queued (a listener saw http.disconnect)
-        Note over U,Q: slot released at once, no prediction: status 499 only in the access log and /metrics (nobody receives it)
-    end
-    Note over U,T: From here the work runs in a threadpool thread (span context carried over)
-    U->>R: derm_image, then clinical_image if sent (span validate_input, with the next step)
-    opt an image above MAX_UPLOAD_MB
-        R-->>C: 413
-    end
-    U->>M: sex, anatomical_site_general, fitzpatrick_type
-    opt value outside the package vocabulary (tabular_encoding.json)
-        M-->>C: 422
-    end
-    U->>P: predict(images, metadata), omitted age or site encoded as missing
-    P->>P: spans decode, preprocess, inference (one ensemble_member span per session), stage-duration metrics
-    opt dermoscopic image missing or not decodable, or either image above OPENCV_IO_MAX_IMAGE_PIXELS
-        P-->>C: 422 (InvalidInput)
-    end
-    P-->>U: Prediction
-    U->>T: Prediction and metadata_missing (span assemble_response)
-    T-->>C: 200 JSON, always with the disclaimer
-    U-)J: finished spans, batched in a background thread (a down Jaeger costs a log line, never the request)
-    Note over C,L: Every response carries X-Request-ID and one access log line (id, path, status, latency, size)
-    Note over C,L: Every response is counted in milk10k_http_requests_total and the latency histogram (route template)
-    Note over C,L: Any other exception: 500 with a generic message (traceback and request id only in the server log)
-```
+- At startup the lifespan hook calls `ModelState.start()`. `verify_package` checks the size and sha256 of every file
+  listed in the manifest.
+- After a successful load the OpenAPI schema is rebuilt with the package vocabulary. After a failed load the error has
+  its absolute paths redacted; the full detail is only in the server log.
+- nginx listens on 127.0.0.1:8080 and answers its 413 and 429 itself. It reads the whole request body first, and closes
+  the API connection when its own client leaves.
+- The request id comes from the `request_context` middleware; the 413 in step 9 comes from the `limit_request_size`
+  middleware.
+- `derm_image`, `sex` and `fitzpatrick_type` are required; `age_approx` must be 0-120.
+- The wait for a slot runs in the event loop. "Full" means `MAX_CONCURRENT_PREDICTIONS` predictions running and
+  `MAX_QUEUED_PREDICTIONS` waiting. A busy 503 adds 1 to the busy counter, and `/ready` stays 200. A queued request
+  also gets a slot when one frees up while it waits.
+- A listener for `http.disconnect` notices a client that leaves while queued. Its slot is released at once and no
+  prediction runs; nobody receives the 499.
+- `clinical_image` is read only when it was sent. Steps 21 and 23 run in one span, `validate_input`. "site" is
+  `anatomical_site_general`; the vocabulary is the package's `tabular_encoding.json`.
+- An omitted age or site is encoded as missing (step 25). Step 26 records one `ensemble_member` span per ONNX Runtime
+  session and the stage-duration metrics.
+- The 422 in step 27 covers a dermoscopic image that is missing or not decodable, and either image above
+  `OPENCV_IO_MAX_IMAGE_PIXELS`.
+- `to_response` also receives `metadata_missing` (step 29). The 200 response always carries the disclaimer.
+- Finished spans are batched in a background thread; a down Jaeger costs a log line, never the request (step 31).
+- The access log line holds the request id, path, status, latency and size. Every response is counted in
+  `milk10k_http_requests_total` and in the latency histogram, by route template. Any other exception gets a 500 with a
+  generic message; the traceback and request id are only in the server log.
 
 `GET /health` always returns 200. `GET /ready` returns 503 while loading or after a failed load, and 200 when ready,
 also under overload. `GET /metrics` returns the Prometheus text format. All three are `async def`, so they answer while
@@ -234,30 +187,7 @@ same path runs unchanged; the Docker healthcheck polls `/ready` on the container
 
 ## 3. CI/CD and deployment flow
 
-```mermaid
-flowchart LR
-    push["git push to main on GitHub"] --> poll["Jenkins pollSCM H/5<br/>main only, no PR builds"]
-    poll --> setup["Setup: make setup<br/>serving venv with uv, CPython 3.12"]
-    setup --> tests["Unit tests: make test-report<br/>JUnit, coverage >= 90 %"]
-    setup --> lint["Lint: make lint"]
-    setup --> hyg["Hygiene: make hygiene<br/>no data, weights or secrets in git"]
-    tests --> tfcheck["Terraform: fmt -check, init with the committed lock file,<br/>validate, tflint; no plan, no credential<br/>red on a finding, UNSTABLE if the tools cannot run"]
-    lint --> tfcheck
-    hyg --> tfcheck
-    tfcheck --> build["Build: docker build<br/>milk10k-api:build-sha7, no registry"]
-    build --> deploy["Deploy: fetch_model.sh --check, compose up --wait<br/>attach to milk10k_default, wait for /ready"]
-    deploy --> smoke["Smoke: make smoke"]
-    smoke --> parity["Parity: make sample from the read-only dataset<br/>make test-container, 6 lesions, tolerance 0.002"]
-    parity --> k8s["Kubernetes: namespaced ServiceAccount, attach to the cluster network<br/>image into the minikube node, helm upgrade --rollback-on-failure, 1 replica<br/>smoke + parity on the new Pod; UNSTABLE if the cluster is stopped"]
-    k8s --> gkedeploy["GKE deploy, only with DEPLOY_GKE=true (polling builds skip it):<br/>static values present, then approval by admin (15 min, else ABORTED)<br/>1-hour token of the CI service account, minted at the prompt, at most 10 min old<br/>push build-sha7 to Artifact Registry, helm upgrade --rollback-on-failure, rollout status<br/>smoke + parity on a GKE Pod; clean-up in post"]
-    gkedeploy --> post["post always: detach networks, delete sample images<br/>keep 3 newest image tags, archive reports"]
-    tfapply["By hand, before: make tf-apply, first release,<br/>make gke-ci-rbac, gke-ci-static, ci-up, gke-ci-preflight"] --> gkedeploy
-    gkedeploy --> teardown["By hand, after: gke-ci-token-clean, make gke-down,<br/>delete the project, restart Jenkins with no values"]
-
-    classDef implemented fill:#e6f4ea,stroke:#1e7e34,stroke-width:2px,color:#111111
-    classDef planned fill:#ffffff,stroke:#666666,stroke-width:1px,stroke-dasharray:5 5,color:#111111
-    class push,poll,setup,tests,lint,hyg,tfcheck,build,deploy,smoke,parity,k8s,gkedeploy,post,tfapply,teardown implemented
-```
+[![Sequence diagram: CI/CD steps 1 to 17 and the by-hand steps H1 and H2, between Developer, GitHub, Jenkins, the host Docker and Compose stack, minikube, admin (approval), and GKE and Artifact Registry](diagrams/cicd-flow.svg)](images/cicd-flow.png)
 
 Unit tests, lint and hygiene run as parallel stages, then the Terraform checks; any failure skips every later stage, and the `post`
 block still detaches the network and deletes the sample images. Each stage has its own timeout; one executor, no
@@ -269,23 +199,7 @@ which sizes the replicas and limits, is in [serving_measurements.md](serving_mea
 
 ## 4. CI network and Docker access
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant J as Jenkins container<br/>network milk10k-ci_default
-    participant D as Host Docker daemon<br/>/var/run/docker.sock
-    participant S as Stack network milk10k_default
-    participant A as api:8000<br/>milk10k-api:build-sha7
-    J->>D: docker build -t milk10k-api:build-sha7 serving
-    J->>D: docker compose up -d --no-build --wait<br/>bind mounts resolved on the host:<br/>workspace and model at the same paths
-    D->>S: create network, start the 6 services
-    J->>D: docker network connect milk10k_default (skipped if attached)
-    J->>A: GET /ready until 200 (120 s)
-    J->>A: smoke test: /health, /predict, /metrics
-    J->>A: parity: 6 sample lesions over HTTP
-    Note over J,S: post always, also after a failure
-    J->>D: docker network disconnect milk10k_default
-```
+[![Sequence diagram: steps 1 to 8 between the Jenkins container (network milk10k-ci_default), the host Docker daemon (/var/run/docker.sock), the stack network milk10k_default and api:8000 (milk10k-api:build-sha7)](diagrams/ci-network.svg)](images/ci-network.png)
 
 Jenkins talks to the host's Docker daemon through the mounted socket, which is root-equivalent on the host (a `:ro`
 mount does not change that; tested). JENKINS_HOME is mounted at the same absolute path inside and outside the
