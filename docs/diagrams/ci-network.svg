@@ -34,47 +34,58 @@
 <text x="1023.1" y="620.0" font-size="13" fill="#1e1e1e" text-anchor="middle">milk10k-api:build-sha7</text>
 <g>
 <g>
-<rect x="215.7" y="96.0" width="104.7" height="18" fill="#ffffff"/><text x="218.7" y="109.5" font-size="14" fill="#1e1e1e">docker build -t</text>
-<rect x="160.8" y="114.0" width="214.5" height="18" fill="#ffffff"/><text x="163.8" y="127.5" font-size="14" fill="#1e1e1e">milk10k-api:build-sha7 serving</text>
+<rect x="209.7" y="96.0" width="116.7" height="18" fill="#ffffff"/>
+<text x="218.7" y="109.5" font-size="14" fill="#1e1e1e">docker build -t</text>
+<rect x="154.8" y="114.0" width="226.5" height="18" fill="#ffffff"/>
+<text x="163.8" y="127.5" font-size="14" fill="#1e1e1e">milk10k-api:build-sha7 serving</text>
 <line x1="117.1" y1="138.0" x2="417.1" y2="138.0" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
 <circle cx="117.1" cy="138.0" r="11" fill="#1971c2"/><text x="117.1" y="142.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
 </g></g>
 <g>
 <g>
-<rect x="133.6" y="158.0" width="269.0" height="18" fill="#ffffff"/><text x="136.6" y="171.5" font-size="14" fill="#1e1e1e">docker compose up -d --no-build --wait;</text>
-<rect x="151.1" y="176.0" width="234.0" height="18" fill="#ffffff"/><text x="154.1" y="189.5" font-size="14" fill="#1e1e1e">bind mounts resolved on the host:</text>
-<rect x="130.0" y="194.0" width="276.2" height="18" fill="#ffffff"/><text x="133.0" y="207.5" font-size="14" fill="#1e1e1e">workspace and model at the same paths</text>
+<rect x="127.6" y="158.0" width="281.0" height="18" fill="#ffffff"/>
+<text x="136.6" y="171.5" font-size="14" fill="#1e1e1e">docker compose up -d --no-build --wait;</text>
+<rect x="145.1" y="176.0" width="246.0" height="18" fill="#ffffff"/>
+<text x="154.1" y="189.5" font-size="14" fill="#1e1e1e">bind mounts resolved on the host:</text>
+<rect x="124.0" y="194.0" width="288.2" height="18" fill="#ffffff"/>
+<text x="133.0" y="207.5" font-size="14" fill="#1e1e1e">workspace and model at the same paths</text>
 <line x1="117.1" y1="218.0" x2="417.1" y2="218.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
 <circle cx="117.1" cy="218.0" r="11" fill="#7048e8"/><text x="117.1" y="222.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
 </g></g>
 <g>
 <g>
-<rect x="442.7" y="238.0" width="254.7" height="18" fill="#ffffff"/><text x="445.7" y="251.5" font-size="14" fill="#1e1e1e">create network, start the 6 services</text>
+<rect x="436.7" y="238.0" width="266.7" height="18" fill="#ffffff"/>
+<text x="445.7" y="251.5" font-size="14" fill="#1e1e1e">create network, start the 6 services</text>
 <line x1="419.1" y1="262.0" x2="719.1" y2="262.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
 <circle cx="419.1" cy="262.0" r="11" fill="#7048e8"/><text x="419.1" y="266.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
 </g></g>
 <g>
 <g>
-<rect x="183.1" y="282.0" width="169.9" height="18" fill="#ffffff"/><text x="186.1" y="295.5" font-size="14" fill="#1e1e1e">docker network connect</text>
-<rect x="139.6" y="300.0" width="257.0" height="18" fill="#ffffff"/><text x="142.6" y="313.5" font-size="14" fill="#1e1e1e">milk10k_default (skipped if attached)</text>
+<rect x="177.1" y="282.0" width="181.9" height="18" fill="#ffffff"/>
+<text x="186.1" y="295.5" font-size="14" fill="#1e1e1e">docker network connect</text>
+<rect x="133.6" y="300.0" width="269.0" height="18" fill="#ffffff"/>
+<text x="142.6" y="313.5" font-size="14" fill="#1e1e1e">milk10k_default (skipped if attached)</text>
 <line x1="117.1" y1="324.0" x2="417.1" y2="324.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
 <circle cx="117.1" cy="324.0" r="11" fill="#7048e8"/><text x="117.1" y="328.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4</text>
 </g></g>
 <g>
 <g>
-<rect x="471.1" y="344.0" width="197.9" height="18" fill="#ffffff"/><text x="474.1" y="357.5" font-size="14" fill="#1e1e1e">GET /ready until 200 (120 s)</text>
+<rect x="465.1" y="344.0" width="209.9" height="18" fill="#ffffff"/>
+<text x="474.1" y="357.5" font-size="14" fill="#1e1e1e">GET /ready until 200 (120 s)</text>
 <line x1="117.1" y1="368.0" x2="1021.1" y2="368.0" stroke="#237a3b" stroke-width="1.8" marker-end="url(#ah237a3b)"/>
 <circle cx="117.1" cy="368.0" r="11" fill="#237a3b"/><text x="117.1" y="372.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
 </g></g>
 <g>
 <g>
-<rect x="438.8" y="388.0" width="262.5" height="18" fill="#ffffff"/><text x="441.8" y="401.5" font-size="14" fill="#1e1e1e">smoke test: /health, /predict, /metrics</text>
+<rect x="432.8" y="388.0" width="274.5" height="18" fill="#ffffff"/>
+<text x="441.8" y="401.5" font-size="14" fill="#1e1e1e">smoke test: /health, /predict, /metrics</text>
 <line x1="117.1" y1="412.0" x2="1021.1" y2="412.0" stroke="#237a3b" stroke-width="1.8" marker-end="url(#ah237a3b)"/>
 <circle cx="117.1" cy="412.0" r="11" fill="#237a3b"/><text x="117.1" y="416.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
 </g></g>
 <g>
 <g>
-<rect x="445.5" y="432.0" width="249.2" height="18" fill="#ffffff"/><text x="448.5" y="445.5" font-size="14" fill="#1e1e1e">parity: 6 sample lesions over HTTP</text>
+<rect x="439.5" y="432.0" width="261.2" height="18" fill="#ffffff"/>
+<text x="448.5" y="445.5" font-size="14" fill="#1e1e1e">parity: 6 sample lesions over HTTP</text>
 <line x1="117.1" y1="456.0" x2="1021.1" y2="456.0" stroke="#237a3b" stroke-width="1.8" marker-end="url(#ah237a3b)"/>
 <circle cx="117.1" cy="456.0" r="11" fill="#237a3b"/><text x="117.1" y="460.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
 </g></g>
@@ -83,8 +94,10 @@
 </g>
 <g>
 <g>
-<rect x="172.9" y="518.0" width="190.3" height="18" fill="#ffffff"/><text x="175.9" y="531.5" font-size="14" fill="#1e1e1e">docker network disconnect</text>
-<rect x="210.0" y="536.0" width="116.1" height="18" fill="#ffffff"/><text x="213.0" y="549.5" font-size="14" fill="#1e1e1e">milk10k_default</text>
+<rect x="166.9" y="518.0" width="202.3" height="18" fill="#ffffff"/>
+<text x="175.9" y="531.5" font-size="14" fill="#1e1e1e">docker network disconnect</text>
+<rect x="204.0" y="536.0" width="128.1" height="18" fill="#ffffff"/>
+<text x="213.0" y="549.5" font-size="14" fill="#1e1e1e">milk10k_default</text>
 <line x1="117.1" y1="560.0" x2="417.1" y2="560.0" stroke="#495057" stroke-width="1.8" marker-end="url(#ah495057)"/>
 <circle cx="117.1" cy="560.0" r="11" fill="#495057"/><text x="117.1" y="564.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
 </g></g>

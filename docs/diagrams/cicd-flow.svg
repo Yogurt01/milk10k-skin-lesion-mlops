@@ -1,35 +1,40 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1918 1626" width="1918" height="1626" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" role="img" aria-label="CI/CD and deployment flow">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1918 1641" width="1918" height="1641" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" role="img" aria-label="CI/CD and deployment flow">
 <title>CI/CD and deployment flow</title>
 <defs><marker id="ah0b7285" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#0b7285"/></marker><marker id="ao0b7285" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10" fill="none" stroke="#0b7285" stroke-width="1.6"/></marker><marker id="ah1971c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1971c2"/></marker><marker id="ao1971c2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10" fill="none" stroke="#1971c2" stroke-width="1.6"/></marker><marker id="ah495057" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#495057"/></marker><marker id="ao495057" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10" fill="none" stroke="#495057" stroke-width="1.6"/></marker><marker id="ah7048e8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#7048e8"/></marker><marker id="ao7048e8" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10" fill="none" stroke="#7048e8" stroke-width="1.6"/></marker><marker id="aha61e4d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#a61e4d"/></marker><marker id="aoa61e4d" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10" fill="none" stroke="#a61e4d" stroke-width="1.6"/></marker><marker id="ahc2410c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#c2410c"/></marker><marker id="aoc2410c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10" fill="none" stroke="#c2410c" stroke-width="1.6"/></marker></defs>
 <rect width="100%" height="100%" fill="#ffffff"/>
-<line x1="77.0" y1="66" x2="77.0" y2="1560" stroke="#adb5bd" stroke-width="1.5"/>
-<line x1="371.0" y1="66" x2="371.0" y2="1560" stroke="#adb5bd" stroke-width="1.5"/>
-<line x1="665.0" y1="66" x2="665.0" y2="1560" stroke="#adb5bd" stroke-width="1.5"/>
-<line x1="959.0" y1="66" x2="959.0" y2="1560" stroke="#adb5bd" stroke-width="1.5"/>
-<line x1="1253.0" y1="66" x2="1253.0" y2="1560" stroke="#adb5bd" stroke-width="1.5"/>
-<line x1="1547.0" y1="66" x2="1547.0" y2="1560" stroke="#adb5bd" stroke-width="1.5"/>
-<line x1="1841.0" y1="66" x2="1841.0" y2="1560" stroke="#adb5bd" stroke-width="1.5"/>
-<rect x="641.0" y="270" width="466.2" height="188" fill="none" stroke="#868e96" stroke-width="1.2"/>
+<line x1="77.0" y1="66" x2="77.0" y2="1575" stroke="#adb5bd" stroke-width="1.5"/>
+<line x1="371.0" y1="66" x2="371.0" y2="1575" stroke="#adb5bd" stroke-width="1.5"/>
+<line x1="665.0" y1="66" x2="665.0" y2="1575" stroke="#adb5bd" stroke-width="1.5"/>
+<line x1="959.0" y1="66" x2="959.0" y2="1575" stroke="#adb5bd" stroke-width="1.5"/>
+<line x1="1253.0" y1="66" x2="1253.0" y2="1575" stroke="#adb5bd" stroke-width="1.5"/>
+<line x1="1547.0" y1="66" x2="1547.0" y2="1575" stroke="#adb5bd" stroke-width="1.5"/>
+<line x1="1841.0" y1="66" x2="1841.0" y2="1575" stroke="#adb5bd" stroke-width="1.5"/>
+<rect x="641.0" y="270" width="481.2" height="191" fill="none" stroke="#868e96" stroke-width="1.2"/>
 <path d="M641.0 270 h36.4 v12 l-6 6 h-30.4 z" fill="#868e96"/>
 <text x="647.0" y="283" font-size="11" font-weight="700" fill="#ffffff">par</text>
-<text x="874.2" y="286" font-size="13" font-style="italic" fill="#495057" text-anchor="middle" >[in parallel]</text>
-<rect x="53.0" y="908" width="1806.0" height="82" fill="none" stroke="#868e96" stroke-width="1.2"/>
-<path d="M53.0 908 h33.6 v12 l-6 6 h-27.6 z" fill="#868e96"/>
-<text x="59.0" y="921" font-size="11" font-weight="700" fill="#ffffff">opt</text>
-<text x="956.0" y="924" font-size="13" font-style="italic" fill="#495057" text-anchor="middle" >[before a GKE deploy]</text>
-<rect x="641.0" y="1000" width="1218.0" height="342" fill="none" stroke="#868e96" stroke-width="1.2"/>
-<path d="M641.0 1000 h33.6 v12 l-6 6 h-27.6 z" fill="#868e96"/>
-<text x="647.0" y="1013" font-size="11" font-weight="700" fill="#ffffff">opt</text>
-<text x="1250.0" y="1016" font-size="13" font-style="italic" fill="#495057" text-anchor="middle" >[GKE deploy, only with DEPLOY_GKE=true (polling builds skip it)]</text>
-<rect x="641.0" y="1352" width="431.0" height="98" fill="none" stroke="#868e96" stroke-width="1.2"/>
-<path d="M641.0 1352 h40.4 v12 l-6 6 h-34.4 z" fill="#868e96"/>
-<text x="647.0" y="1365" font-size="11" font-weight="700" fill="#ffffff">post</text>
-<text x="856.5" y="1368" font-size="13" font-style="italic" fill="#495057" text-anchor="middle" >[always, also after a failure]</text>
-<rect x="53.0" y="1460" width="1806.0" height="82" fill="none" stroke="#868e96" stroke-width="1.2"/>
-<path d="M53.0 1460 h33.6 v12 l-6 6 h-27.6 z" fill="#868e96"/>
-<text x="59.0" y="1473" font-size="11" font-weight="700" fill="#ffffff">opt</text>
-<text x="956.0" y="1476" font-size="13" font-style="italic" fill="#495057" text-anchor="middle" >[after a GKE deploy]</text>
+<rect x="838.6" y="273.0" width="86.1" height="25.0" fill="#ffffff"/>
+<text x="881.7" y="289" font-size="13" font-style="italic" fill="#495057" text-anchor="middle">[in parallel]</text>
+<rect x="53.0" y="911" width="1806.0" height="85" fill="none" stroke="#868e96" stroke-width="1.2"/>
+<path d="M53.0 911 h33.6 v12 l-6 6 h-27.6 z" fill="#868e96"/>
+<text x="59.0" y="924" font-size="11" font-weight="700" fill="#ffffff">opt</text>
+<rect x="881.4" y="914.0" width="149.4" height="25.0" fill="#ffffff"/>
+<text x="956.0" y="930" font-size="13" font-style="italic" fill="#495057" text-anchor="middle">[before a GKE deploy]</text>
+<rect x="641.0" y="1006" width="1218.0" height="345" fill="none" stroke="#868e96" stroke-width="1.2"/>
+<path d="M641.0 1006 h33.6 v12 l-6 6 h-27.6 z" fill="#868e96"/>
+<text x="647.0" y="1019" font-size="11" font-weight="700" fill="#ffffff">opt</text>
+<rect x="1035.8" y="1009.0" width="428.4" height="25.0" fill="#ffffff"/>
+<text x="1250.0" y="1025" font-size="13" font-style="italic" fill="#495057" text-anchor="middle">[GKE deploy, only with DEPLOY_GKE=true (polling builds skip it)]</text>
+<rect x="641.0" y="1361" width="446.0" height="101" fill="none" stroke="#868e96" stroke-width="1.2"/>
+<path d="M641.0 1361 h40.4 v12 l-6 6 h-34.4 z" fill="#868e96"/>
+<text x="647.0" y="1374" font-size="11" font-weight="700" fill="#ffffff">post</text>
+<rect x="767.6" y="1364.0" width="192.9" height="25.0" fill="#ffffff"/>
+<text x="864.0" y="1380" font-size="13" font-style="italic" fill="#495057" text-anchor="middle">[always, also after a failure]</text>
+<rect x="53.0" y="1472" width="1806.0" height="85" fill="none" stroke="#868e96" stroke-width="1.2"/>
+<path d="M53.0 1472 h33.6 v12 l-6 6 h-27.6 z" fill="#868e96"/>
+<text x="59.0" y="1485" font-size="11" font-weight="700" fill="#ffffff">opt</text>
+<rect x="886.5" y="1475.0" width="139.1" height="25.0" fill="#ffffff"/>
+<text x="956.0" y="1491" font-size="13" font-style="italic" fill="#495057" text-anchor="middle">[after a GKE deploy]</text>
 <rect x="16.0" y="16" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
 <text x="77.0" y="45.5" font-size="13" fill="#1e1e1e" text-anchor="middle">Developer</text>
 <rect x="310.0" y="16" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
@@ -47,163 +52,193 @@
 <rect x="1780.0" y="16" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
 <text x="1841.0" y="37.0" font-size="13" fill="#1e1e1e" text-anchor="middle">GKE, Artifact</text>
 <text x="1841.0" y="54.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Registry</text>
-<rect x="16.0" y="1560" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
-<text x="77.0" y="1589.5" font-size="13" fill="#1e1e1e" text-anchor="middle">Developer</text>
-<rect x="310.0" y="1560" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
-<text x="371.0" y="1589.5" font-size="13" fill="#1e1e1e" text-anchor="middle">GitHub</text>
-<rect x="604.0" y="1560" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
-<text x="665.0" y="1589.5" font-size="13" fill="#1e1e1e" text-anchor="middle">Jenkins</text>
-<rect x="898.0" y="1560" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
-<text x="959.0" y="1581.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Host Docker,</text>
-<text x="959.0" y="1598.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Compose stack</text>
-<rect x="1192.0" y="1560" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
-<text x="1253.0" y="1589.5" font-size="13" fill="#1e1e1e" text-anchor="middle">minikube</text>
-<rect x="1486.0" y="1560" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
-<text x="1547.0" y="1581.0" font-size="13" fill="#1e1e1e" text-anchor="middle">admin</text>
-<text x="1547.0" y="1598.0" font-size="13" fill="#1e1e1e" text-anchor="middle">(approval)</text>
-<rect x="1780.0" y="1560" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
-<text x="1841.0" y="1581.0" font-size="13" fill="#1e1e1e" text-anchor="middle">GKE, Artifact</text>
-<text x="1841.0" y="1598.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Registry</text>
+<rect x="16.0" y="1575" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="77.0" y="1604.5" font-size="13" fill="#1e1e1e" text-anchor="middle">Developer</text>
+<rect x="310.0" y="1575" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="371.0" y="1604.5" font-size="13" fill="#1e1e1e" text-anchor="middle">GitHub</text>
+<rect x="604.0" y="1575" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="665.0" y="1604.5" font-size="13" fill="#1e1e1e" text-anchor="middle">Jenkins</text>
+<rect x="898.0" y="1575" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="959.0" y="1596.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Host Docker,</text>
+<text x="959.0" y="1613.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Compose stack</text>
+<rect x="1192.0" y="1575" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="1253.0" y="1604.5" font-size="13" fill="#1e1e1e" text-anchor="middle">minikube</text>
+<rect x="1486.0" y="1575" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="1547.0" y="1596.0" font-size="13" fill="#1e1e1e" text-anchor="middle">admin</text>
+<text x="1547.0" y="1613.0" font-size="13" fill="#1e1e1e" text-anchor="middle">(approval)</text>
+<rect x="1780.0" y="1575" width="122.1" height="50" rx="4" fill="#ffffff" stroke="#1e1e1e" stroke-width="1.3"/>
+<text x="1841.0" y="1596.0" font-size="13" fill="#1e1e1e" text-anchor="middle">GKE, Artifact</text>
+<text x="1841.0" y="1613.0" font-size="13" fill="#1e1e1e" text-anchor="middle">Registry</text>
 <g><rect x="16.0" y="92" width="1886.1" height="32" rx="4" fill="#fff9db" stroke="#e9c46a"/>
 <text x="959.0" y="112.5" font-size="14" fill="#1e1e1e" text-anchor="middle">Any failure: build red, later stages skipped; the post block still runs</text>
 </g>
 <g>
 <g>
-<rect x="132.8" y="138.0" width="182.5" height="18" fill="#ffffff"/><text x="135.8" y="151.5" font-size="14" fill="#1e1e1e">git push to main on GitHub</text>
+<rect x="126.8" y="138.0" width="194.5" height="18" fill="#ffffff"/>
+<text x="135.8" y="151.5" font-size="14" fill="#1e1e1e">git push to main on GitHub</text>
 <line x1="77.0" y1="162.0" x2="369.0" y2="162.0" stroke="#a61e4d" stroke-width="1.8" marker-end="url(#aha61e4d)"/>
 <circle cx="77.0" cy="162.0" r="11" fill="#a61e4d"/><text x="77.0" y="166.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">1</text>
 </g></g>
 <g>
 <g>
-<rect x="389.3" y="182.0" width="257.6" height="18" fill="#ffffff"/><text x="392.3" y="195.5" font-size="14" fill="#1e1e1e">pollSCM H/5: main only, no PR builds</text>
+<rect x="383.3" y="182.0" width="269.6" height="18" fill="#ffffff"/>
+<text x="392.3" y="195.5" font-size="14" fill="#1e1e1e">pollSCM H/5: main only, no PR builds</text>
 <line x1="665.0" y1="206.0" x2="373.0" y2="206.0" stroke="#a61e4d" stroke-width="1.8" marker-end="url(#aha61e4d)"/>
 <circle cx="665.0" cy="206.0" r="11" fill="#a61e4d"/><text x="665.0" y="210.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">2</text>
 </g></g>
 <g>
 <g>
 <path d="M665.0 230 h30 v24 h-27" fill="none" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
-<rect x="700.0" y="233.0" width="378.7" height="18" fill="#ffffff"/><text x="703.0" y="246.5" font-size="14" fill="#1e1e1e">Setup: make setup, serving venv with uv, CPython 3.12</text>
+<rect x="700.0" y="233.0" width="390.7" height="18" fill="#ffffff"/>
+<text x="709.0" y="246.5" font-size="14" fill="#1e1e1e">Setup: make setup, serving venv with uv, CPython 3.12</text>
 <circle cx="665.0" cy="230" r="11" fill="#1971c2"/><text x="665.0" y="234.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">3</text>
 </g></g>
 <g>
 <g>
-<path d="M665.0 314 h30 v24 h-27" fill="none" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
-<rect x="700.0" y="317.0" width="368.8" height="18" fill="#ffffff"/><text x="703.0" y="330.5" font-size="14" fill="#1e1e1e">Unit tests: make test-report, JUnit, coverage &gt;= 90 %</text>
-<circle cx="665.0" cy="314" r="11" fill="#1971c2"/><text x="665.0" y="318.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4a</text>
+<path d="M665.0 317 h30 v24 h-27" fill="none" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
+<rect x="700.0" y="320.0" width="380.8" height="18" fill="#ffffff"/>
+<text x="709.0" y="333.5" font-size="14" fill="#1e1e1e">Unit tests: make test-report, JUnit, coverage &gt;= 90 %</text>
+<circle cx="665.0" cy="317" r="11" fill="#1971c2"/><text x="665.0" y="321.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4a</text>
 </g></g>
 <g>
 <g>
-<path d="M665.0 364 h30 v24 h-27" fill="none" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
-<rect x="700.0" y="367.0" width="103.8" height="18" fill="#ffffff"/><text x="703.0" y="380.5" font-size="14" fill="#1e1e1e">Lint: make lint</text>
-<circle cx="665.0" cy="364" r="11" fill="#1971c2"/><text x="665.0" y="368.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4b</text>
+<path d="M665.0 367 h30 v24 h-27" fill="none" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
+<rect x="700.0" y="370.0" width="115.8" height="18" fill="#ffffff"/>
+<text x="709.0" y="383.5" font-size="14" fill="#1e1e1e">Lint: make lint</text>
+<circle cx="665.0" cy="367" r="11" fill="#1971c2"/><text x="665.0" y="371.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4b</text>
 </g></g>
 <g>
 <g>
-<path d="M665.0 414 h30 v24 h-27" fill="none" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
-<rect x="700.0" y="417.0" width="396.2" height="18" fill="#ffffff"/><text x="703.0" y="430.5" font-size="14" fill="#1e1e1e">Hygiene: make hygiene, no data, weights or secrets in git</text>
-<circle cx="665.0" cy="414" r="11" fill="#1971c2"/><text x="665.0" y="418.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4c</text>
+<path d="M665.0 417 h30 v24 h-27" fill="none" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
+<rect x="700.0" y="420.0" width="408.2" height="18" fill="#ffffff"/>
+<text x="709.0" y="433.5" font-size="14" fill="#1e1e1e">Hygiene: make hygiene, no data, weights or secrets in git</text>
+<circle cx="665.0" cy="417" r="11" fill="#1971c2"/><text x="665.0" y="421.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">4c</text>
 </g></g>
 <g>
 <g>
-<path d="M665.0 478 h30 v51 h-27" fill="none" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
-<rect x="700.0" y="477.0" width="321.1" height="18" fill="#ffffff"/><text x="703.0" y="490.5" font-size="14" fill="#1e1e1e">Terraform: fmt -check, init with the committed</text>
-<rect x="700.0" y="495.0" width="320.5" height="18" fill="#ffffff"/><text x="703.0" y="508.5" font-size="14" fill="#1e1e1e">lock file, validate, tflint; no plan, no credential</text>
-<rect x="700.0" y="514.0" width="339.1" height="17" fill="#ffffff"/><text x="703.0" y="526.5" font-size="13" fill="#e03131">✕ red on a finding, UNSTABLE if the tools cannot run</text>
-<circle cx="665.0" cy="478" r="11" fill="#1971c2"/><text x="665.0" y="482.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
+<path d="M665.0 481 h30 v51 h-27" fill="none" stroke="#1971c2" stroke-width="1.8" marker-end="url(#ah1971c2)"/>
+<rect x="700.0" y="480.0" width="333.1" height="18" fill="#ffffff"/>
+<text x="709.0" y="493.5" font-size="14" fill="#1e1e1e">Terraform: fmt -check, init with the committed</text>
+<rect x="700.0" y="498.0" width="332.5" height="18" fill="#ffffff"/>
+<text x="709.0" y="511.5" font-size="14" fill="#1e1e1e">lock file, validate, tflint; no plan, no credential</text>
+<rect x="700.0" y="517.0" width="351.1" height="17" fill="#ffffff"/><text x="709.0" y="529.5" font-size="13" fill="#e03131">✕ red on a finding, UNSTABLE if the tools cannot run</text>
+<circle cx="665.0" cy="481" r="11" fill="#1971c2"/><text x="665.0" y="485.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">5</text>
 </g></g>
 <g>
 <g>
-<rect x="744.7" y="551.0" width="134.7" height="18" fill="#ffffff"/><text x="747.7" y="564.5" font-size="14" fill="#1e1e1e">Build: docker build</text>
-<rect x="689.9" y="569.0" width="244.2" height="18" fill="#ffffff"/><text x="692.9" y="582.5" font-size="14" fill="#1e1e1e">milk10k-api:build-sha7, no registry</text>
-<line x1="665.0" y1="593.0" x2="957.0" y2="593.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
-<circle cx="665.0" cy="593.0" r="11" fill="#7048e8"/><text x="665.0" y="597.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
+<rect x="738.7" y="554.0" width="146.7" height="18" fill="#ffffff"/>
+<text x="747.7" y="567.5" font-size="14" fill="#1e1e1e">Build: docker build</text>
+<rect x="683.9" y="572.0" width="256.2" height="18" fill="#ffffff"/>
+<text x="692.9" y="585.5" font-size="14" fill="#1e1e1e">milk10k-api:build-sha7, no registry</text>
+<line x1="665.0" y1="596.0" x2="957.0" y2="596.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
+<circle cx="665.0" cy="596.0" r="11" fill="#7048e8"/><text x="665.0" y="600.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">6</text>
 </g></g>
 <g>
 <g>
-<rect x="700.1" y="613.0" width="223.8" height="18" fill="#ffffff"/><text x="703.1" y="626.5" font-size="14" fill="#1e1e1e">Deploy: fetch_model.sh --check,</text>
-<rect x="714.4" y="631.0" width="195.3" height="18" fill="#ffffff"/><text x="717.4" y="644.5" font-size="14" fill="#1e1e1e">compose up --wait, attach to</text>
-<rect x="698.1" y="649.0" width="227.9" height="18" fill="#ffffff"/><text x="701.1" y="662.5" font-size="14" fill="#1e1e1e">milk10k_default, wait for /ready</text>
-<line x1="665.0" y1="673.0" x2="957.0" y2="673.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
-<circle cx="665.0" cy="673.0" r="11" fill="#7048e8"/><text x="665.0" y="677.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
+<rect x="694.1" y="616.0" width="235.8" height="18" fill="#ffffff"/>
+<text x="703.1" y="629.5" font-size="14" fill="#1e1e1e">Deploy: fetch_model.sh --check,</text>
+<rect x="708.4" y="634.0" width="207.3" height="18" fill="#ffffff"/>
+<text x="717.4" y="647.5" font-size="14" fill="#1e1e1e">compose up --wait, attach to</text>
+<rect x="692.1" y="652.0" width="239.9" height="18" fill="#ffffff"/>
+<text x="701.1" y="665.5" font-size="14" fill="#1e1e1e">milk10k_default, wait for /ready</text>
+<line x1="665.0" y1="676.0" x2="957.0" y2="676.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
+<circle cx="665.0" cy="676.0" r="11" fill="#7048e8"/><text x="665.0" y="680.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">7</text>
 </g></g>
 <g>
 <g>
-<rect x="740.5" y="693.0" width="143.2" height="18" fill="#ffffff"/><text x="743.5" y="706.5" font-size="14" fill="#1e1e1e">Smoke: make smoke</text>
-<line x1="665.0" y1="717.0" x2="957.0" y2="717.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
-<circle cx="665.0" cy="717.0" r="11" fill="#7048e8"/><text x="665.0" y="721.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
+<rect x="734.5" y="696.0" width="155.2" height="18" fill="#ffffff"/>
+<text x="743.5" y="709.5" font-size="14" fill="#1e1e1e">Smoke: make smoke</text>
+<line x1="665.0" y1="720.0" x2="957.0" y2="720.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
+<circle cx="665.0" cy="720.0" r="11" fill="#7048e8"/><text x="665.0" y="724.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">8</text>
 </g></g>
 <g>
 <g>
-<rect x="708.4" y="737.0" width="207.2" height="18" fill="#ffffff"/><text x="711.4" y="750.5" font-size="14" fill="#1e1e1e">Parity: make sample from the</text>
-<rect x="676.3" y="755.0" width="271.6" height="18" fill="#ffffff"/><text x="679.3" y="768.5" font-size="14" fill="#1e1e1e">read-only dataset, make test-container,</text>
-<rect x="720.5" y="773.0" width="183.0" height="18" fill="#ffffff"/><text x="723.5" y="786.5" font-size="14" fill="#1e1e1e">6 lesions, tolerance 0.002</text>
-<line x1="665.0" y1="797.0" x2="957.0" y2="797.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
-<circle cx="665.0" cy="797.0" r="11" fill="#7048e8"/><text x="665.0" y="801.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">9</text>
+<rect x="702.4" y="740.0" width="219.2" height="18" fill="#ffffff"/>
+<text x="711.4" y="753.5" font-size="14" fill="#1e1e1e">Parity: make sample from the</text>
+<rect x="670.3" y="758.0" width="283.6" height="18" fill="#ffffff"/>
+<text x="679.3" y="771.5" font-size="14" fill="#1e1e1e">read-only dataset, make test-container,</text>
+<rect x="714.5" y="776.0" width="195.0" height="18" fill="#ffffff"/>
+<text x="723.5" y="789.5" font-size="14" fill="#1e1e1e">6 lesions, tolerance 0.002</text>
+<line x1="665.0" y1="800.0" x2="957.0" y2="800.0" stroke="#7048e8" stroke-width="1.8" marker-end="url(#ah7048e8)"/>
+<circle cx="665.0" cy="800.0" r="11" fill="#7048e8"/><text x="665.0" y="804.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">9</text>
 </g></g>
 <g>
 <g>
-<rect x="769.5" y="817.0" width="379.0" height="18" fill="#ffffff"/><text x="772.5" y="830.5" font-size="14" fill="#1e1e1e">Kubernetes: namespaced ServiceAccount, attach to the</text>
-<rect x="748.6" y="835.0" width="421.0" height="18" fill="#ffffff"/><text x="751.6" y="848.5" font-size="14" fill="#1e1e1e">cluster network, image into the minikube node, helm upgrade</text>
-<rect x="743.6" y="853.0" width="430.9" height="18" fill="#ffffff"/><text x="746.6" y="866.5" font-size="14" fill="#1e1e1e">--rollback-on-failure, 1 replica, smoke + parity on the new Pod</text>
-<rect x="837.5" y="872.0" width="243.1" height="17" fill="#ffffff"/><text x="840.5" y="884.5" font-size="13" fill="#e03131">✕ UNSTABLE if the cluster is stopped</text>
-<line x1="665.0" y1="894.0" x2="1251.0" y2="894.0" stroke="#0b7285" stroke-width="1.8" marker-end="url(#ah0b7285)"/>
-<circle cx="665.0" cy="894.0" r="11" fill="#0b7285"/><text x="665.0" y="898.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">10</text>
+<rect x="763.5" y="820.0" width="391.0" height="18" fill="#ffffff"/>
+<text x="772.5" y="833.5" font-size="14" fill="#1e1e1e">Kubernetes: namespaced ServiceAccount, attach to the</text>
+<rect x="742.6" y="838.0" width="433.0" height="18" fill="#ffffff"/>
+<text x="751.6" y="851.5" font-size="14" fill="#1e1e1e">cluster network, image into the minikube node, helm upgrade</text>
+<rect x="737.6" y="856.0" width="442.9" height="18" fill="#ffffff"/>
+<text x="746.6" y="869.5" font-size="14" fill="#1e1e1e">--rollback-on-failure, 1 replica, smoke + parity on the new Pod</text>
+<rect x="831.5" y="875.0" width="255.1" height="17" fill="#ffffff"/><text x="840.5" y="887.5" font-size="13" fill="#e03131">✕ UNSTABLE if the cluster is stopped</text>
+<line x1="665.0" y1="897.0" x2="1251.0" y2="897.0" stroke="#0b7285" stroke-width="1.8" marker-end="url(#ah0b7285)"/>
+<circle cx="665.0" cy="897.0" r="11" fill="#0b7285"/><text x="665.0" y="901.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">10</text>
 </g></g>
 <g>
 <g>
-<rect x="618.5" y="948.0" width="681.0" height="18" fill="#ffffff"/><text x="621.5" y="961.5" font-size="14" fill="#1e1e1e">By hand, before: make tf-apply, first release, make gke-ci-rbac, gke-ci-static, ci-up, gke-ci-preflight</text>
-<line x1="77.0" y1="972.0" x2="1839.0" y2="972.0" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
-<circle cx="77.0" cy="972.0" r="11" fill="#c2410c"/><text x="77.0" y="976.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">H1</text>
+<rect x="612.5" y="954.0" width="693.0" height="18" fill="#ffffff"/>
+<text x="621.5" y="967.5" font-size="14" fill="#1e1e1e">By hand, before: make tf-apply, first release, make gke-ci-rbac, gke-ci-static, ci-up, gke-ci-preflight</text>
+<line x1="77.0" y1="978.0" x2="1839.0" y2="978.0" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
+<circle cx="77.0" cy="978.0" r="11" fill="#c2410c"/><text x="77.0" y="982.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">H1</text>
 </g></g>
 <g>
 <g>
-<path d="M665.0 1044 h30 v24 h-27" fill="none" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
-<rect x="700.0" y="1047.0" width="148.7" height="18" fill="#ffffff"/><text x="703.0" y="1060.5" font-size="14" fill="#1e1e1e">static values present</text>
-<circle cx="665.0" cy="1044" r="11" fill="#c2410c"/><text x="665.0" y="1048.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">11</text>
+<path d="M665.0 1053 h30 v24 h-27" fill="none" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
+<rect x="700.0" y="1056.0" width="160.7" height="18" fill="#ffffff"/>
+<text x="709.0" y="1069.5" font-size="14" fill="#1e1e1e">static values present</text>
+<circle cx="665.0" cy="1053" r="11" fill="#c2410c"/><text x="665.0" y="1057.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">11</text>
 </g></g>
 <g>
 <g>
-<rect x="993.7" y="1090.0" width="224.7" height="18" fill="#ffffff"/><text x="996.7" y="1103.5" font-size="14" fill="#1e1e1e">approval by admin (15 min limit)</text>
-<line x1="665.0" y1="1114.0" x2="1545.0" y2="1114.0" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
-<circle cx="665.0" cy="1114.0" r="11" fill="#c2410c"/><text x="665.0" y="1118.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">12</text>
+<rect x="987.7" y="1099.0" width="236.7" height="18" fill="#ffffff"/>
+<text x="996.7" y="1112.5" font-size="14" fill="#1e1e1e">approval by admin (15 min limit)</text>
+<line x1="665.0" y1="1123.0" x2="1545.0" y2="1123.0" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
+<circle cx="665.0" cy="1123.0" r="11" fill="#c2410c"/><text x="665.0" y="1127.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">12</text>
 </g></g>
 <g>
 <g>
-<rect x="773.4" y="1134.0" width="665.3" height="18" fill="#ffffff"/><text x="776.4" y="1147.5" font-size="14" fill="#1e1e1e">approved, with a 1-hour token of the CI service account, minted at the prompt, at most 10 min old</text>
-<rect x="980.0" y="1153.0" width="252.1" height="17" fill="#ffffff"/><text x="983.0" y="1165.5" font-size="13" fill="#e03131">✕ no approval within 15 min: ABORTED</text>
-<line x1="1547.0" y1="1175.0" x2="667.0" y2="1175.0" stroke="#c2410c" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ahc2410c)"/>
-<circle cx="1547.0" cy="1175.0" r="11" fill="#c2410c"/><text x="1547.0" y="1179.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">13</text>
+<rect x="767.4" y="1143.0" width="677.3" height="18" fill="#ffffff"/>
+<text x="776.4" y="1156.5" font-size="14" fill="#1e1e1e">approved, with a 1-hour token of the CI service account, minted at the prompt, at most 10 min old</text>
+<rect x="974.0" y="1162.0" width="264.1" height="17" fill="#ffffff"/><text x="983.0" y="1174.5" font-size="13" fill="#e03131">✕ no approval within 15 min: ABORTED</text>
+<line x1="1547.0" y1="1184.0" x2="667.0" y2="1184.0" stroke="#c2410c" stroke-width="1.8" stroke-dasharray="6 4" marker-end="url(#ahc2410c)"/>
+<circle cx="1547.0" cy="1184.0" r="11" fill="#c2410c"/><text x="1547.0" y="1188.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">13</text>
 </g></g>
 <g>
 <g>
-<rect x="1129.1" y="1195.0" width="248.0" height="18" fill="#ffffff"/><text x="1132.1" y="1208.5" font-size="14" fill="#1e1e1e">push build-sha7 to Artifact Registry</text>
-<line x1="665.0" y1="1219.0" x2="1839.0" y2="1219.0" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
-<circle cx="665.0" cy="1219.0" r="11" fill="#c2410c"/><text x="665.0" y="1223.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">14</text>
+<rect x="1123.1" y="1204.0" width="260.0" height="18" fill="#ffffff"/>
+<text x="1132.1" y="1217.5" font-size="14" fill="#1e1e1e">push build-sha7 to Artifact Registry</text>
+<line x1="665.0" y1="1228.0" x2="1839.0" y2="1228.0" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
+<circle cx="665.0" cy="1228.0" r="11" fill="#c2410c"/><text x="665.0" y="1232.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">14</text>
 </g></g>
 <g>
 <g>
-<rect x="1083.6" y="1239.0" width="338.8" height="18" fill="#ffffff"/><text x="1086.6" y="1252.5" font-size="14" fill="#1e1e1e">helm upgrade --rollback-on-failure, rollout status</text>
-<rect x="1174.3" y="1258.0" width="157.4" height="17" fill="#ffffff"/><text x="1177.3" y="1270.5" font-size="13" fill="#e03131">✕ the release rolls back</text>
-<line x1="665.0" y1="1280.0" x2="1839.0" y2="1280.0" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
-<circle cx="665.0" cy="1280.0" r="11" fill="#c2410c"/><text x="665.0" y="1284.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">15</text>
+<rect x="1077.6" y="1248.0" width="350.8" height="18" fill="#ffffff"/>
+<text x="1086.6" y="1261.5" font-size="14" fill="#1e1e1e">helm upgrade --rollback-on-failure, rollout status</text>
+<rect x="1168.3" y="1267.0" width="169.4" height="17" fill="#ffffff"/><text x="1177.3" y="1279.5" font-size="13" fill="#e03131">✕ the release rolls back</text>
+<line x1="665.0" y1="1289.0" x2="1839.0" y2="1289.0" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
+<circle cx="665.0" cy="1289.0" r="11" fill="#c2410c"/><text x="665.0" y="1293.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">15</text>
 </g></g>
 <g>
 <g>
-<rect x="1151.3" y="1300.0" width="203.4" height="18" fill="#ffffff"/><text x="1154.3" y="1313.5" font-size="14" fill="#1e1e1e">smoke + parity on a GKE Pod</text>
-<line x1="665.0" y1="1324.0" x2="1839.0" y2="1324.0" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
-<circle cx="665.0" cy="1324.0" r="11" fill="#c2410c"/><text x="665.0" y="1328.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">16</text>
+<rect x="1145.3" y="1309.0" width="215.4" height="18" fill="#ffffff"/>
+<text x="1154.3" y="1322.5" font-size="14" fill="#1e1e1e">smoke + parity on a GKE Pod</text>
+<line x1="665.0" y1="1333.0" x2="1839.0" y2="1333.0" stroke="#c2410c" stroke-width="1.8" marker-end="url(#ahc2410c)"/>
+<circle cx="665.0" cy="1333.0" r="11" fill="#c2410c"/><text x="665.0" y="1337.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">16</text>
 </g></g>
 <g>
 <g>
-<path d="M665.0 1396 h30 v34 h-27" fill="none" stroke="#495057" stroke-width="1.8" marker-end="url(#ah495057)"/>
-<rect x="700.0" y="1395.0" width="313.8" height="18" fill="#ffffff"/><text x="703.0" y="1408.5" font-size="14" fill="#1e1e1e">detach networks, delete sample images, keep</text>
-<rect x="700.0" y="1413.0" width="361.0" height="18" fill="#ffffff"/><text x="703.0" y="1426.5" font-size="14" fill="#1e1e1e">3 newest image tags, archive reports; GKE clean-up</text>
-<circle cx="665.0" cy="1396" r="11" fill="#495057"/><text x="665.0" y="1400.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">17</text>
+<path d="M665.0 1408 h30 v34 h-27" fill="none" stroke="#495057" stroke-width="1.8" marker-end="url(#ah495057)"/>
+<rect x="700.0" y="1407.0" width="325.8" height="18" fill="#ffffff"/>
+<text x="709.0" y="1420.5" font-size="14" fill="#1e1e1e">detach networks, delete sample images, keep</text>
+<rect x="700.0" y="1425.0" width="373.0" height="18" fill="#ffffff"/>
+<text x="709.0" y="1438.5" font-size="14" fill="#1e1e1e">3 newest image tags, archive reports; GKE clean-up</text>
+<circle cx="665.0" cy="1408" r="11" fill="#495057"/><text x="665.0" y="1412.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">17</text>
 </g></g>
 <g>
 <g>
-<rect x="612.4" y="1500.0" width="693.2" height="18" fill="#ffffff"/><text x="615.4" y="1513.5" font-size="14" fill="#1e1e1e">By hand, after: gke-ci-token-clean, make gke-down, delete the project, restart Jenkins with no values</text>
-<line x1="77.0" y1="1524.0" x2="1839.0" y2="1524.0" stroke="#495057" stroke-width="1.8" marker-end="url(#ah495057)"/>
-<circle cx="77.0" cy="1524.0" r="11" fill="#495057"/><text x="77.0" y="1528.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">H2</text>
+<rect x="606.4" y="1515.0" width="705.2" height="18" fill="#ffffff"/>
+<text x="615.4" y="1528.5" font-size="14" fill="#1e1e1e">By hand, after: gke-ci-token-clean, make gke-down, delete the project, restart Jenkins with no values</text>
+<line x1="77.0" y1="1539.0" x2="1839.0" y2="1539.0" stroke="#495057" stroke-width="1.8" marker-end="url(#ah495057)"/>
+<circle cx="77.0" cy="1539.0" r="11" fill="#495057"/><text x="77.0" y="1543.3" font-size="11.5" font-weight="700" fill="#ffffff" text-anchor="middle">H2</text>
 </g></g>
 </svg>
