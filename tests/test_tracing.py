@@ -1,4 +1,4 @@
-"""P1-OBS-06 / P1-OBS-07: tracing. Span structure with an in-memory exporter; fail-soft with a collector that is down
+"""Tracing. Span structure with an in-memory exporter; fail-soft with a collector that is down
 or never answers; tracing off by default."""
 
 import socket

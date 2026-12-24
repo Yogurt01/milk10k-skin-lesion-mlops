@@ -1,4 +1,4 @@
-# Build context of the API image is serving/ (P1-DCK-01), so the repository's .git, private/, training/, notebooks/,
+# Build context of the API image is serving/, so the repository's .git, private/, training/, notebooks/,
 # artifacts/ (model package), reports/ and the dataset are never sent to the builder.
 # Allowlist: exclude everything, then re-include only what the Dockerfile copies.
 *

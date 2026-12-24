@@ -1,4 +1,4 @@
-"""P1-DEC-01 (size, RAM, latency) and P1-DEC-02 (parity) for one device.
+"""Size, RAM and latency of the serving options, and their parity, for one device.
 
 Usage (from the repository root):
   MILK10K_DATA_DIR=... training/.venv/bin/python benchmarks/serving/measure.py cpu
@@ -112,7 +112,7 @@ models.clear()  # free the preloaded members before the release-path runs
 if gpu:
     torch.cuda.empty_cache()
 
-# ---- 4. Release path (loads all 15 checkpoints per call) and parity (P1-DEC-02) -------------------------
+# ---- 4. Release path (loads all 15 checkpoints per call) and parity -------------------------
 pri = prior(cfg)
 par = {}
 for tta in (False, True):

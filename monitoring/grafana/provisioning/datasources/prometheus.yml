@@ -1,4 +1,4 @@
-# Grafana data source, provisioned at startup (P1-OBS-04): no manual set-up.
+# Grafana data source, provisioned at startup: no manual set-up.
 apiVersion: 1
 
 datasources:

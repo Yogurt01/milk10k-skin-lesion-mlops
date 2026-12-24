@@ -1,4 +1,4 @@
-"""How far a naive `(x / 255 - mean) / std` normalisation is from the one in `milk10k_serving` (qa M3).
+"""How far a naive `(x / 255 - mean) / std` normalisation is from the one in `milk10k_serving`.
 
 `milk10k_serving.preprocess` copies albumentations' uint8 path: a per-channel float32 lookup table
 `(x - 255 * mean) / (255 * std)`. This script feeds the same resized uint8 pixels (the package's own resize and

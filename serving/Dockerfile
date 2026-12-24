@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# API image for the MILK10k model (P1-DCK-01). Torch-free: ONNX Runtime on CPU.
+# API image for the MILK10k model. Torch-free: ONNX Runtime on CPU.
 # Build context: serving/ (see serving/.dockerignore), e.g. `docker build -t milk10k-api serving` or `make up`.
 #
 # The model package (~1.4 GB, CC BY-NC 4.0, non-commercial) is NOT in the image: mount it read-only and point
@@ -40,12 +40,12 @@ RUN pip install --no-cache-dir --no-deps ".[api]" \
 USER app:app
 EXPOSE 8000
 
-# Readiness, not liveness: 200 only once the model package is loaded (overload never flips it, API-D5).
+# Readiness, not liveness: 200 only once the model package is loaded (overload never flips it).
 # Python standard library only (the slim image has no curl).
 HEALTHCHECK --interval=15s --timeout=5s --start-period=60s --start-interval=2s --retries=3 \
     CMD ["python", "-c", "import sys, urllib.request as u; sys.exit(0 if u.urlopen('http://127.0.0.1:8000/ready', timeout=4).status == 200 else 1)"]
 
 # One process; concurrency comes from the in-app limiter (MAX_CONCURRENT_PREDICTIONS), scaling from replicas.
-# --no-access-log: the app writes one access line per request itself, probes at DEBUG (API-D9); uvicorn's own access
+# --no-access-log: the app writes one access line per request itself, probes at DEBUG; uvicorn's own access
 # log would repeat each line and log every healthcheck at INFO.
 CMD ["uvicorn", "milk10k_serving.api:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]

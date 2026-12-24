@@ -1,4 +1,4 @@
-"""P1-OBS-01 / P1-OBS-02: `GET /metrics` (Prometheus text format) with a fake predictor; bounded labels."""
+"""`GET /metrics` (Prometheus text format) with a fake predictor; bounded labels."""
 
 import random
 import string
@@ -82,7 +82,7 @@ def test_counters_increase_on_200_and_422_and_model_metrics_appear(ready_client)
         value(after, count, route="/predict", method="POST")
         == value(before, count, route="/predict", method="POST") + 2
     )
-    # model metrics after one /predict (P1-OBS-02)
+    # model metrics after one /predict
     assert value(after, "milk10k_model_ready") == 1
     assert value(after, "milk10k_model_load_seconds") >= 0
     assert value(after, "milk10k_model_info", model="fake-package", model_version="0.0-test") == 1

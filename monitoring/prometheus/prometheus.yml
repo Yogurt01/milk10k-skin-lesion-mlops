@@ -1,4 +1,4 @@
-# Prometheus for the local Compose stack (P1-OBS-03). Mounted read-only at /etc/prometheus/prometheus.yml.
+# Prometheus for the local Compose stack. Mounted read-only at /etc/prometheus/prometheus.yml.
 # Targets are reached by Compose service name on the internal `monitoring` network (container ports, not host ports).
 global:
   scrape_interval: 15s

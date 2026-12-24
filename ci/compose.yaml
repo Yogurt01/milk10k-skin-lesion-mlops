@@ -1,4 +1,4 @@
-# Jenkins for the MILK10k pipeline (P1-CI-01/02; decisions CI-D1..CI-D13). Its own Compose project, started on
+# Jenkins for the MILK10k pipeline (design choices in ci/README.md). Its own Compose project, started on
 # demand: `make ci-up` / `make ci-down` (they set CI_HOME and DOCKER_GID; run it through make, not directly).
 # UI: http://127.0.0.1:8081 only. Local settings: ci/.env (template ci/.env.example; gitignored).
 # SECURITY: Jenkins gets the host's Docker socket. Whoever controls a pipeline controls the host (root-equivalent);
@@ -27,7 +27,7 @@ services:
       context: ./jenkins
     image: milk10k-jenkins:2.580.2-lts-jdk21
     # Non-root: the image's jenkins user (UID/GID 1000 = the host user owning CI_HOME) plus the group that owns the
-    # Docker socket (GID read with stat by `make ci-up`, CI-D1).
+    # Docker socket (GID read with stat by `make ci-up`).
     user: "1000:1000"
     group_add:
       - "${DOCKER_GID:?run via make ci-up (sets DOCKER_GID from the socket)}"
@@ -40,16 +40,16 @@ services:
     logging: *logging
     environment:
       # JENKINS_HOME at the same absolute path as on the host: Compose bind mounts started from a workspace are
-      # resolved by the host daemon (CI-D2).
+      # resolved by the host daemon.
       JENKINS_HOME: ${CI_HOME:?run via make ci-up}/jenkins_home
       JAVA_OPTS: "-Djenkins.install.runSetupWizard=false -Xmx${JENKINS_HEAP:-768m}"
-      # uv cache and uv-managed Python under JENKINS_HOME, so dependencies are downloaded once (CI-D9).
+      # uv cache and uv-managed Python under JENKINS_HOME, so dependencies are downloaded once.
       UV_CACHE_DIR: ${CI_HOME}/jenkins_home/caches/uv
       UV_PYTHON_INSTALL_DIR: ${CI_HOME}/jenkins_home/caches/uv-python
-      # The model package for the pipeline (M7b-2), read-only (CI-D4).
+      # The model package for the pipeline, read-only.
       MODEL_HOST_DIR: ${CI_HOME}/model/final-P1a-kg-onnx
-      # The prepared dataset, read-only, for make_sample.py --data-dir only (M7b-2, P1-BSH-03). Deliberately not
-      # MILK10K_DATA_DIR: that variable would start the 479-lesion test (CI-D6, API-D10).
+      # The prepared dataset, read-only, for make_sample.py --data-dir only. Deliberately not
+      # MILK10K_DATA_DIR: that variable would start the 479-lesion test.
       CI_DATASET_DIR: ${CI_DATASET_DIR:?set CI_DATASET_DIR in ci/.env (see ci/.env.example)}
     secrets:
       - jenkins_admin_password

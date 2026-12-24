@@ -1,8 +1,8 @@
-// MILK10k pipeline: test → build → deploy → smoke → parity → kubernetes (P1-CI-03..08, P1-CI-10). Research model, not a medical
-// device. Runs on the Jenkins controller (ci/README.md). Triggers: pollSCM H/5 on main (P1-DEC-15) and a daily
+// MILK10k pipeline: test → build → deploy → smoke → parity → kubernetes. Research model, not a medical
+// device. Runs on the Jenkins controller (ci/README.md). Triggers: pollSCM H/5 on main and a daily
 // scheduled build (cron), declared below and in the job definition (ci/jenkins/jobs.groovy). Docker commands go to the
 // host daemon and touch milk10k resources only.
-// A failed deploy is not rolled back automatically (CI-D7): see ci/README.md for the manual rollback.
+// A failed deploy is not rolled back automatically: see ci/README.md for the manual rollback.
 // Terraform checks (stage Terraform, scripts/ci_tf_check.sh) run after the tests: fmt, validate, tflint, never plan or apply.
 // Then the same image goes to the local Kubernetes cluster with Helm (stage Kubernetes, scripts/k8s_deploy.sh): rolled
 // back by Helm if it fails; skipped as UNSTABLE when the cluster is not running.
@@ -42,7 +42,7 @@ pipeline {
         // The one Python of this pipeline: the serving venv built by `make setup` (uv-managed CPython 3.12; the
         // Jenkins image has no python3). Every `python3` below (fetch_model.sh, smoke test, hygiene) is this one.
         PATH = "${env.WORKSPACE}/serving/.venv/bin:${env.PATH}"
-        // The deployed API as seen from Jenkins once it is attached to the stack network (CI-D13).
+        // The deployed API as seen from Jenkins once it is attached to the stack network.
         API_BASE_URL = 'http://api:8000'
         STACK_NETWORK = 'milk10k_default'
         // Containers of the deployed stack by label: `docker compose ps` would need the Grafana password to parse
@@ -79,7 +79,7 @@ pipeline {
                     steps { sh 'make lint' }
                 }
                 stage('Hygiene') {
-                    // P1-CI-08: no data, images, weights or secrets in the index or among untracked files.
+                    // No data, images, weights or secrets in the index or among untracked files.
                     steps { sh 'make hygiene' }
                 }
             }
@@ -108,7 +108,7 @@ pipeline {
                     def sha = sh(returnStdout: true, script: 'git rev-parse --short=7 HEAD').trim()
                     env.API_IMAGE_TAG = "${env.BUILD_NUMBER}-${sha}"
                 }
-                // No registry (CI-D3): the image stays local as milk10k-api:<build>-<sha7>.
+                // No registry: the image stays local as milk10k-api:<build>-<sha7>.
                 sh '''
                     start=$(date +%s)
                     docker build -t "milk10k-api:${API_IMAGE_TAG}" serving
@@ -121,10 +121,10 @@ pipeline {
         stage('Deploy') {
             options { timeout(time: 10, unit: 'MINUTES') }
             steps {
-                // The model package: the read-only CI copy, verified, never downloaded (CI-D4).
+                // The model package: the read-only CI copy, verified, never downloaded.
                 sh 'scripts/fetch_model.sh --check "$MODEL_HOST_DIR"'
                 // Compose project milk10k from this workspace; the Grafana password from the Jenkins credential, the
-                // same at every deploy (CI-D18); ports stay on 127.0.0.1 (compose.yaml).
+                // same at every deploy; ports stay on 127.0.0.1 (compose.yaml).
                 withCredentials([string(credentialsId: 'grafana-admin-password', variable: 'GRAFANA_ADMIN_PASSWORD')]) {
                     sh 'docker compose up -d --no-build --wait --wait-timeout 180'
                 }
@@ -157,9 +157,9 @@ pipeline {
         stage('Parity') {
             options { timeout(time: 15, unit: 'MINUTES') }
             steps {
-                // The 6 sample lesions from the read-only dataset mount (P1-BSH-03; files gitignored, deleted below,
+                // The 6 sample lesions from the read-only dataset mount (files gitignored, deleted below,
                 // never archived), then the HTTP parity test against the deployed image with the tolerance 0.002;
-                // MILK10K_DATA_DIR unset and the 479-lesion test deselected (in `make test-container`, API-D10).
+                // MILK10K_DATA_DIR unset and the 479-lesion test deselected (in `make test-container`).
                 sh 'make sample SAMPLE_DATA_DIR="$CI_DATASET_DIR"'
                 sh 'REQUIRE_MODEL_PACKAGE=1 PYTEST_ADDOPTS=-rP make test-container'
             }

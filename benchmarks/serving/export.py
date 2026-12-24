@@ -1,4 +1,4 @@
-"""P1-DEC-04: export one member (s42 fold0) to ONNX; parity vs PyTorch, CPU latency, RAM.
+"""Export one member (s42 fold0) to ONNX; parity vs PyTorch, CPU latency, RAM.
 
 Usage (from the repository root; the notebook venv has torch, milk10k, onnx and onnxruntime):
   MILK10K_DATA_DIR=... notebooks/.venv/bin/python benchmarks/serving/export.py

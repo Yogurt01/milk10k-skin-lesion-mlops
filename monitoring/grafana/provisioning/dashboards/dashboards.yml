@@ -1,4 +1,4 @@
-# Dashboard provider (P1-OBS-04/05): loads the JSON files mounted at /etc/grafana/dashboards at startup.
+# Dashboard provider: loads the JSON files mounted at /etc/grafana/dashboards at startup.
 apiVersion: 1
 
 providers:

@@ -1,4 +1,4 @@
-"""Prometheus metrics of the API (P1-OBS-01, P1-OBS-02), served at `GET /metrics`.
+"""Prometheus metrics of the API, served at `GET /metrics`.
 
 One registry per app (`ApiMetrics`), so tests can build many apps in one process. Label values are bounded:
 

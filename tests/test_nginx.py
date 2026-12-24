@@ -1,4 +1,4 @@
-"""nginx in front of the API (P1-NGX-01..04, Compose profiles `proxy` and `lb`): checks of nginx/nginx.conf and its
+"""nginx in front of the API (Compose profiles `proxy` and `lb`): checks of nginx/nginx.conf and its
 Compose services that need no running stack (the stack checks are in the checklist evidence)."""
 
 import re

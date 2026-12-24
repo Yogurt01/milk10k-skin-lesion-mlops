@@ -1,4 +1,4 @@
-// The one pipeline job (Job DSL, run by JCasC at every start; CI-D1, CI-D11, P1-DEC-15).
+// The one pipeline job (Job DSL, run by JCasC at every start).
 // Public HTTPS repository, branch main only, no pull-request or fork discovery (a plain Pipeline job, not
 // multibranch). The triggers (poll every 5 minutes, one scheduled build a day) are declared here and in the
 // Jenkinsfile: Job DSL rewrites the job at every `make ci-up`, so without them here the job would have no timer

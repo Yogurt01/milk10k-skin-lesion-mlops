@@ -1,4 +1,4 @@
-"""P1-API-05: /predict concurrency limit, bounded queue, overload 503, and liveness/readiness that never wait for the
+"""/predict concurrency limit, bounded queue, overload 503, and liveness/readiness that never wait for the
 threadpool. Real uvicorn server in a thread (see live_server.py) with a fake ensemble that blocks until released."""
 
 import socket
@@ -150,7 +150,7 @@ def _raw_post(base: str) -> socket.socket:
 
 def test_capacity_is_fully_back_after_queued_clients_disconnect():
     """Queued clients that disconnect do not leak slots. They stay queued until a slot frees; their predictions are
-    then skipped (P1-API-12, asserted in the test below; before that fix they still ran, see qa.md M13)."""
+    then skipped (asserted in the test below; before that fix they still ran)."""
     ensemble = BlockingEnsemble()
     app = _app(ensemble, running=1, queued=2)
     limiter = app.state.limiter
@@ -175,7 +175,7 @@ def test_capacity_is_fully_back_after_queued_clients_disconnect():
 
 
 def test_a_client_that_disconnected_while_queued_is_not_predicted(monkeypatch, caplog):
-    """P1-API-12: a queued request whose client is gone gets its slot, skips the prediction (logged and counted as
+    """A queued request whose client is gone gets its slot, skips the prediction (logged and counted as
     499) and frees the slot at once; a queued request whose client is still connected is predicted as before."""
     seen = []  # one entry per finished disconnect listener: True = the client disconnected
     listen = api._client_disconnected
@@ -230,7 +230,7 @@ def test_a_client_that_disconnected_while_queued_is_not_predicted(monkeypatch, c
 
 
 def test_a_failed_disconnect_listener_lets_the_prediction_run(monkeypatch, caplog):
-    """P1-API-12: if the listener's receive() raises while the request is queued, the client counts as connected:
+    """If the listener's receive() raises while the request is queued, the client counts as connected:
     the request is predicted as before (200) and the failure is logged once at DEBUG."""
     failures = []
     listen = api._client_disconnected

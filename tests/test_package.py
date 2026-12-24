@@ -91,7 +91,7 @@ def test_real_package_loads_all_members(loaded_package):
 def test_onnxruntime_telemetry_default_in_a_clean_process(
     tmp_path, env_value, import_ort_first, expected, error_logged
 ):
-    """P1-API-13: importing milk10k_serving.package sets ORT_DISABLE_TELEMETRY=1 unless the environment has a value;
+    """Importing milk10k_serving.package sets ORT_DISABLE_TELEMETRY=1 unless the environment has a value;
     onnxruntime reads it at its own import, so an earlier import without the variable is reported."""
     code = (
         ("import onnxruntime\n" if import_ort_first else "")
@@ -103,7 +103,7 @@ def test_onnxruntime_telemetry_default_in_a_clean_process(
     env = {"PATH": ""} | ({"ORT_DISABLE_TELEMETRY": env_value} if env_value is not None else {})
     if import_ort_first and env_value is None:
         # The real onnxruntime imported with telemetry on opens a connection to its collector and writes a device ID
-        # under the user's home (P1-API-14). The package only checks sys.modules, so a stub module is enough here.
+        # under the user's home. The package only checks sys.modules, so a stub module is enough here.
         stub = tmp_path / "onnxruntime"
         stub.mkdir()
         (stub / "__init__.py").write_text('"""Stub: stands in for onnxruntime in this test only."""\n')

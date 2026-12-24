@@ -22,7 +22,7 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
-# Decoded-image cap (P1-API-09): every MILK10k image is at most 600 x 450 = 270,000 pixels; 25 M pixels still accepts a
+# Decoded-image cap: every MILK10k image is at most 600 x 450 = 270,000 pixels; 25 M pixels still accepts a
 # 24-megapixel camera photo. One decoded RGB image at the cap is 75 MB (uint8).
 MAX_IMAGE_PIXELS_DEFAULT = 25_000_000
 

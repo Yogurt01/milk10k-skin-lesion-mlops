@@ -1,4 +1,4 @@
-"""P1-PY-07: request id per request (accepted or generated, echoed in X-Request-ID, on every log line) and an
+"""Request id per request (accepted or generated, echoed in X-Request-ID, on every log line) and an
 access log line with ids, sizes, status and latency only (never image bytes or metadata values)."""
 
 import logging
