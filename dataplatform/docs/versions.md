@@ -169,6 +169,28 @@ Checked against PyPI (JSON API), Docker Hub (`docker buildx imagetools inspect`)
 
 **Image size.** The spike installed these packages on top of the Spark job image: +754 MB, of which 477 MB is the PyPI `pyspark` wheel that the `spark` extra pulls in. The job image already has PySpark in `/opt/spark/python`, so the build leaves that package out (`uv export --no-emit-package pyspark`, `FEAST_UV_EXPORT` in the Makefile). Measured: the Feast image `milk10k-data/feast:0.69.0-py3.12` is 3,900 MB, the job image it is built from 3,511 MB, so +389 MB (the estimate was about 280 MB). `PYTHONPATH` points at the job image's `pyspark.zip` and `py4j` zip.
 
+## GKE block (checked, not built yet)
+
+Read from the release APIs, Helm repository indexes, chart sources and Google's release-note feeds when the GKE design was written; nothing below has been installed. Design: [gke-design.md](gke-design.md).
+
+| Component | Version | Facts that matter here | Source |
+|---|---|---|---|
+| GKE | REGULAR channel; its default for new clusters is **1.36.6-gke.1146000** (STABLE: 1.35.9-gke.1673001), as of the release notes of 2026-12-10 | the cluster follows the channel (no pinned minor version), as in phase 1; the version actually created is read with `gcloud container clusters describe` in the first session | <https://cloud.google.com/feeds/gke-regular-channel-release-notes.xml>, <https://cloud.google.com/feeds/gke-stable-channel-release-notes.xml> |
+| Terraform | **1.17.3** (released 2026-12-02) | phase 1 requires `>= 1.17.0, < 2.0.0`; the same range | <https://github.com/hashicorp/terraform/releases/tag/v1.17.3> |
+| Terraform google provider | **8.12.0** (the newest release in the registry) | the version phase 1 pins | <https://registry.terraform.io/providers/hashicorp/google/8.12.0> |
+| Spark Operator (kubeflow) | chart and app **2.6.1** (released 2026-12-08) | the controller image is built on `apache/spark:4.2.1-scala2.13-java21-ubuntu`, so it submits with a Spark 4.2.1 client while our driver image runs Spark 4.1.4 (checked first in session 1); the mutating webhook is on by default and generates its own certificate (no cert-manager) | <https://github.com/kubeflow/spark-operator/releases/tag/v2.6.1>, `Dockerfile` and `charts/spark-operator-chart/values.yaml` at that tag, <https://kubeflow.github.io/spark-operator/index.yaml> |
+| Flink Kubernetes Operator | **1.16.1** (Helm chart from the Apache download area, file date 2026-09-17; operator image `ghcr.io/apache/flink-kubernetes-operator:1c895a3` in the chart) | its `FlinkVersion` enum lists `v2_3` (and `v2_4`), so Flink 2.3.1 is supported; the chart's webhook (`webhook.create: true` by default) needs cert-manager; with `webhook.create=false` no cert-manager is needed | <https://downloads.apache.org/flink/flink-kubernetes-operator-1.16.1/>, `FlinkVersion.java` on branch `release-1.16` |
+| cert-manager (not used) | 1.22.0 (released 2026-12-17) | only needed if the Flink operator's webhook were enabled | <https://github.com/cert-manager/cert-manager/releases/tag/v1.22.0> |
+| Apache Airflow Helm chart | **1.22.0** (the newest release; `appVersion` and default image 3.2.2) | our Airflow is 3.4.1: set `airflowVersion: "3.4.1"` and our image; the chart's templates only branch on `>= 3.0.0` (counted in the 1.22.0 templates); the chart on Airflow's main branch (2.0.0, `appVersion` 3.4.1) is unreleased and not used; the bundled PostgreSQL (Bitnami subchart) is switched off | <https://airflow.apache.org/index.yaml>, <https://downloads.apache.org/airflow/helm-chart/1.22.0/> |
+| Airflow Kubernetes provider | `apache-airflow-providers-cncf-kubernetes` 12.0.0 | already pinned in the committed constraints file (Orchestration stage above) | constraints file |
+| Kafka on GKE | `apache/kafka` **4.4.0**, the digest already pinned (Stream stage) | one KRaft broker as a StatefulSet | as above |
+| Strimzi (compared, not adopted) | 1.4.0 (released 2026-12-14) | supports Kafka 4.3.0-4.3.2 and 4.4.0, KRaft only; adds an operator and its own Kafka images | <https://github.com/strimzi/strimzi-kafka-operator/releases/tag/1.4.0>, `kafka-versions.yaml` at that tag |
+| MinIO on GKE | the Chainguard digest already pinned (Lake stage), own manifests | the MinIO operator repository was archived (last push 2026-03-20, last release v7.1.1) and so was the server repository (last push 2026-04-24, last release `RELEASE.2025-10-15T17-29-55Z`); no Bitnami chart | <https://github.com/minio/operator>, <https://github.com/minio/minio> |
+| Valkey on GKE | 9.2.2, the digest already pinned (Feature store stage) | one replica, no volume | as above |
+| Storage Transfer Service | service, no version | agentless transfers "No charges"; the S3 source needs AWS credentials; the URL-list source (`TsvHttpData-1.0`) needs public HTTPS with range requests and `Content-Length` | <https://cloud.google.com/storage-transfer/pricing>, <https://cloud.google.com/storage-transfer/docs/source-amazon-s3>, <https://cloud.google.com/storage-transfer/docs/create-url-list> |
+
+New jars for the full-set warehouse on GCS (`iceberg-gcp-bundle` 1.12.0, the Hadoop GCS connector) are pinned with checksums when the Spark image is split, not here.
+
 ## Local tooling at the time of pinning
 
 Docker Engine 29.10.2, Docker Compose v5.8.1.
