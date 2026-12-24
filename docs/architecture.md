@@ -151,6 +151,11 @@ threadpool, so at most `MAX_CONCURRENT_PREDICTIONS` threads do inference. `/heal
 
 [![Sequence diagram: steps 1 to 31 of a POST /predict request, between Client, uvicorn / FastAPI, get_predictor, PredictionLimiter, read_limited, metadata_errors, Predictor, to_response, the model-loader thread and Jaeger (OTLP)](diagrams/predict-request-path.svg)](images/predict-request-path.png)
 
+Each flow in sections 2 to 4 also has an interactive version in docs/diagrams/
+([predict-request-path.html](diagrams/predict-request-path.html), [cicd-flow.html](diagrams/cicd-flow.html),
+[ci-network.html](diagrams/ci-network.html)): download the file and open it in a browser, then click a step or use the
+left and right arrow keys (Esc shows all steps).
+
 Details not shown in the diagram:
 
 - At startup the lifespan hook calls `ModelState.start()`. `verify_package` checks the size and sha256 of every file

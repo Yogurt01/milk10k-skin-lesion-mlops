@@ -123,6 +123,7 @@ The parity tests need six sample lesions from the MILK10k dataset, which is not 
 - **Checkpoints and model package:** derived from the MILK10k data, so they may be used and shared for
   **non-commercial purposes only**, under compatible terms. They are not stored in git.
 - **Pretrained initialisation:** the `timm/resnet18.a1_in1k` weights are Apache-2.0.
+- **Diagram logos:** Logos in the diagrams belong to their respective projects and are used only to identify them.
 
 ## Feedback
 
