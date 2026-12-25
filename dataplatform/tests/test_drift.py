@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import csv
 import importlib.util
-import math
 import sys
 from pathlib import Path
 
@@ -36,7 +35,7 @@ def test_reference_file_matches_the_oof_files_and_their_sha256():
     assert sum(loadgen.read_reference(REFERENCE).values()) == 5240
 
 
-def test_exporter_shows_only_a_later_window_and_nan_for_a_missing_psi():
+def test_exporter_shows_only_a_later_window_and_no_psi_sample_when_it_is_null():
     prometheus_client = pytest.importorskip("prometheus_client")
     exporter = load("exporter", ROOT / "events" / "exporter.py")
     registry = prometheus_client.CollectorRegistry()
@@ -49,6 +48,11 @@ def test_exporter_shows_only_a_later_window_and_nan_for_a_missing_psi():
     def value(name, labels=None):
         return registry.get_sample_value(name, labels or {})
 
+    # before the first window: no window sample at all (a plain Gauge would export 0)
+    for name in ("prediction_window_psi", "prediction_window_events", "prediction_window_mean_p_malignant",
+                 "prediction_window_end_timestamp_seconds"):  # fmt: skip
+        assert value(name) is None, name
+    assert value("prediction_reference_share", {"class": "BCC"}) == pytest.approx(0.492176)
     assert gauges.update(row("2026-12-25T10:05:00", 300, 0.42))
     assert value("prediction_window_psi") == 0.42 and value("prediction_window_events") == 300
     assert value("prediction_window_share", {"class": "NV"}) == 0.75
@@ -56,8 +60,11 @@ def test_exporter_shows_only_a_later_window_and_nan_for_a_missing_psi():
     assert value("prediction_window_end_timestamp_seconds") == 1798193100.0  # 2026-12-25T10:05:00Z
     assert not gauges.update(row("2026-12-25T10:04:00", 10, 0.01))  # older: ignored
     assert value("prediction_window_psi") == 0.42
-    assert gauges.update(row("2026-12-25T10:06:00.000", 50, None))
-    assert math.isnan(value("prediction_window_psi")) and value("prediction_windows_consumed_total") == 3
+    assert gauges.update(row("2026-12-25T10:06:00.000", 50, None))  # under 100 events: psi is NULL
+    assert value("prediction_window_psi") is None and value("prediction_window_events") == 50
+    exposition = prometheus_client.generate_latest(registry).decode()
+    assert "\nprediction_window_psi " not in exposition and "NaN" not in exposition
+    assert value("prediction_windows_consumed_total") == 3
 
 
 def test_loadgen_requests_real_milk10k_metadata_and_the_placeholder_only_for_ham10000(tmp_path):

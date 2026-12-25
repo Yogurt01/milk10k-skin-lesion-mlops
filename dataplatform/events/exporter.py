@@ -2,8 +2,10 @@
 
 Consumer group drift-exporter; at start it reads from the latest offset (--from-earliest for the replay variant),
 then every new window. Only a window that ends later than the one shown replaces it, so a replayed or duplicated
-row never moves the view back. A NULL psi (fewer than 100 events) is exported as NaN, which the dashboard shows as
-a gap. Runs in the Feast image, which has both packages (prometheus-client, confluent-kafka).
+row never moves the view back. Nothing about the window is exported before the first one arrives, and a NULL psi
+(fewer than 100 events) exports no psi sample at all, so Prometheus marks the series stale and the dashboard shows
+a gap (a plain Gauge would export 0 from the start). Runs in the Feast image, which has both packages
+(prometheus-client, confluent-kafka).
 """
 
 from __future__ import annotations
@@ -11,15 +13,41 @@ from __future__ import annotations
 import argparse
 import csv
 import json
-import math
 import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
 from prometheus_client import CollectorRegistry, Counter, Gauge, start_http_server
+from prometheus_client.core import GaugeMetricFamily
 
 CLASSES = ("AKIEC", "BCC", "BEN_OTH", "BKL", "DF", "INF", "MAL_OTH", "MEL", "NV", "SCCKA", "VASC")
+
+
+class LatestWindow:
+    """Collector for the unlabelled values of the window shown: no sample before the first window, none for a
+    NULL psi."""
+
+    METRICS = (
+        ("prediction_window_events", "Predictions in the latest window.", "events"),
+        ("prediction_window_psi", "PSI of the latest window against the reference (no sample below 100 events).",
+         "psi"),
+        ("prediction_window_mean_p_malignant", "Mean P(malignant) in the latest window.", "mean_p_malignant"),
+        ("prediction_window_end_timestamp_seconds", "End of the latest window (Unix time).", "window_end"),
+    )  # fmt: skip
+
+    def __init__(self) -> None:
+        self.values: dict[str, float] = {}
+
+    def collect(self):
+        for name, help_text, key in self.METRICS:
+            if key in self.values:
+                family = GaugeMetricFamily(name, help_text)
+                family.add_metric([], self.values[key])
+                yield family
+
+    def describe(self):
+        return []  # values are unknown until a window arrives; avoids a collect() at registration
 
 
 class DriftGauges:
@@ -30,13 +58,8 @@ class DriftGauges:
                     ["class"], registry=registry)  # fmt: skip
         for name, value in reference.items():
             ref.labels(name).set(value)
-        self.events = Gauge("prediction_window_events", "Predictions in the latest window.", registry=registry)
-        self.psi = Gauge("prediction_window_psi", "PSI of the latest window against the reference (NaN below 100 "
-                         "events).", registry=registry)  # fmt: skip
-        self.mean_p = Gauge("prediction_window_mean_p_malignant", "Mean P(malignant) in the latest window.",
-                            registry=registry)  # fmt: skip
-        self.window_end = Gauge("prediction_window_end_timestamp_seconds", "End of the latest window (Unix time).",
-                                registry=registry)  # fmt: skip
+        self.latest = LatestWindow()
+        registry.register(self.latest)
         self.windows = Counter("prediction_windows_consumed_total", "Window rows read from the topic.",
                                registry=registry)  # fmt: skip
         self.shown_end: float | None = None
@@ -48,12 +71,12 @@ class DriftGauges:
         if self.shown_end is not None and end <= self.shown_end:
             return False
         self.shown_end = end
-        self.window_end.set(end)
-        self.events.set(row["events"])
+        values = {"window_end": end, "events": float(row["events"]), "mean_p_malignant": float(row["mean_p_malignant"])}
+        if row.get("psi") is not None:
+            values["psi"] = float(row["psi"])
+        self.latest.values = values
         for name in CLASSES:
             self.share.labels(name).set(row[f"share_{name}"])
-        self.mean_p.set(row["mean_p_malignant"])
-        self.psi.set(math.nan if row.get("psi") is None else row["psi"])
         return True
 
 
