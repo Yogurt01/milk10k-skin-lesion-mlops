@@ -26,7 +26,8 @@ RUN uv pip install --no-cache --require-hashes -r /tmp/requirements-test.txt \
     --constraint /opt/airflow-constraints/constraints-3.12.txt
 
 # Kubernetes target (the GKE image, built by Cloud Build): the runtime image plus the cncf-kubernetes provider of the
-# same constraints file (KubernetesPodOperator for DP_RUNNER=kubernetes) and the DAGs baked in. Not used locally.
+# same constraints file (KubernetesPodOperator for DP_RUNNER=kubernetes) and the DAGs baked in. Locally only as the base
+# of kubernetes-test.
 FROM runtime AS kubernetes
 RUN uv pip install --no-cache \
         "apache-airflow==3.4.1" \
@@ -34,5 +35,11 @@ RUN uv pip install --no-cache \
         --constraint /opt/airflow-constraints/constraints-3.12.txt \
     && uv pip check
 COPY --chown=airflow:0 dags /opt/airflow/dags
+
+# Tests of the Kubernetes runner (make test-dags-kubernetes): the kubernetes target plus the same hashed pytest set.
+FROM kubernetes AS kubernetes-test
+COPY requirements-test.txt /tmp/requirements-test.txt
+RUN uv pip install --no-cache --require-hashes -r /tmp/requirements-test.txt \
+    --constraint /opt/airflow-constraints/constraints-3.12.txt
 
 FROM runtime

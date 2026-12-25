@@ -372,7 +372,7 @@ stats: ## Sample docker stats (project and Airflow job containers) every 5 s for
 	@python3 tools/sample_stats.py --project $(PROJECT) --seconds $(DURATION)
 
 # ---------------------------------------------------------------- orchestration (docs/orchestration-design.md)
-.PHONY: airflow-secrets airflow-image airflow-test-image test-dags airflow-trigger airflow-fault-demo airflow-runs \
+.PHONY: airflow-secrets airflow-image airflow-test-image test-dags test-dags-kubernetes airflow-trigger airflow-fault-demo airflow-runs \
 	airflow-tasks airflow-log airflow-pause airflow-unpause snapshot-report docker-api-check stats \
 	jenkins-phase2-lint jenkins-phase2-register jenkins-phase2-build jenkins-phase2-status
 AIRFLOW_EXEC = $(COMPOSE) exec -T airflow-scheduler
@@ -394,6 +394,14 @@ test-dags: airflow-test-image ## DAG import and integrity tests in the Airflow t
 	docker run --rm --network none -v "$(CURDIR)/airflow:/opt/dataplatform/airflow:ro" -w /opt/dataplatform/airflow \
 		-e PYTHONDONTWRITEBYTECODE=1 -e AIRFLOW_HOME=/tmp/airflow-home -e AIRFLOW__CORE__LOAD_EXAMPLES=False \
 		-e DP_JOB_IMAGE=$(JOB_IMAGE)-test -e DP_FEAST_IMAGE=$(FEAST_IMAGE)-test --entrypoint python $(AIRFLOW_IMAGE)-test -m pytest -q -p no:cacheprovider tests
+
+# The same tests plus those of the Kubernetes runner, in the kubernetes target with pytest (DP_RUNNER=kubernetes).
+test-dags-kubernetes: ## DAG tests with DP_RUNNER=kubernetes in the kubernetes image target plus pytest (--network none)
+	docker build --target kubernetes-test -t $(AIRFLOW_IMAGE)-kubernetes-test airflow
+	docker run --rm --network none -v "$(CURDIR)/airflow:/opt/dataplatform/airflow:ro" -w /opt/dataplatform/airflow \
+		-e PYTHONDONTWRITEBYTECODE=1 -e AIRFLOW_HOME=/tmp/airflow-home -e AIRFLOW__CORE__LOAD_EXAMPLES=False \
+		-e DP_JOB_IMAGE=$(JOB_IMAGE)-test -e DP_FEAST_IMAGE=$(FEAST_IMAGE)-test --entrypoint python \
+		$(AIRFLOW_IMAGE)-kubernetes-test -m pytest -q -p no:cacheprovider tests/test_kubernetes_runner.py
 
 airflow-unpause: ## Turn on the daily schedule of lake_batch (the scheduler then starts the last complete day's run)
 	$(AIRFLOW_EXEC) airflow dags unpause lake_batch
