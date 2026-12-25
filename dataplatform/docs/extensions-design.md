@@ -62,7 +62,7 @@ POST /predict ──(after the response is built, flag on)──► librdkafka q
 | Variable | Default | Meaning |
 |---|---|---|
 | `PREDICTION_EVENTS` | `false` | turns the publisher on |
-| `PREDICTION_EVENTS_BOOTSTRAP` | empty | Kafka bootstrap servers; required when the flag is on (startup fails with a clear message otherwise, as for any invalid setting) |
+| `PREDICTION_EVENTS_BOOTSTRAP` | empty | Kafka bootstrap servers; must be set when the flag is on (startup fails with a clear message otherwise, as for any invalid setting) |
 | `PREDICTION_EVENTS_TOPIC` | `serving.prediction-events` | topic name |
 
 **Flag off is the current behaviour, exactly.** With the flag off, `create_app` creates no publisher (`app.state.events = None`). It imports nothing new: the Kafka client is imported inside the publisher module's constructor, which only runs with the flag on. It registers no new metric. `/predict` gains one line, `if events is not None: events.publish(...)`, after the existing `p_malignant` observation, and that line does nothing when the publisher is `None`. The lifespan gains a matching `if` for the flush on shutdown. So with the flag off:
@@ -176,7 +176,7 @@ A window with fewer than 100 events gets `psi = NULL`, so the dashboard shows a 
 - `prediction_window_events`, `prediction_window_psi`, `prediction_window_mean_p_malignant`;
 - `prediction_window_end_timestamp_seconds`, for a "last window" age panel.
 
-**The scrape job.** Prometheus only scrapes the targets in its file, so `monitoring/prometheus/prometheus.yml` needs one more job. This is a change outside the agreed touch points (§5) and needs approval first. The job uses DNS discovery, as the existing `api` job does:
+**The scrape job.** Prometheus only scrapes the targets in its file, so `monitoring/prometheus/prometheus.yml` needs one more job. This is a change outside the first agreed touch points (§5); it is approved. The job uses DNS discovery, as the existing `api` job does:
 
 ```yaml
   - job_name: prediction-drift
@@ -254,20 +254,17 @@ The windows then come from event time, so the dashboard shows the same result, a
 
 ### 2.8 Load generator
 
-`dataplatform/events/loadgen.py` sends `POST /predict` requests at a fixed rate (default 1 request/s, at most 2 in flight, matching the API's two prediction slots).
+`dataplatform/events/loadgen.py` sends `POST /predict` requests at a fixed rate (default 1 request/s, at most 2 in flight, matching the API's two prediction slots). It runs two phases, 10 minutes each:
 
-**Images and metadata.** It reads the HAM10000 images of the sample package (`DP_DATA_DIR`, the same files as the lake) and their sex and age from the package metadata. The site is left out: optional, sent as missing. The API requires a skin-type code that HAM10000 does not have, so the generator sends a fixed `fitzpatrick_type=3`. That is a stated placeholder, not data.
+| Phase | Images | Metadata | Source |
+|---|---|---|---|
+| `reference-like` | MILK10k: the 479 lesions of the main project's test set | their real metadata (age, sex, site, skin type) from `test_metadata.csv` | `MILK10K_DATA_DIR`, the prepared dataset the full parity test uses |
+| `shifted` | HAM10000: the images of the sample package | sex and age from the package metadata; site sent as missing; `fitzpatrick_type=3` | `DP_DATA_DIR`, the same files as the lake |
 
-**Two mixes:**
-
-- `--mix natural`: the package as it is, about two thirds nevi.
-- `--mix reference`: images drawn per HAM class so that the class mix is close to the reference.
-
-The demo runs 10 minutes of `reference`, then 10 minutes of `natural`. The dashboard should show PSI rising from the first to the second half.
-
-The HAM10000 images are not MILK10k images: this demo shows dataset shift on real data, not a model failure.
-
-Licence: CC BY-NC 4.0 per image, non-commercial; no image leaves the laptop.
+- **No selection by prediction.** Images are taken in a fixed shuffled order (seed 7), never chosen by what the model predicts for them. Selecting by prediction would make the drift view show the selection.
+- **What the PSI rise means.** The reference is the model's predicted class mix on MILK10k training data (§2.4). The first phase sends other MILK10k lesions, so its PSI should stay low. The second phase sends HAM10000 images, a different dataset (other clinics, dermoscopic images only, a different class mix), so its PSI should rise. The dashboard shows a real domain shift, MILK10k → HAM10000, on real images; it is not a model failure, and it is not staged.
+- **The skin-type placeholder.** The API requires a skin-type code. HAM10000 has none, so only the `shifted` phase sends a fixed `fitzpatrick_type=3`. That is a stated placeholder, not data, and it is part of the shift the dashboard shows. The `reference-like` phase sends the real values.
+- **Licence.** Both datasets are CC BY-NC 4.0 (MILK10k: MILK study team; HAM10000: per image), non-commercial use. No image leaves the laptop.
 
 ### 2.9 Tests and evidence
 
@@ -295,7 +292,7 @@ Licence: CC BY-NC 4.0 per image, non-commercial; no image leaves the laptop.
 
 - the main project's `make test` and the parity tests passing with the change;
 - a measured flag-off comparison: the `/predict` response and `/metrics` series names before and after the change;
-- the Grafana dashboard during the two-mix demo;
+- the Grafana dashboard during the two-phase demo (MILK10k, then HAM10000);
 - `docker stats` peaks.
 
 Screenshot: the dashboard with both halves of the demo.
@@ -455,13 +452,13 @@ Every file of the main project these items would change:
 | `serving/src/milk10k_serving/events.py` (new) | the publisher | the feature | yes (API flag) |
 | `serving/src/milk10k_serving/settings.py` | three settings and their docstring lines | the flag and its options | yes (API flag) |
 | `serving/src/milk10k_serving/api.py` | create the publisher when the flag is on; one `publish` call in `/predict`; flush in the lifespan | the feature | yes (API flag) |
-| `serving/pyproject.toml` | an optional extra `events = ["confluent-kafka"]` | `tests/test_dependencies.py` requires every import under `serving/src` to be declared; the extra is not installed in the main image | **no: needs approval** |
-| `.env.example` (repository root) | the three variables, empty | `tests/test_settings.py::test_env_example_lists_every_setting` requires every setting to be listed | **no: needs approval** |
-| `tests/test_prediction_events.py` (new) | the tests of §2.9 | flag-off and flag-on behaviour must be tested where the main CI runs | **no: needs approval** |
-| `monitoring/prometheus/prometheus.yml` | one scrape job with DNS discovery | Prometheus cannot see the exporter otherwise (§2.5) | **no: needs approval** |
+| `serving/pyproject.toml` | an optional extra `events = ["confluent-kafka"]` | `tests/test_dependencies.py` requires every import under `serving/src` to be declared; the extra is not installed in the main image | **outside the first list: approved** |
+| `.env.example` (repository root) | the three variables, empty | `tests/test_settings.py::test_env_example_lists_every_setting` requires every setting to be listed | **outside the first list: approved** |
+| `tests/test_prediction_events.py` (new) | the tests of §2.9 | flag-off and flag-on behaviour must be tested where the main CI runs | **outside the first list: approved** |
+| `monitoring/prometheus/prometheus.yml` | one scrape job with DNS discovery | Prometheus cannot see the exporter otherwise (§2.5) | **outside the first list: approved** |
 | `monitoring/grafana/dashboards/prediction-drift.json` (new) | the dashboard | the feature | yes (Grafana file) |
 | `artifacts/mlflow/mlflow.db` (data, gitignored) | a new experiment's rows | the lineage runs | yes (MLflow experiment) |
-| `serving/README.md` | a short paragraph on the flag | documentation | **no: needs approval** (can be left out; the settings docstring documents the variables) |
+| `serving/README.md` | a short paragraph on the flag | documentation | **outside the first list: approved** |
 
 Not changed:
 
@@ -487,15 +484,16 @@ The scan changes only `dataplatform/ci/Jenkinsfile` and adds `dataplatform/ci/tr
 | Image scan | any time; best right after the image slimming, so the first baseline is of the final images (the scan follows the Makefile tags either way) | the image builds (disk and CPU); a GKE session needs no local images, so scanning between sessions is fine | 1-1.5 |
 | Training-set lineage | after the Feast image is slimmed (the job is baked into that image, so it is rebuilt once); before or after the GKE block | the image builds; any other stack (it needs the features profile, up to about 3 GB with Spark) | 1.5-2 |
 | Prediction drift view | after the Flink image is slimmed; outside GKE sessions and with every other stack off (about 4.2 GiB) | everything else, including image builds and Jenkins | 3-4 |
-| **Total** | | | **5.5-7.5** (the current estimate for the stage is 3-5: about 2-3 hours more, mostly the main-project change and its tests) |
+| **Total** | | | **5.5-7.5** (re-estimated from 3-5: about 2-3 hours more, mostly the main-project change and its tests) |
 
-The phase 1 change (§5) waits for approval before any code is written. If it is not approved, the drift view can be built up to the output topic with a JSON-file source standing in for the API.
+The main-project change (§5) is approved. The build starts after the slimmed images are on the integration branch.
 
-## 8. Open questions
+## 8. Decisions
 
-1. Approve the main-project files outside the agreed touch points (§5): the optional extra in `serving/pyproject.toml`, the three lines in `.env.example`, the new test file, and the Prometheus scrape job. Optionally a paragraph in `serving/README.md`.
-2. JSON events instead of Avro through Apicurio (§2.3).
-3. Reference = the model's out-of-fold predicted class shares, measure = smoothed PSI over 5-minute hop windows (§2.4).
-4. A fixed `fitzpatrick_type=3` in the load generator for HAM10000 images (§2.8).
-5. Trivy policy: report-only first, then fail on fixed CRITICAL findings with a dated ignore file (§4.2).
-6. Training-set store: the main project's SQLite store through its MLflow venv, with the copy-and-check guard (§3.2).
+1. **Main-project files.** Approved beyond the first list: the optional extra `events` in `serving/pyproject.toml`, the three empty `PREDICTION_EVENTS*` variables in `.env.example`, `tests/test_prediction_events.py`, one scrape job in `monitoring/prometheus/prometheus.yml`, and a short paragraph in `serving/README.md` (§5).
+2. **Events.** JSON, not Avro through Apicurio (§2.3).
+3. **Drift measure.** Reference = the model's out-of-fold predicted class shares; smoothed PSI; 5-minute windows sliding every minute; no value below 100 events (§2.4). The load generator sends MILK10k test lesions with their real metadata, then HAM10000 images; no image is selected by its prediction (§2.8).
+4. **Skin-type placeholder.** `fitzpatrick_type=3` only in the HAM10000 phase, documented (§2.8).
+5. **Image scan.** The first build is report-only; after that, a CRITICAL finding with a fix fails the stage; accepted findings go in a dated ignore file with reasons (§4.2).
+6. **Lineage store.** The main project's MLflow store through its venv, with the copy-and-check guard (§3.2).
+7. **Effort.** 5.5-7.5 hours of hands-on work for the three items (§7).
