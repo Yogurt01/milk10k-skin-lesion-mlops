@@ -39,15 +39,9 @@ resource "google_container_cluster" "this" {
 
   deletion_protection = false
 
-  # The default pool is created and removed at once; the two pools below are the only ones.
-  remove_default_node_pool = true
-  initial_node_count       = 1
-  node_config {
-    service_account = data.google_service_account.nodes.email
-    oauth_scopes    = ["https://www.googleapis.com/auth/cloud-platform"]
-    disk_size_gb    = 30
-    disk_type       = "pd-standard"
-  }
+  # No default pool: the two pools below are the only ones. From GKE 1.36.4-gke.1469000 a cluster can be made with
+  # zero nodes; remove_default_node_pool is deprecated there.
+  initial_node_count = 0
 
   network         = "default"
   networking_mode = "VPC_NATIVE"
@@ -118,7 +112,7 @@ resource "google_container_cluster" "this" {
   resource_labels = local.labels
 
   lifecycle {
-    # node_config describes the removed default pool only; the exclusion is fixed at creation.
+    # node_config is filled in by GKE for a cluster without a default pool; the exclusion is fixed at creation.
     ignore_changes = [node_config, maintenance_policy]
   }
 }
