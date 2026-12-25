@@ -1,0 +1,30 @@
+# Values of the Apache Airflow chart 1.22.0 for the GKE run (docs/gke-design.md §4.5), checked on the laptop with
+# `make -C dataplatform gke-helm-check` (helm lint and helm template; nothing is installed). The chart's default is
+# Airflow 3.2.2; our image is 3.4.1 (the kubernetes target of airflow/Dockerfile, built by Cloud Build). The image
+# repository and tag are set at install time (--set), so no project id is written here.
+airflowVersion: "3.4.1"
+defaultAirflowRepository: REGISTRY/airflow
+defaultAirflowTag: "3.4.1-py3.12-GITSHA"
+executor: LocalExecutor
+# Our own airflow-db (PostgreSQL 18.7 digest), not the chart's bundled PostgreSQL.
+postgresql:
+  enabled: false
+data:
+  metadataSecretName: airflow-metadata
+fernetKeySecretName: airflow-fernet
+apiSecretKeySecretName: airflow-api-secret
+jwtSecretName: airflow-jwt
+migrateDatabaseJob:
+  useHelmHooks: false
+# The image has no FAB provider: SimpleAuthManager as locally, so the chart's user job is off.
+createUserJob:
+  enabled: false
+config:
+  core:
+    auth_manager: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+# The DAGs are baked into the image.
+dags:
+  persistence:
+    enabled: false
+  gitSync:
+    enabled: false

@@ -1,0 +1,7 @@
+# Copy to terraform.tfvars (gitignored) and fill in; keep the filled copy under DP_DATA_DIR, never in the repository.
+project_id  = "your-new-project-id"
+admin_cidrs = ["203.0.113.10/32"] # your public address (documentation range shown here)
+# node_plan      = "full"        # full (12 vCPU), reduced (8) or minimal (4): from the quotas read in the runbook
+# boot_disk_type = "pd-balanced" # pd-standard when the SSD quota is below the plan's need
+# boot_disk_gb   = 50
+# session_hours  = 8

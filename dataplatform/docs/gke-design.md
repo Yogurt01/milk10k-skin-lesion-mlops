@@ -8,9 +8,9 @@ Every cost marked [verify] is an estimate from a price page or a third-party cal
 
 | Topic | Choice | Section |
 |---|---|---|
-| Project | a new Google Cloud project used only by this platform, with a USD 100 budget alert scoped to it; created by hand from the runbook | §7 |
+| Project | a new Google Cloud project used only by this platform, with a USD 100 budget alert scoped to it (made in the console, credits excluded); created by hand from the runbook | §7, [gke-runbook.md](gke-runbook.md) |
 | Region | `us-central1`, zone `us-central1-a` | §7 |
-| Terraform | two roots under `dataplatform/deploy/terraform/`: `base` (kept between sessions: buckets, registry, catalog disk, budget, service accounts) and `cluster` (created and destroyed each session) | §5 |
+| Terraform | two roots under `dataplatform/deploy/terraform/`: `base` (kept between sessions: buckets, registry, catalog disk, service accounts) and `cluster` (created and destroyed each session); local, gitignored state; a leftover check of every billable resource type after each session | §5 |
 | Full-set lake | the Iceberg warehouse of the full set on **GCS** (`GCSFileIO`), in the same JDBC catalog; MinIO on GKE serves the sample lake | §3 |
 | Catalog | in-cluster PostgreSQL on a small persistent disk owned by the `base` root, kept between sessions | §3.3 |
 | Transfer | Storage Transfer Service with a URL list, straight from the public ISIC bucket into GCS; a GCE VM only as the fallback | data-plan §4 |
@@ -18,7 +18,8 @@ Every cost marked [verify] is an estimate from a price page or a third-party cal
 | Flink input | the CDC stack runs on GKE too (clinic-db, Debezium Connect, Apicurio, the writer), so the Flink job is unchanged | §4.4 |
 | Airflow | official chart 1.22.0, our Airflow 3.4.1 image, LocalExecutor; every task a KubernetesPodOperator pod through the existing runner factory | §4.5 |
 | Feature store on GKE | `feast_materialize` stays in the DAG; Valkey without persistence, filled by the DAG's own materialise | §4.6 |
-| Node pools | `core`: 2 × e2-standard-4 on demand; `batch`: e2-standard-4 Spot, 0-1 nodes | §6.1 |
+| Images | built and pushed by **Cloud Build** from the committed tree (`make cloud-build`); only the build contexts are uploaded (about 0.5 MB) | §4.2 |
+| Node pools | `core`: 2 × e2-standard-4 on demand; `batch`: e2-standard-4 Spot, 0-1 nodes; smaller plans for a lower quota; no surge nodes | §6.1 |
 | Sessions | 3 sessions of 3-4 hours | §6.3 |
 | Cost | sessions about $5-6; storage and registry about $6 a month; total about $15-20, well under USD 100 [verify] | §6 |
 
@@ -57,7 +58,22 @@ The full-set warehouse goes on GCS. MinIO on GKE keeps the sample lake and the M
 - The full set goes straight from the unpack job into the lake, with no second 114 GB copy.
 - The spec already counts the lake size with `mc du` **or** `gcloud storage du`.
 
-The cost of this choice: the full-set tables live in a second warehouse, and the Spark image gains two jars. The same JDBC catalog lists both, as catalogs `lake` (MinIO, S3FileIO) and `lakegcs` (GCS, `GCSFileIO`), so the jobs and the snapshot report see one catalog database.
+The cost of this choice: the full-set tables live in a second warehouse, and the Spark image gains two jars. The same JDBC catalog lists both, as catalogs `lake` (MinIO, S3FileIO) and `lakegcs` (GCS, `GCSFileIO`), so the jobs and the snapshot report see one catalog database. The jars are in the runtime image (§5.2).
+
+**What counts as the lake size.** The size that shows "more than 100 GB" is measured on the lake bucket only:
+
+- the unpacked raw objects under `raw/` (113,871,989,515 bytes of JPEG, TIFF and PNG);
+- plus the Iceberg tables of the full-set warehouse.
+
+The numbers come from `gcloud storage du -s`, per prefix and in total, stated in bytes, GB and GiB. The zip is never counted. It lives in the landing bucket, which is not part of the lake.
+
+**The zip after the unpack.** It is deleted once the unpack check has passed:
+
+- all 581,007 members read with their CRC-32 checked;
+- the member count and the summed member bytes equal data-plan §2.1;
+- the object count under `raw/` equals the image count.
+
+Keeping it would cost about $2.3 a month for a second copy of the same bytes. The durable copy is then the unpacked objects in GCS, with the manifest that records the source version. If the zip is needed again, the same STS job copies it again at no transfer charge; the manifest's Last-Modified and ETag show whether the source has changed. The deletion and its check are written in the cost log.
 
 ### 3.3 Catalog
 
@@ -75,7 +91,7 @@ The cost of this choice: the full-set tables live in a second warehouse, and the
 
 ```
 dataplatform/deploy/
-  terraform/base/        buckets, Artifact Registry, catalog disk, budget, service accounts, APIs
+  terraform/base/        buckets, Artifact Registry, catalog disk, service accounts, APIs
   terraform/cluster/     cluster, node pools, Workload Identity bindings
   k8s/                   plain manifests, applied with kustomize (kubectl -k), one folder per namespace
     lake/                MinIO StatefulSet + init Job, catalog-db, Valkey
@@ -90,16 +106,26 @@ Namespaces: `lake`, `stream`, `batch`, `airflow`, plus `spark-operator` and `fli
 
 ### 4.2 Images and Artifact Registry
 
-| Image | Where it comes from on GKE | Size today |
+| Image | Where it comes from on GKE | Size (disk use; compressed) |
 |---|---|---|
-| Spark runtime (jobs, unpack) | built on the laptop, pushed to Artifact Registry `us-central1-docker.pkg.dev/<project>/milk10k-data` | 3.51 GB (split and trimmed first, §5.2) |
-| Flink job image | the same | 3.14 GB (slimmed first) |
-| Feast image | the same | 3.9 GB (slimmed first) |
-| Airflow image for GKE | the same; the local image plus the Kubernetes provider (12.0.0, already in the constraints file) and the DAGs baked in | about 1.4 GB |
+| Spark runtime (jobs, unpack) | built by Cloud Build (target `runtime`), pushed to Artifact Registry `us-central1-docker.pkg.dev/<project>/milk10k-data` | 2.95 GB; 1.09 GB (was 3.51 GB; 1.23 GB, §5.2) |
+| Flink job image | the same (target `runtime`, jobs baked in for application mode) | 1.88 GB; 0.64 GB (was 3.14 GB; 1.23 GB, §5.3) |
+| Feast image | the same (target `runtime`) | 2.67 GB; 0.91 GB (was 3.9 GB; 1.32 GB, §5.3) |
+| Airflow image for GKE | the same (target `kubernetes`): the local image plus the Kubernetes provider 12.0.0 (from the constraints file) and the DAGs baked in | 1.53 GB; 0.33 GB |
 | MinIO server | pulled from `cgr.dev/chainguard/minio` by the pinned digest, **not copied** | 236 MB |
 | PostgreSQL, Kafka, Valkey, Apicurio, Debezium Connect, the two operators | pulled from their public registries by digest | |
 
-Artifact Registry lives in the `base` root, so pushes happen once, not per session. Tags are immutable, as in phase 1. The laptop's upload speed decides how long the first push takes. It is measured with the first, smallest image before the rest are pushed.
+"Disk use" is what `docker image ls` shows locally (unpacked layers plus the stored blobs); "compressed" is the content size, the amount pushed and pulled.
+
+**Cloud Build instead of pushes from the laptop.** The laptop's upload link is slow, and about 3 GB of compressed layers could take hours. `make -C dataplatform cloud-build` runs `gcloud builds submit` once per image, from the committed tree:
+
+- **Upload:** only the build contexts listed in `.gcloudignore` (an allowlist): 79 files, 516,525 bytes. The base images and the packages are downloaded inside Cloud Build.
+- **Configs:** `cloudbuild/{spark,flink,feast,airflow}.yaml`. Each has one `docker build` step with BuildKit and the builder pinned by digest, and tags `<image>:<version>-<HEAD short sha>`. `make cloud-build-check` checks them offline.
+- **Account:** a service account of its own (`dp-cloud-build`: registry writer, landing-bucket reader, log writer). Logs go to Cloud Logging only. The source upload goes to the landing bucket, so Cloud Build creates no bucket of its own.
+- **Machine:** the default pool's `e2-standard-2`, the only type in the free tier of 2,500 build-minutes per month per billing account. Beyond that, $0.006 per minute (<https://cloud.google.com/build/pricing>).
+- **Size of the job:** the local builds took 1.4-2.5 minutes each with warm caches, and raised the laptop's memory in use by at most 351 MiB. A cold Cloud Build run downloads the bases first [verify the minutes on the first run].
+
+Artifact Registry lives in the `base` root, so pushes happen once per commit, not per session. Tags are immutable, as in phase 1: a second build of the same commit fails at the push.
 
 **Chainguard (open question on pulls over time).** The self-serve terms do not allow mirroring Chainguard images into a repository manager. For anonymous free pulls nothing is written either way, so the images are pulled from `cgr.dev` directly. If the pinned digest stops resolving, the re-pin procedure in versions.md applies, and the GKE values use the same digest as Compose.
 
@@ -130,7 +156,10 @@ Artifact Registry lives in the `base` root, so pushes happen once, not per sessi
 - **Spark Operator 2.6.1** (kubeflow chart), webhook on: the operator needs it for volumes, node selectors and tolerations on driver and executor pods. It generates its own certificate, so no cert-manager is involved. The operator submits with its bundled Spark 4.2.1 client; the driver and executors run our image with Spark 4.1.4. This mismatch is the first thing session 1 checks (§8).
 - **SparkApplications:** `silver-sample` (the batch silver job on the sample, the operator evidence), and the full-set chain `full-unpack` → `full-bronze` → `full-silver` → `full-image-stats` → `full-gold`. Drivers run on `core`, executors on `batch` (Spot). The full-set jobs reach GCS through Workload Identity: Kubernetes ServiceAccount `lake-jobs` in `batch` → Google service account with `roles/storage.objectAdmin` on the lake bucket and `roles/storage.objectViewer` on the landing bucket only. No key file exists.
 - **Airflow chart 1.22.0** (the newest release; its default is Airflow 3.2.2):
-  - Version: set to `airflowVersion: "3.4.1"` with our image. The chart's templates branch only on `>= 3.0.0`. The unreleased chart on Airflow's main branch already targets 3.4.1, but it is not a release and is not used. Before the session, `helm template` and `helm lint` run on the laptop with these values.
+  - Version: set to `airflowVersion: "3.4.1"` with our image. The chart's templates branch only on `>= 3.0.0`. The unreleased chart on Airflow's main branch already targets 3.4.1, but it is not a release and is not used.
+  - Checked on the laptop: with `deploy/helm/airflow-values.yaml`, `helm lint` passes and `helm template` (`make gke-helm-check`) renders the API server, the DAG processor, the scheduler, the triggerer, StatsD and the migration job, each running the Airflow 3 commands. The chart's default config names the FAB auth manager, which our image does not have, so the values set SimpleAuthManager and turn the chart's user job off. The secrets use the chart's Airflow 3 names (`apiSecretKeySecretName`, `jwtSecretName`).
+  - Session-1 check: the migration job completes; every pod is Ready; `airflow version` in the scheduler prints 3.4.1; `lake_batch` parses with `DP_RUNNER=kubernetes` (checked on the laptop in the `kubernetes` image target: 11 tasks, KubernetesPodOperator).
+  - Fallback, in order: (1) our own manifests, written from the `helm template` output of these values, so Airflow stays 3.4.1; (2) the chart's default Airflow 3.2.2 for the GKE run only (a 3.2.2 image with the same providers), recorded as a deviation.
   - Executor: LocalExecutor, as locally.
   - Database: the chart's bundled PostgreSQL (a Bitnami subchart) is switched off; Airflow uses its own `airflow-db` (PostgreSQL 18.7 digest) with a per-session volume. The metadata does not need to outlive a session.
   - Secrets: Fernet key, JWT secret, API secret key and admin password come from existing Secrets made from `.env`. SimpleAuthManager stays, and the UI is only reachable through port-forward.
@@ -164,31 +193,53 @@ Artifact Registry lives in the `base` root, so pushes happen once, not per sessi
 
 | Root | Resources | Lifetime |
 |---|---|---|
-| `base` | project APIs; buckets `<project>-dp-landing` (STS target, the zip, the sample package, catalog dumps) and `<project>-dp-lake` (the full-set warehouse, unpacked images, reports): `us-central1`, Standard, uniform access, public access prevention, soft delete off; Artifact Registry `milk10k-data`; the 10 GiB catalog disk; Google service accounts (nodes, lake jobs); the budget; the STS service agent's bucket roles | from the first preparation step to the end of the block |
-| `cluster` | zonal cluster (REGULAR channel, Workload Identity, GCS FUSE CSI, master authorized networks), pools `core` and `batch`, Workload Identity bindings | one session |
+| `base` | project APIs; buckets `<project>-dp-landing` (STS target, the zip, the sample package, catalog dumps) and `<project>-dp-lake` (the full-set warehouse, unpacked images, reports): `us-central1`, Standard, uniform access, public access prevention, soft delete off; Artifact Registry `milk10k-data`; the 10 GiB catalog disk; Google service accounts without keys (`dp-nodes`, `dp-lake-jobs`, `dp-cloud-build`); the STS service agent's bucket role. The budget is not here: it is made in the console, so no destroy can remove it | from the first preparation step to the end of the block |
+| `cluster` | zonal cluster (REGULAR channel, Workload Identity, GCS FUSE CSI, image streaming, master authorized networks, a no-upgrade exclusion for the session), pools `core` and `batch` by `node_plan`, Workload Identity bindings; the kept resources are found by name, not through the base state | one session |
 
-- **Provider and Terraform:** google provider 8.12.0 (the newest release, as in phase 1) and Terraform 1.17.3.
-- **State:** local and gitignored. The paths go into `.gitignore`, one of the two phase 2 lines allowed there. After each apply a copy of the state goes under `DP_DATA_DIR`.
-- **Without the state:** the leftover check (§6.5) works from the project, so a lost state cannot hide a running resource.
+- **Files:** `dataplatform/deploy/terraform/base/` and `…/cluster/`, each with `versions.tf`, `variables.tf`, `main.tf`, `outputs.tf`, `terraform.tfvars.example` and the committed provider lock file.
+- **Provider and Terraform:** google provider 8.12.0 (the newest release, as in phase 1); Terraform `>= 1.17.0` (1.17.2 on the laptop). `terraform fmt -check` and `terraform validate` pass for both roots; nothing is applied yet. `validate` warns on the cluster root: `remove_default_node_pool` is deprecated from cluster version 1.36.4-gke.1469000, where `initial_node_count = 0` replaces it. The phase 1 form is kept because it works on every version; the session-1 check reads the cluster version.
+- **State:** local and gitignored (the repository's `.gitignore` already ignores `.terraform/`, `*.tfstate*` and `*.tfvars` everywhere, so no line is added). After each apply a copy of the state goes under `DP_DATA_DIR`.
+- **Without the state:** the leftover check (§6.5, `make gke-leftover-check`) works from the project, so a lost state cannot hide a running resource.
 
-### 5.2 Spark image: runtime and test images split
+### 5.2 Spark image: runtime and test images split (done)
 
-- **Change:** `spark/Dockerfile` gains two targets. `runtime` holds the jars, the code layer and the requirements without the `test` group. `test` is built `FROM runtime` and adds pytest with hashes. The GKE jars (`iceberg-gcp-bundle` 1.12.0, the Hadoop GCS connector) join `runtime`, with checksums as for the other jars.
-- **Size:** stays about 3.5 GB plus the two jars. The base image is the official Spark 4.1.4 image, and the split is about content, not size.
+- **Change:** `spark/Dockerfile` has two targets:
+  - `runtime`: the jars, the code layer and the requirements without the `test` group (`spark/requirements.txt`).
+  - `test`: built `FROM runtime`, adds pytest with hashes (`spark/requirements-test.txt`).
+
+  Two GKE jars joined `runtime`, with checksums as for the other jars: `iceberg-gcp-bundle` 1.12.0 (the storage client of `GCSFileIO`) and the shaded Hadoop GCS connector 4.0.12.
+- **Trimmed on the way:**
+  - The base is the same Spark 4.1.4 build in the variant without the system Python (the jobs run on CPython 3.12 in `/opt/venv`): 351 MB less.
+  - The jars get their mode in the `ADD` layer: a later `chmod` had copied all of them into a second 119 MB layer.
+  - uv is only a build mount: its 57 MB layer is gone.
+- **Size:** 3.51 GB → 2.95 GB on disk, 1.23 GB → 1.09 GB compressed, with the two new jars (117 MB) included. The test image is 2.96 GB.
 - **Proof:**
-  - `make test-image` passes in the test image.
-  - `docker run <runtime> python -c "import pytest"` fails.
-  - The lake and batch profiles run bronze → silver → gold and the GX gate on the runtime image.
-  - The DAG import tests pass with the new image tags.
+  - `make test-image`: 90 passed, 1 skipped in the test image (`--network none`), as before the split.
+  - In the runtime image `import pytest` fails and there is no uv.
+  - On the runtime image, `bronze`, `batch` (silver, image statistics, gold) and `gx` ran with the batch profile: 4 suites, 0 failed expectations.
+  - `GCSFileIO` and `GoogleHadoopFileSystem` load in a Spark session of the runtime image. A real `gs://` read is a session-1 check.
+  - The DAG tests pass (17).
 
-### 5.3 Flink and Feast images slimmed
+### 5.3 Flink and Feast images slimmed (done)
 
-| Image | Today | Technique | Target [estimate] | Proof |
+| Image | Before | What changed | After (disk; compressed) | Proof |
 |---|---|---|---|---|
-| Flink job image | 3.14 GB (Flink 1.64 GB + CPython, PyFlink, Beam) | multi-stage build: build the venv in a builder stage, copy only `/opt/venv` and CPython into the runtime stage; no compilers, uv or caches; check which Beam extras PyFlink 2.3.1 imports and drop the rest | 2.3-2.6 GB | `make test-flink`, the out-of-order replay test, both Flink jobs submitted and producing windows under the stream profile |
-| Feast image | 3.9 GB (built on the 3.51 GB Spark job image) | stop building on the Spark job image: start from the pinned Python 3.12 slim base, add a headless Java 17 runtime, the PyPI `pyspark` 4.1.4 wheel (about 477 MB, the version already in `uv.lock`) and the three lake jars; the freshen consumer keeps not starting a JVM | 1.6-2.0 GB | `make test-feast` (4 tests), `feast-materialize`, `freshen-latency RUNS=1` and `freshen-verify` |
+| Flink job image | 3.14 GB; 1.23 GB | multi-stage: an `assemble` stage adds the jars and the venv (uv as a build mount), replaces PyFlink's second copy of the Flink jars (324 MB in `pyflink/lib` and `pyflink/opt`) with links to `/opt/flink`, and removes the optional jars of `/opt/flink/opt` except `flink-python`, the SQL client and the S3 file system (checkpoints in MinIO on GKE); the `runtime` stage copies that file system into one layer and sets the Flink image's configuration again; the job code is the last layer. Beam stays: PyFlink 2.3.1 depends on it | 1.88 GB; 0.64 GB | `make test-flink` 7 passed; `stream-replay-test` passed (both jobs match the reference model, the late visit in the side output); both jobs RUNNING on the session cluster |
+| Feast image | 3.9 GB; 1.32 GB | no longer built on the Spark job image: the Temurin 17 JRE image (the same Java build as the Flink base), the Spark install copied from the pinned Spark image (bin, jars, Python libraries), the three lake jars with checksums, the catalog settings, and its own venv; the PyPI `pyspark` is still left out | 2.67 GB; 0.91 GB | `make test-feast` 4 passed; `feast-materialize` (three views) and `feast-online`; `freshen-latency RUNS=1`: 100.7 s commit → online, offline check 1/1 |
 
-These three run on the laptop under the usual one-stack rule, before the first session. Nothing they change touches phase 1.
+The Feast image stays above the 1.6-2.0 GB estimate. Its venv still holds the project's packages that the Feast code does not import (GX, SciPy and their dependencies, about 0.2 GB). A narrower export (group `feast` plus psycopg) is left open.
+
+`freshen-verify` after that run failed on the online part only: 1,488 of 1,558 lesions differed from their last topic window. Valkey has no persistence, so after the restart it held only the windows pushed since. The offline part passed: every topic window was in the table, and retrieval had 0 mismatches. This is the expected state of an ephemeral online store, not an image fault.
+
+All builds and checks ran on the laptop, one stack at a time. Memory in use rose by:
+
+- 143 MiB (Spark build), 277 MiB (Flink build) and 351 MiB (Feast build);
+- 1.5 GiB for the Spark test run;
+- 1.9 GiB for the batch jobs;
+- 3.1 GiB for the stream profile with the replay test;
+- 3.6 GiB for the features and freshen profiles.
+
+Swap stayed between 2.7 and 3.0 GiB throughout. Nothing changed touches phase 1.
 
 ## 6. Cluster, cost and sessions
 
@@ -200,7 +251,16 @@ These three run on the laptop under the usual one-stack rule, before the first s
 | `batch` | 1 × e2-standard-4 Spot, autoscaling 0-1, tainted `batch=spot:NoSchedule` | Spark executors of the full-set jobs | executors are disposable (Spark retries lost tasks); the pool scales to 0 when idle |
 
 - **Memory on `core`:** about 15 GB of the about 26 GB that two nodes offer to pods. That covers about 1.5 GB of GKE system pods and up to 3 GB for one task pod. The stream and batch stacks run in different sessions.
-- **CPU quota:** the pools add up to 12 vCPU, the all-regions CPU quota measured in the phase 1 account. The new project's quota is read in the runbook. With 8, the `batch` pool is left out and the full-set jobs run with fewer executors on `core`.
+- **CPU quota:** the pools add up to 12 vCPU, the all-regions CPU quota measured in the phase 1 account. That leaves no headroom, so:
+  - The new project's real quotas are read in the runbook (step 6), and `node_plan` in the cluster root follows them:
+
+    | vCPU quota | `node_plan` | Nodes |
+    |---|---|---|
+    | ≥ 12 | `full` | `core` 2 × e2-standard-4, `batch` 0-1 × e2-standard-4 Spot |
+    | 8-11 | `reduced` | `core` 2 × e2-standard-4; the full-set jobs run with fewer executors on `core` |
+    | 4-7 | `minimal` | `core` 2 × e2-standard-2; one stack per session |
+  - No upgrade can ask for more: both pools have `max_surge = 0, max_unavailable = 1`, so an upgrade replaces a node in place instead of adding one. `auto_upgrade` must stay on with a release channel, so the cluster also carries a maintenance exclusion with no minor or node upgrades for the session (8 hours from the apply), and a night-time window.
+  - With an SSD quota under 200 GB the boot disks become `pd-standard` (`boot_disk_type`).
 
 ### 6.2 Cost per hour (`us-central1`)
 
@@ -217,7 +277,7 @@ Kept between sessions, per month:
 
 | Item | Per month |
 |---|---:|
-| GCS: landing zip 114 GB, unpacked images 114 GB, sample package 2.8 GB | about $4.6 [verify] |
+| GCS: unpacked images 114 GB, Iceberg tables, sample package 2.8 GB (the zip, 114 GB, only until the unpack is verified) | about $2.4 [verify] |
 | Artifact Registry, about 6-8 GB after slimming | about $0.6-0.8 [verify] |
 | Catalog disk 10 GiB pd-standard | $0.40 |
 | Budget, STS | $0 |
@@ -270,27 +330,21 @@ The original trigger was "the cloud stage over 26 hours" of the first estimate. 
 
 Then MinIO and Airflow move to a GCE VM running the Compose profiles, while Spark and Flink stay on GKE. The decision and its reason are recorded either way.
 
-## 7. Runbook for the new project (for you, by hand; no command here has been run)
+## 7. Runbook for the new project
 
-1. **Project.** Console → New project, a name without personal details; note the project id only in `dataplatform/.env` (`GKE_PROJECT`). Link the trial billing account.
-2. **Budget.** Billing → Budgets & alerts → Create: scope = this project only, amount USD 100, "No credits used" (gross cost), thresholds 25 %, 50 %, 90 %, 100 % actual and 100 % forecasted, e-mail to billing admins. The `base` root also creates the same budget in code. The console one is kept as a second guard that `terraform destroy` cannot remove.
-3. **Trial end date.** Read it in Billing → Overview and write it in the cost log. The last session ends at least 7 days before it.
-4. **gcloud.** A dedicated configuration (`gcloud config configurations create milk10k-data`), `gcloud auth login`, `gcloud config set project`, then `gcloud auth application-default login` for Terraform. Every later command runs with `CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k-data` (the phase 1 lesson about the auth plugin's token cache).
-5. **APIs** (the `base` root enables them; listed here to check): compute, container, artifactregistry, storage, storagetransfer, iam, iamcredentials, cloudresourcemanager, serviceusage, billingbudgets.
-6. **Quotas.** IAM & Admin → Quotas, region `us-central1`, and write the values down. The plan needs:
-   - `CPUS` (`us-central1`) ≥ 12 and `CPUS_ALL_REGIONS` ≥ 12; with 8, run without the `batch` pool (§6.1).
-   - `SSD_TOTAL_GB` ≥ 200: boot disks 150 + session volumes 35.
-   - `IN_USE_ADDRESSES` ≥ 3: node addresses.
-   - Spot VMs use the normal CPU quota unless a separate preemptible quota is set.
-7. **Region and zone.** `us-central1-a`: the cheapest region for these machine types, the one phase 1 measured, and in the same country as the ISIC bucket, which keeps the transfer short. Latency from the laptop matters only for kubectl and port-forwards.
-8. **Service accounts** (created by `base`, no keys):
-   - nodes: `roles/container.defaultNodeServiceAccount` and Artifact Registry reader on the one repository;
-   - lake jobs: object admin on the lake bucket, object viewer on the landing bucket, bound to Kubernetes ServiceAccount `batch/lake-jobs` through Workload Identity;
-   - the STS service agent: object admin on the landing bucket only.
-9. **Terraform.**
-   - Write `terraform.tfvars` for `base` and `cluster` (project id, billing account, your IP for the master authorized network). They are gitignored and kept under `DP_DATA_DIR`, like the state.
-   - `make -C dataplatform gke-base-up`, then the STS transfer (`make -C dataplatform gke-transfer`), then the image pushes.
-   - Sessions: `make -C dataplatform gke-up` … `gke-down`.
+The steps before session 1 are in [gke-runbook.md](gke-runbook.md), with exact commands and a check per step. They cover:
+
+- the gcloud configuration;
+- the project and its billing link;
+- the console budget (USD 100, credits excluded, 25/50/90/100 % actual and 100 % forecast);
+- the trial end date;
+- the APIs and the quota reads that choose `node_plan`;
+- the base root apply and the key-less service accounts;
+- the Cloud Build run;
+- the Storage Transfer job;
+- the leftover check.
+
+**Region and zone.** `us-central1-a`: the cheapest region for these machine types, the one phase 1 measured, and in the same country as the ISIC bucket, which keeps the transfer short. Latency from the laptop matters only for kubectl and port-forwards.
 
 ## 8. Risks and fallbacks
 
@@ -303,19 +357,21 @@ Then MinIO and Airflow move to a GCE VM running the Compose profiles, while Spar
 | Quota | fewer than 12 vCPU, or the SSD quota | read in the runbook; run without the `batch` pool; pd-standard for session volumes |
 | Spot preemption | the `batch` node disappears during a full-set job | only executors run there; Spark retries the lost tasks; the jobs are idempotent per input range; fallback: run on `core` |
 | Image pull time | slow pod start with 2-4 GB images | slimming before the sessions; Artifact Registry in the same region; image streaming |
-| Spark Operator client 4.2.1 vs our Spark 4.1.4 | the driver fails to start or rejects a setting | checked first in session 1 with `silver-sample`. Fallback 1: pin `spec.sparkVersion` and test with spark-operator 2.5.2. Fallback 2: a plain Kubernetes Job running `spark-submit --master k8s://` from our image, recorded as a deviation |
-| Airflow chart 1.22.0 is older than Airflow 3.4.1 | a value or template does not fit 3.4 | `helm template`/`helm lint` with our values on the laptop before the session; fallback: Airflow 3.2.2 (the chart's default) for the GKE run only, recorded as a deviation |
+| Spark Operator client 4.2.1 vs our Spark 4.1.4 | the driver fails to start or rejects a setting | the first check of session 1: `silver-sample` must reach COMPLETED with its output table. Fallback 1: spark-operator 2.5.2 with `spec.sparkVersion` pinned. Fallback 2: a plain Kubernetes Job running `spark-submit --master k8s://` from our own image (its Spark 4.1.4 client), recorded as a deviation |
+| Airflow chart 1.22.0 is older than Airflow 3.4.1 | a value or template does not fit 3.4 | checked on the laptop: lint and template pass with our values (§4.5); session-1 check of the pods and `airflow version`; fallback 1: own manifests from the rendered chart (Airflow stays 3.4.1); fallback 2: Airflow 3.2.2 (the chart's default) for the GKE run only, recorded as a deviation |
 | The trial ends | resources stop, evidence missing | trial end date in the cost log; the last session at least 7 days before it |
-| A forgotten cluster | about $10 a day | `gke-down` at the end of every session, the leftover check, two budgets |
+| A forgotten cluster | about $10 a day | `gke-down` at the end of every session, the leftover check after every session (`make gke-leftover-check`), the console budget |
 | The snapshot is replaced at the source | a different file is copied | the manifest records Last-Modified, ETag and CRC64NVME before the transfer; STS fails on a size different from the list |
-| Laptop memory (5-6 GiB free) | local builds compete with other stacks | the laptop only runs gcloud, kubectl, Helm and Terraform during sessions; image builds run with no stack up |
+| Laptop memory (5-6 GiB free) | local builds compete with other stacks | the laptop only runs gcloud, kubectl, Helm and Terraform during sessions; the GKE images are built by Cloud Build; local builds run with no stack up |
+| Slow upload from the laptop | pushing about 3 GB of layers takes hours | Cloud Build builds and pushes; the upload is the build contexts only (about 0.5 MB) |
 
-## 9. Open questions
+## 9. Decisions
 
-1. **Transfer method.** Storage Transfer Service with a URL list instead of a GCE VM, which is a change from the spec (data-plan §4).
-2. **Lake on GKE.** Option (b): the full-set warehouse on GCS, the sample lake in MinIO (§3).
-3. **Data margin.** Snapshot only (106.25 GiB), or add the 2020 DICOM package (129.28 GiB) and its adapter (data-plan §3).
-4. **Flink input.** The CDC stack on GKE (§4.4).
-5. **Feature store on GKE.** `feast_materialize` kept, Valkey without persistence, the `lake_maintenance` DAG for push-table upkeep (§4.6).
-6. **Terraform.** Two roots with local, gitignored state (§5.1).
-7. **Trial end date.** It is needed to fix the session calendar.
+1. **Transfer method.** Storage Transfer Service with a URL list instead of a GCE VM; the VM stays the fallback (data-plan §4).
+2. **Lake on GKE.** Option (b): the full-set warehouse and the raw objects on GCS, MinIO on GKE for the sample lake (§3).
+3. **Data.** The snapshot only; no DICOM margin package (data-plan §3).
+4. **Flink input.** The CDC stack on GKE feeds the Flink job (§4.4).
+5. **Feature store on GKE.** `feast_materialize` stays in the DAG, Valkey without persistence (filled by the DAG's materialise), a daily `lake_maintenance` DAG, a separate Feast credentials Secret (§4.6).
+6. **Terraform.** Two roots, kept (`base`) and session (`cluster`), with local, gitignored state. The leftover check of every billable resource type runs after each session (§5.1, §6.5).
+7. **Images.** Built and pushed with Cloud Build (`gcloud builds submit` with a strict `.gcloudignore`), not from the laptop (§4.2).
+8. **Calendar.** The trial ends about two months after the start of the block. The last session ends at least 7 days before that date, which is kept in the cost log.

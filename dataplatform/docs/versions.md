@@ -192,7 +192,18 @@ Read from the release APIs, Helm repository indexes, chart sources and Google's 
 | Valkey on GKE | 9.2.2, the digest already pinned (Feature store stage) | one replica, no volume | as above |
 | Storage Transfer Service | service, no version | agentless transfers "No charges"; the S3 source needs AWS credentials; the URL-list source (`TsvHttpData-1.0`) needs public HTTPS with range requests and `Content-Length` | <https://cloud.google.com/storage-transfer/pricing>, <https://cloud.google.com/storage-transfer/docs/source-amazon-s3>, <https://cloud.google.com/storage-transfer/docs/create-url-list> |
 
-New jars for the full-set warehouse on GCS (`iceberg-gcp-bundle` 1.12.0, the Hadoop GCS connector) are pinned with checksums when the Spark image is split, not here.
+The jars for the full-set warehouse on GCS (`iceberg-gcp-bundle` 1.12.0, the shaded Hadoop GCS connector 4.0.12) are pinned with checksums in the Spark image rows above.
+
+Image preparation and Cloud Build (built locally, not pushed; nothing created in Google Cloud):
+
+| Component | Version | Facts that matter here | Source |
+|---|---|---|---|
+| Eclipse Temurin JRE (base of the Feast image) | 17.0.21.1+2, Ubuntu 24.04 | `eclipse-temurin@sha256:f6a19c1962bad247c71c7a265ea3bd4798a09791fd09b5b43ef91cca6c70902e` (tag `17.0.21.1_2-jre-noble`; `17-jre-noble` resolved to the same index digest); the Java build of the Flink base image | <https://hub.docker.com/_/eclipse-temurin> |
+| Cloud Build docker builder | the image `latest` pointed to when the configs were written | `gcr.io/cloud-builders/docker@sha256:0141d23845dcca94e67dad1edc3dab4feed7f880e55d10e5acf93545c5889fb0`; buildx v0.23.0 inside; `DOCKER_BUILDKIT=1` for `RUN --mount`, `ADD --checksum` and the per-Dockerfile ignore file | <https://gcr.io/v2/cloud-builders/docker/tags/list> |
+| Cloud Build machine | default pool, `e2-standard-2` | the free tier: 2,500 build-minutes per month per billing account, for this type only; then $0.006 per minute | <https://cloud.google.com/build/pricing> |
+| Airflow image for GKE | target `kubernetes`: the local image + `apache-airflow-providers-cncf-kubernetes` 12.0.0 (constraints file) + the DAGs | 1.53 GB on disk, 0.33 GB compressed; `uv pip check` passes; `lake_batch` parses with `DP_RUNNER=kubernetes` | `airflow/Dockerfile` |
+| Airflow chart check | chart 1.22.0 with `deploy/helm/airflow-values.yaml` | `helm lint` passes; `helm template` renders with Airflow 3.4.1 (`make gke-helm-check`) | <https://airflow.apache.org> chart repository |
+| Terraform on the laptop | 1.17.2 | inside the roots' `>= 1.17.0, < 2.0.0`; `fmt` and `validate` pass with google provider 8.12.0 (lock files committed) | local |
 
 ## Local tooling at the time of pinning
 

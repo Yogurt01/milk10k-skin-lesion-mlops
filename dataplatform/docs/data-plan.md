@@ -96,9 +96,11 @@ These collections are also part of the archive, so they add only duplicates of s
 - **Snapshot only:** 114.09 GB = 106.25 GiB.
 - **With the margin package:** 138.82 GB = 129.28 GiB.
 
+**Decision:** the snapshot only. The DICOM package and its adapter are not used.
+
 **How duplicates count.** The spec's rule: the lake size is the total bytes stored, and duplicates across ISIC packages count. The snapshot has none: 581,002 `isic_id`s are unique, one image each. With the DICOM package the same image exists twice in raw form, and both copies count in the stored bytes. Silver keeps one row per `isic_id`; exact copies are found by `sha256`, as on the sample. The size report states both numbers: stored bytes and distinct images.
 
-**What "in the lake" measures.** The unpacked image objects (113,871,989,515 bytes of JPEG, TIFF and PNG) plus the Iceberg tables. The zip itself stays in the landing bucket as the durable copy. `gcloud storage du -s` on each location gives the numbers; the image bytes alone are 113.87 GB = 106.05 GiB.
+**What "in the lake" measures.** The unpacked image objects (113,871,989,515 bytes of JPEG, TIFF and PNG) plus the Iceberg tables, in the lake bucket. The zip is never counted. It sits in the landing bucket only until the unpack check has passed (every member's CRC-32, the member count and bytes, the object count), then it is deleted ([gke-design.md](gke-design.md) §3.2). After that, the unpacked objects and the manifest are the durable copy, and the STS job can copy the zip again at no transfer charge. `gcloud storage du -s` on each location gives the numbers; the image bytes alone are 113.87 GB = 106.05 GiB.
 
 ## 4. Transfer to Google Cloud Storage
 
@@ -118,7 +120,7 @@ Nothing passes through the laptop. Two ways were compared.
 
 The S3 source of STS was ruled out: it needs an AWS access key or a federated AWS role, even for a public bucket (<https://cloud.google.com/storage-transfer/docs/source-amazon-s3>). The URL-list source needs only public HTTPS URLs whose host supports range requests, returns `Content-Length` and has no blocking `robots.txt` (<https://cloud.google.com/storage-transfer/docs/create-url-list>). The bucket meets all three.
 
-**Proposal: B, with A as the fallback.** This is a change from the spec, which says "via a GCE VM". STS costs nothing, needs no VM or disk to clean up, retries by itself, and checks the size. A becomes the fallback if a transfer job fails twice.
+**Decision: B, with A as the fallback.** It replaces the spec's earlier "via a GCE VM"; the requirements now name Storage Transfer Service with the VM as the fallback. STS costs nothing, needs no VM or disk to clean up, retries by itself, and checks the size. A becomes the fallback if a transfer job fails twice.
 
 **Checksums against a manifest.** Before the transfer, `manifest.full.json` records for each source file the URL, `Content-Length`, ETag, `x-amz-checksum-crc64nvme` and Last-Modified (the HEAD responses above). After it:
 
