@@ -14,6 +14,7 @@ Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
 |---|---|---|---|---|---|
 | 2026-12-25 | base, images, snapshot transfer (no cluster) | base root: 26 resources (below); the transfer agent's bucket roles changed (2 added, 1 removed); 4 images; transfer job `isic-snapshot` | clean after the base apply, after the builds and at the end of the session | 4 builds, about 8 build-minutes (free tier: 2,500 a month); 2 failed Airflow attempts, about 1 more minute | to be read from Billing after 24 h |
 | 2026-12-25 | session 1: first cluster, 14:09 to 14:37 UTC, about 0.45 cluster-hours, node plan `full` | cluster root: 4 resources (below), destroyed at the end; in the cluster: Spark Operator, Airflow, MinIO, airflow-db, two volumes of 20 and 5 GiB (deleted before the destroy) | clean before the apply and after the destroy | none | to be read from Billing after 24 h |
+| 2026-12-25 | preparation for session 2 (no cluster) | sample package in the landing bucket (10,018 objects); Airflow image `3.4.1-py3.12-6954a79` | clean at the end | 1 build, 36 s | to be read from Billing after 24 h |
 
 ## Session details
 
@@ -66,3 +67,8 @@ Nothing in this session ran on a VM, and no cluster existed.
 - **MinIO:** the pinned Chainguard digest pulled directly from `cgr.dev`. Server and init job were ready in 41 s; buckets `raw` and `lakehouse`, the policy and the user `lake` were made by the same `minio/init.sh` as in Compose. A job in namespace `batch` listed both buckets, wrote, listed and removed an object as user `lake`.
 - **Landing bucket in the cluster:** a pod acting as `dp-lake-jobs` through Workload Identity mounted the snapshot prefix read-only with the Cloud Storage FUSE CSI driver and listed both objects at their manifest sizes; a write was refused.
 - **Not done in this session:** `silver-sample` with its output table, and `lake_batch` with `feast_materialize` on GKE. They need the catalog database on `dp-catalog`, `clinic-db`, Valkey, the Feast registry, the sample package in the landing bucket and the task-pod volumes of the Kubernetes runner, none of which is built yet. The budget was checked in the Console, not from the command line: listing budgets needs an API outside the plan (see Budget above).
+
+### Preparation for session 2 (no cluster)
+
+- **Sample package:** `gcloud storage rsync` of the local package without the zip into `sample/isic2018_task3_train/` of the landing bucket: 10,018 objects, 2,774,931,299 bytes (10,015 images and the three sidecar files), equal to the local files. 14 min at about 3.3 MB/s from the laptop. Storage about $0.06 a month.
+- **Airflow image:** rebuilt with Cloud Build because the DAGs are baked in and the Kubernetes runner changed: `airflow:3.4.1-py3.12-6954a79`, SUCCESS in 36 s. The earlier tag stays (tags are immutable).

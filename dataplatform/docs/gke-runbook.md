@@ -278,15 +278,15 @@ Goal: `silver-sample` COMPLETED with its output tables, and a `lake_batch` run w
 
 ### Before the session (no cluster)
 
-1. **Sample package in the landing bucket** (once; 2,774,931,299 bytes in 10,019 files: the images, `manifest.csv`, `manifest.meta.json` and the ISIC metadata CSV; the zip is left out, no job reads it). Storage about $0.06 a month, writes about $0.05 once. The time depends on the laptop's upload link (2.77 GB: about 9 min at 5 MB/s).
+1. **Sample package in the landing bucket** (once; 2,774,931,299 bytes in 10,018 files: 10,015 images, `manifest.csv`, `manifest.meta.json` and the ISIC metadata CSV; the zip is left out, no job reads it). Storage about $0.06 a month, writes about $0.05 once. Done once: 14 min at about 3.3 MB/s from the laptop; the bucket then held 10,018 objects and 2,774,931,299 bytes under `sample/`.
 
    ```bash
    gcloud storage rsync -r --exclude='.*\.zip$' "$DP_DATA_DIR/isic2018_task3_train" \
      "gs://$GKE_PROJECT-dp-landing/sample/isic2018_task3_train"
-   gcloud storage du -s "gs://$GKE_PROJECT-dp-landing/sample/"     # 2774931299
+   gcloud storage du -s "gs://$GKE_PROJECT-dp-landing/sample/"     # 2774931299 (10,018 objects)
    ```
 
-2. **Airflow image with the Kubernetes runner.** The DAGs are baked into the image, so the runner's volumes and Secrets need a new build of the committed tree (about 1 min, step 9): `make -C dataplatform cloud-build-check`, then the Airflow build of step 9. Note its tag (`airflow:3.4.1-py3.12-<sha>`). The Spark and Feast images are unchanged (`f1b62b8`).
+2. **Airflow image with the Kubernetes runner.** The DAGs are baked into the image, so the runner's volumes and Secrets need a new build of the committed tree (about 1 min, step 9): `make -C dataplatform cloud-build-check`, then the Airflow build of step 9. Note its tag (`airflow:3.4.1-py3.12-<sha>`; built: `airflow:3.4.1-py3.12-6954a79`, 36 s). The Spark and Feast images are unchanged (`f1b62b8`).
 3. Offline checks pass: `make -C dataplatform test`, `make -C dataplatform test-dags-kubernetes`, `make -C dataplatform gke-helm-check`.
 
 ### Start order
@@ -314,7 +314,7 @@ All commands run from `dataplatform/` with the session shell set up: `CLOUDSDK_A
 | 14 | output tables | `python3 $R deploy/k8s/batch/table-counts.yaml \| kubectl apply -f -`; wait | 3 min | exit 0; bronze 10,015 rows each; `silver.isic_images` and `silver.image_clinical` 10,013 rows, as locally (batch design) |
 | 15 | Feast registry and push table | `python3 $R deploy/k8s/batch/feast-apply.yaml \| kubectl apply -f -`; wait `--timeout=15m` | 5 min | log lists the registered feature views |
 | 16 | airflow-db | `kubectl apply -k deploy/k8s/airflow`; `kubectl rollout status statefulset/airflow-db -n airflow` | 1 min | Ready |
-| 17 | Airflow | `helm install airflow airflow --repo https://airflow.apache.org --version 1.22.0 -n airflow -f deploy/helm/airflow-values.yaml --set defaultAirflowRepository="us-central1-docker.pkg.dev/$GKE_PROJECT/milk10k-data/airflow" --set defaultAirflowTag=<new tag> --wait --timeout 15m` | 2 min *measured* | migration job Completed, every pod Ready |
+| 17 | Airflow | `helm install airflow airflow --repo https://airflow.apache.org --version 1.22.0 -n airflow -f deploy/helm/airflow-values.yaml --set defaultAirflowRepository="us-central1-docker.pkg.dev/$GKE_PROJECT/milk10k-data/airflow" --set defaultAirflowTag=3.4.1-py3.12-6954a79 --wait --timeout 15m` | 2 min *measured* | migration job Completed, every pod Ready |
 | 18 | pool and DAG | `kubectl exec -n airflow deploy/airflow-scheduler -c scheduler -- airflow pools set spark 1 "one Spark job at a time"`; then `airflow dags unpause lake_batch`, which starts the run of the last daily interval, as locally (pause it again after the run) | 1 min | `airflow dags list-import-errors`: none |
 | 19 | **DAG run** | watch `airflow dags list-runs lake_batch` and `kubectl get pods -n batch -w` | 20-30 min (10 task pods; locally 2 min 41 s with warm containers) | run `success`; `prepare_faults` and `drop_faults` skipped; `feast_materialize` success |
 | 20 | evidence | `kubectl get pods,pvc,svc -n lake`, `mc ls`/`mc du` on `raw` and `lakehouse` (step 6's job image), the logs of steps 13-15 and 19, through the redaction filter into `DP_REPORTS_DIR/gke/session-2/`; UI screenshots through `kubectl port-forward` (Airflow 8080, login `admin` with `AIRFLOW_ADMIN_PASSWORD`) | 15 min | files written, scanned for ids |
