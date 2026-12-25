@@ -4,6 +4,12 @@ One row per session in the Google Cloud project of the GKE block ([gke-design.md
 
 Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
 
+**Budget.** `milk10k-dp-usd100`: monthly, scoped to this project, USD 100 (shown in the billing account's currency, VND), alerts at 25, 50, 90 and 100 % of actual spend and at 100 % of forecast spend, credits excluded. Billing records costs with a delay of up to 24 h, so the alert reports a forgotten cluster late; only the teardown prevents it.
+
+| Screenshot | File |
+|---|---|
+| Billing, Budgets & caps: `milk10k-dp-usd100` scoped to the project, its alert thresholds and spend | [gke-budget.png](images/gke-budget.png) |
+
 | Date | Session | Created or changed | Leftover check | Cloud Build | Cost |
 |---|---|---|---|---|---|
 | 2026-12-25 | base, images, snapshot transfer (no cluster) | base root: 26 resources (below); the transfer agent's bucket roles changed (2 added, 1 removed); 4 images; transfer job `isic-snapshot` | clean after the base apply, after the builds and at the end of the session | 4 builds, about 8 build-minutes (free tier: 2,500 a month); 2 failed Airflow attempts, about 1 more minute | to be read from Billing after 24 h |
@@ -59,4 +65,4 @@ Nothing in this session ran on a VM, and no cluster existed.
 - **Airflow chart 1.22.0:** installed in 1 min 49 s with our image and `airflowVersion` 3.4.1. The migration job completed, every pod was Ready with 0 restarts, `airflow version` in the scheduler printed 3.4.1, and `lake_batch` parsed with `DP_RUNNER=kubernetes` (11 tasks, no import errors). The chart's default log volumes (100 Gi each for the scheduler and the triggerer) are turned off in the values. No fallback was needed.
 - **MinIO:** the pinned Chainguard digest pulled directly from `cgr.dev`. Server and init job were ready in 41 s; buckets `raw` and `lakehouse`, the policy and the user `lake` were made by the same `minio/init.sh` as in Compose. A job in namespace `batch` listed both buckets, wrote, listed and removed an object as user `lake`.
 - **Landing bucket in the cluster:** a pod acting as `dp-lake-jobs` through Workload Identity mounted the snapshot prefix read-only with the Cloud Storage FUSE CSI driver and listed both objects at their manifest sizes; a write was refused.
-- **Not done in this session:** `silver-sample` with its output table, and `lake_batch` with `feast_materialize` on GKE. They need the catalog database on `dp-catalog`, `clinic-db`, Valkey, the Feast registry, the sample package in the landing bucket and the task-pod volumes of the Kubernetes runner, none of which is built yet. Billing was not checked from the command line: listing budgets needs an API outside the plan.
+- **Not done in this session:** `silver-sample` with its output table, and `lake_batch` with `feast_materialize` on GKE. They need the catalog database on `dp-catalog`, `clinic-db`, Valkey, the Feast registry, the sample package in the landing bucket and the task-pod volumes of the Kubernetes runner, none of which is built yet. The budget was checked in the Console, not from the command line: listing budgets needs an API outside the plan (see Budget above).
