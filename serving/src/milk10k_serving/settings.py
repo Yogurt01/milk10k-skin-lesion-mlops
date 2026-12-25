@@ -12,6 +12,10 @@ default. The same list, with defaults, is in the repository's `.env.example`.
 - `LOG_LEVEL` (`INFO`): DEBUG, INFO, WARNING or ERROR
 - `OTEL_SERVICE_NAME` (`milk10k-api`): service name in traces
 - `OTEL_EXPORTER_OTLP_ENDPOINT` (empty: tracing off): OTLP endpoint, e.g. `http://jaeger:4318`
+- `PREDICTION_EVENTS` (`false`): publish one event per prediction to Kafka (`milk10k_serving.events`; needs the
+  optional extra `events`)
+- `PREDICTION_EVENTS_BOOTSTRAP` (empty): Kafka bootstrap servers; must be set when `PREDICTION_EVENTS` is true
+- `PREDICTION_EVENTS_TOPIC` (`serving.prediction-events`): topic of the events
 """
 
 from __future__ import annotations
@@ -69,6 +73,13 @@ class Settings:
     log_level: str = "INFO"
     otel_service_name: str = "milk10k-api"
     otel_exporter_otlp_endpoint: str = ""
+    prediction_events: bool = False
+    prediction_events_bootstrap: str = ""
+    prediction_events_topic: str = "serving.prediction-events"
+
+    def __post_init__(self) -> None:
+        if self.prediction_events and not self.prediction_events_bootstrap.strip():
+            raise ValueError("invalid PREDICTION_EVENTS_BOOTSTRAP: must be set when PREDICTION_EVENTS is true")
 
 
 ENV_VARS: dict[str, tuple[str, Callable[[str], object]]] = {
@@ -82,6 +93,9 @@ ENV_VARS: dict[str, tuple[str, Callable[[str], object]]] = {
     "log_level": ("LOG_LEVEL", _log_level),
     "otel_service_name": ("OTEL_SERVICE_NAME", str),
     "otel_exporter_otlp_endpoint": ("OTEL_EXPORTER_OTLP_ENDPOINT", str),
+    "prediction_events": ("PREDICTION_EVENTS", _bool),
+    "prediction_events_bootstrap": ("PREDICTION_EVENTS_BOOTSTRAP", str),
+    "prediction_events_topic": ("PREDICTION_EVENTS_TOPIC", str),
 }
 
 

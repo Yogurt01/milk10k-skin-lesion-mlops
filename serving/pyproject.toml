@@ -31,6 +31,9 @@ api = [
     "python-multipart",
     "uvicorn",
 ]
+# Prediction events for the data platform's drift view (`PREDICTION_EVENTS`, off by default):
+# pip install -e "serving[events]". Not installed in the API image; a derived image adds it with a hash.
+events = ["confluent-kafka"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
