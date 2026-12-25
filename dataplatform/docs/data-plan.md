@@ -12,8 +12,8 @@ All ISIC data is served from one public S3 bucket, `isic-archive` in AWS `us-eas
 - **Bucket facts:**
   - Anonymous reads work, so the bucket is not requester-pays.
   - It answers range requests and has no `robots.txt` (404).
-  - With `x-amz-checksum-mode: ENABLED` a HEAD returns a full-object `x-amz-checksum-crc64nvme`.
-  - ETags are multipart ETags (`…-472`), not MD5 sums.
+  - With `x-amz-checksum-mode: ENABLED` a HEAD returns `x-amz-checksum-crc32`: type COMPOSITE (a checksum of the part checksums) for the zip, FULL_OBJECT for the parquet. No `crc64nvme` is returned (checked again when the transfer was set up).
+  - The zip's ETag is a multipart ETag with 6,800 parts (`…-6800`), not an MD5 sum. The parquet's ETag has no part suffix, so it is its MD5.
 - **The snapshot zip:** its central directory was read with HTTP range requests (47 MB read, no image downloaded). Its metadata file (8 MB Parquet) was downloaded and read with pandas.
 
 ## 2. Candidates
@@ -113,7 +113,7 @@ Nothing passes through the laptop. Two ways were compared.
 | Source egress | free for us: anonymous reads of the open-data bucket, no requester-pays | the same |
 | Our cost | VM about $0.134/h for 1-2 h; with streaming no disk beyond the boot disk; ingress to GCS free | **$0**: "Agentless transfers: No charges" (<https://cloud.google.com/storage-transfer/pricing>) |
 | Storage after it | GCS Standard in `us-central1` for 114 GB: about $2.3 a month [verify] | the same |
-| Time | one 114 GB object at an assumed 50-150 MB/s: about 15-40 min [verify] | not published; for one large object assume 1-2 h [verify]; it runs without the laptop |
+| Time | one 114 GB object at an assumed 50-150 MB/s: about 15-40 min [verify] | measured: 65 min for both files (29.2 MB/s on average); it runs without the laptop |
 | Integrity | `Content-Length` check, then the per-member check below | STS fails a file whose size differs from the size in the list; the per-member check below |
 | Retries, resume | by hand | built in; failed bytes are not billed |
 | Leftovers | a VM and a disk to delete | none (the job stays as a record) |
@@ -122,7 +122,7 @@ The S3 source of STS was ruled out: it needs an AWS access key or a federated AW
 
 **Decision: B, with A as the fallback.** It replaces the spec's earlier "via a GCE VM"; the requirements now name Storage Transfer Service with the VM as the fallback. STS costs nothing, needs no VM or disk to clean up, retries by itself, and checks the size. A becomes the fallback if a transfer job fails twice.
 
-**Checksums against a manifest.** Before the transfer, `manifest.full.json` records for each source file the URL, `Content-Length`, ETag, `x-amz-checksum-crc64nvme` and Last-Modified (the HEAD responses above). After it:
+**Checksums against a manifest.** Before the transfer, `manifest.full.json` records for each source file the URL, `Content-Length`, ETag, `x-amz-checksum-crc32` with its type and Last-Modified (the HEAD responses above). After it:
 
 1. GCS object size = manifest size, for each file.
 2. The zip's own index holds a CRC-32 per member. The unpack job reads every member and checks its CRC-32 (Python's `zipfile` does this on read). It also computes the `sha256` that bronze stores, so all 581,007 members are verified one by one.

@@ -1,6 +1,6 @@
 # GKE runbook: the new project, the kept resources, the images and the transfer
 
-Steps before the first cluster session of the GKE block ([gke-design.md](gke-design.md)), in order. No command here has been run against Google Cloud yet. Steps marked **(by hand)** are done in the console or need a decision.
+Steps before the first cluster session of the GKE block ([gke-design.md](gke-design.md)), in order. Steps 1-11 have been run once; what each created and the measured results are in the cost log [gke-sessions.md](gke-sessions.md). Steps marked **(by hand)** are done in the console or need a decision.
 
 Each step says how to check it. Values that identify the account (project id, billing account, your address) go only into `dataplatform/.env` (mode 600) and the gitignored `terraform.tfvars` files, never into the repository.
 
@@ -17,6 +17,7 @@ Each step says how to check it. Values that identify the account (project id, bi
 | 9 | images with Cloud Build | command |
 | 10 | Storage Transfer job | command |
 | 11 | leftover check | command, after each session |
+| 12 | session pre-flight | command, at the start of every session |
 
 Tools on the laptop: gcloud 593.0.0, Terraform 1.17.2 (the roots accept `>= 1.17.0`), Helm and kubectl. During the cloud steps no Compose stack runs.
 
@@ -136,7 +137,7 @@ Then copy `terraform.tfstate` and `terraform.tfvars` under `DP_DATA_DIR` (outsid
 | `dp-nodes` | `roles/container.defaultNodeServiceAccount`; Artifact Registry reader on `milk10k-data` | the node pools |
 | `dp-lake-jobs` | object admin on the lake bucket, object viewer on the landing bucket | Kubernetes ServiceAccount `batch/lake-jobs` through Workload Identity (the binding is in the cluster root) |
 | `dp-cloud-build` | Artifact Registry writer on `milk10k-data`, object viewer on the landing bucket (its source upload), log writer | `make cloud-build` |
-| STS service agent (Google-managed) | object admin on the landing bucket | the transfer job |
+| STS service agent (Google-managed) | `roles/storage.legacyBucketWriter` and `roles/storage.objectViewer` on the landing bucket (the Cloud Storage sink roles of the STS docs) | the transfer job |
 
 No account has a key. Check:
 
@@ -172,8 +173,9 @@ Machine and cost:
 - **Machine:** the default pool, `e2-standard-2` (2 vCPU, 8 GB). On the laptop each build raised the memory in use by 143-351 MiB, and the largest image is about 1.9 GB unpacked.
 - **Free tier:** "Each billing account comes with 2,500 free build-minutes per month", for `e2-standard-2` in the default pool (<https://cloud.google.com/build/pricing>). Beyond it, $0.006 per minute. `e2-highcpu-8` costs $0.0156 per minute and has no free tier.
 - **Disk:** the first 100 GB of build disk are free.
-- **Time:** a full set of four builds should take well under 2,500 minutes [verify the minutes per build on the first run].
-- **Storage:** Artifact Registry charges about $0.10 per GiB-month above the free 0.5 GiB. Pulls within `us-central1` are free (<https://cloud.google.com/artifact-registry/pricing>). The four images are about 3.0 GB compressed (1.09 + 0.64 + 0.91 + 0.33 GB, the content sizes of the local builds).
+- **Time (measured):** Spark 136 s, Flink 159 s, Feast 119 s, Airflow 47 s, so about 8 build-minutes for the set (two failed Airflow attempts added about 1 minute). That is far inside the free 2,500 minutes.
+- **Airflow with buildx:** with the classic step, the build host's Docker daemon failed twice to unpack a layer of the pinned `apache/airflow` base ("failed to register layer … invalid tar header"); all its layers are plain gzip and the same base builds locally. `cloudbuild/airflow.yaml` therefore runs a pinned `docker` CLI image with a pinned `moby/buildkit` builder (docker-container driver). BuildKit pulls, unpacks, builds and pushes the image itself, with the registry login taken from the build's service-account token. The base digest is unchanged. The image is pushed as an index that also carries BuildKit's provenance attestation.
+- **Storage:** Artifact Registry charges about $0.10 per GiB-month above the free 0.5 GiB. Pulls within `us-central1` are free (<https://cloud.google.com/artifact-registry/pricing>). The four images are about 3.0 GB compressed: 1.089 + 0.641 + 0.913 + 0.327 GB in the registry, as the local builds predicted.
 
 ## 10. Storage Transfer job (the snapshot)
 
@@ -184,9 +186,9 @@ What moves:
 
 Both come from the public `isic-archive` bucket ([data-plan.md](data-plan.md) §2.1, §4). STS copies them straight into the landing bucket; nothing passes through the laptop.
 
-1. Record the source state first: `manifest.full.json` with the HEAD values of both files. That is the size, ETag, `x-amz-checksum-crc64nvme` and Last-Modified (data-plan §4).
+1. Record the source state first: `manifest.full.json` with the HEAD values of both files. That is the size, ETag, the `x-amz-checksum-*` headers and Last-Modified (data-plan §4). The source returns `x-amz-checksum-crc32` (COMPOSITE for the zip, FULL_OBJECT for the parquet), not `crc64nvme`. The parquet's ETag has no part suffix, so it is its MD5. Keep the manifest under `DP_DATA_DIR`, not in the repository.
 
-2. Write the URL list. The header is `TsvHttpData-1.0`; each row holds a URL and its size in bytes, separated by a tab [verify on the STS page that the MD5 column may be left out]:
+2. Write the URL list. The header is `TsvHttpData-1.0`; each row holds a URL and its size in bytes, separated by a tab. STS accepted the list without the MD5 column: it found both objects and 114,085,872,822 bytes, the sum of the two sizes.
 
    ```text
    TsvHttpData-1.0
@@ -194,19 +196,30 @@ Both come from the public `isic-archive` bucket ([data-plan.md](data-plan.md) §
    https://isic-archive.s3.amazonaws.com/snapshots/ISIC_metadata.parquet	8085391
    ```
 
-3. Put the list where STS can read it, and create a one-time job:
+3. Put the list in the landing bucket and create a one-time job through the Storage Transfer API. gcloud cannot do this step: `gcloud transfer jobs create gs://…` reads a `gs://` source as a bucket folder to copy, not as a URL list. The API's `httpDataSource.listUrl` takes the private `gs://` path, which the STS agent reads with its bucket roles (step 8). No signed URL is needed.
 
    ```bash
    gcloud storage cp url-list.tsv "gs://$GKE_PROJECT-dp-landing/sts/url-list.tsv"
-   gcloud transfer jobs create "gs://$GKE_PROJECT-dp-landing/sts/url-list.tsv" "gs://$GKE_PROJECT-dp-landing/" \
-     --name=isic-snapshot --description="ISIC archive snapshot (CC BY-NC, non-commercial)" \
-     --overwrite-when=different --log-actions=copy --log-action-states=succeeded,failed
+   cat > job.json <<EOF
+   {"projectId": "$GKE_PROJECT", "name": "transferJobs/isic-snapshot", "status": "ENABLED",
+    "description": "ISIC archive snapshot (CC BY-NC, non-commercial)",
+    "transferSpec": {"httpDataSource": {"listUrl": "gs://$GKE_PROJECT-dp-landing/sts/url-list.tsv"},
+                     "gcsDataSink": {"bucketName": "$GKE_PROJECT-dp-landing"},
+                     "transferOptions": {"overwriteWhen": "DIFFERENT"}},
+    "loggingConfig": {"logActions": ["COPY"], "logActionStates": ["SUCCEEDED", "FAILED"]}}
+   EOF
+   (umask 077; gcloud auth print-access-token | sed 's/^/Authorization: Bearer /' > sts.header)   # never on the command line
+   curl -sS -H @sts.header -H "Content-Type: application/json" -d @job.json \
+     https://storagetransfer.googleapis.com/v1/transferJobs
+   curl -sS -H @sts.header -H "Content-Type: application/json" -d "{\"projectId\": \"$GKE_PROJECT\"}" \
+     https://storagetransfer.googleapis.com/v1/transferJobs/isic-snapshot:run
+   rm sts.header job.json
    ```
 
-   Without a schedule the job runs once, at creation.
+   A job without a schedule does not start by itself; `:run` starts it once.
 
-   - **Where the list may live** [verify]: gcloud's reference names an HTTP(S) URL of the TSV as the source. The landing bucket is private, and the STS agent can read it. If STS refuses the `gs://` form, use a URL that STS can fetch for the list file only, such as a short-lived signed URL. The two data files stay private either way.
-   - **Prefix:** STS writes the URL's path below the destination, so the objects land under `snapshots/`.
+   - **Access:** the job is refused (400, no `storage.buckets.get`) when the agent has only object roles on the bucket. The two roles of step 8 are enough.
+   - **Prefix:** STS names each object after the URL's host and path, so the objects land under `isic-archive.s3.amazonaws.com/snapshots/` in the landing bucket. The unpack job reads that prefix.
 
 4. Watch it:
 
@@ -215,15 +228,15 @@ Both come from the public `isic-archive` bucket ([data-plan.md](data-plan.md) §
    gcloud transfer operations monitor <operation name>
    ```
 
-   The data plan assumes 1-2 h for the one large object [verify]. STS needs no laptop meanwhile.
+   Measured: the whole job took 65 min (29.2 MB/s on average, 0 failures); the parquet arrived in seconds. STS needs no laptop meanwhile.
 
 5. Check sizes against the manifest:
 
    ```bash
-   gcloud storage ls -l "gs://$GKE_PROJECT-dp-landing/snapshots/"
+   gcloud storage ls -l "gs://$GKE_PROJECT-dp-landing/isic-archive.s3.amazonaws.com/snapshots/"
    ```
 
-   Both sizes must equal the manifest. The per-member CRC-32 check runs in the unpack job (data-plan §4).
+   Both sizes must equal the manifest. For the parquet, the object's MD5 must also equal the source ETag (single-part, so an MD5); the zip's multipart ETag is no MD5. The per-member CRC-32 check runs in the unpack job (data-plan §4).
 
 Fallback (by hand, only if the job fails twice): the GCE VM of data-plan §4 A, deleted afterwards, then the leftover check.
 
@@ -240,6 +253,23 @@ It lists every billable resource type of the project with gcloud: clusters, VM i
 - **Incomplete** (exit 2): a call failed. Run it again.
 
 Run it after the base apply too: the result must be clean. Then write the result in the cost log.
+
+## 12. Session pre-flight (start of every session)
+
+Before any command of a session:
+
+```bash
+export CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k-data
+export GKE_PROJECT="$(sed -n 's/^GKE_PROJECT=//p' dataplatform/.env)"
+gcloud config get core/project                        # must equal GKE_PROJECT
+gcloud billing projects describe "$GKE_PROJECT" --format='value(billingEnabled)'   # True
+```
+
+Then refresh `admin_cidrs` in `deploy/terraform/cluster/terraform.tfvars`: the laptop's public IPv4 as `/32`, because a home address can change between sessions and the cluster's control plane accepts only these ranges (authorized networks in the cluster root). Google's DNS answers with the address the request comes from:
+
+```bash
+dig -4 +short TXT o-o.myaddr.l.google.com @ns1.google.com   # write it as ["<address>/32"]; do not paste it anywhere else
+```
 
 ## End of the block
 
