@@ -31,6 +31,18 @@ def test_broken_config_is_reported(tmp_path):
         assert expected in problems
 
 
+def test_buildx_config_must_push_with_a_pinned_buildkit_and_no_images_list(tmp_path):
+    text = (ROOT / "cloudbuild" / "airflow.yaml").read_text()
+    assert "buildx build --push" in text and "images:" not in text.split("steps:")[1]
+    path = tmp_path / "airflow.yaml"
+    path.write_text(
+        text.replace("moby/buildkit@sha256:", "moby/buildkit:latest#").replace(" --push", "") + "images:\n  - x\n"
+    )
+    problems = "\n".join(check_cloudbuild.check_config(path))
+    for expected in ("buildx build --push", "not a pinned moby/buildkit", "no images: list"):
+        assert expected in problems
+
+
 def test_gcloudignore_is_an_allowlist():
     lines = [ln for ln in (ROOT / ".gcloudignore").read_text().splitlines() if ln and not ln.startswith("#")]
     assert lines[0] == "/*"
