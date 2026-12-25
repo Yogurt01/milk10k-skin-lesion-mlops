@@ -1,7 +1,7 @@
 # The first check of the GKE sessions (docs/gke-design.md §8): the operator submits with its bundled Spark client, the
 # driver and executors run our runtime image with Spark 4.1.4. The job is the PySpark pi example of that image, so it
 # needs no lake; silver-sample follows once the lake services run on GKE. Driver on core, two executors on the Spot
-# pool batch (tainted). SPARK_IMAGE is replaced when applied (the registry path holds the project id).
+# pool batch (tainted). GKE_PROJECT is replaced when applied (the registry path holds the project id).
 apiVersion: sparkoperator.k8s.io/v1beta2
 kind: SparkApplication
 metadata:
@@ -11,7 +11,7 @@ spec:
   type: Python
   pythonVersion: "3"
   mode: cluster
-  image: SPARK_IMAGE
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-f1b62b8
   imagePullPolicy: IfNotPresent
   mainApplicationFile: local:///opt/spark/examples/src/main/python/pi.py
   arguments: ["40"]

@@ -22,6 +22,18 @@ createUserJob:
 config:
   core:
     auth_manager: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+    # One admin user as locally; its password file comes from Secret airflow-admin (AIRFLOW_ADMIN_PASSWORD in .env).
+    simple_auth_manager_users: admin:admin
+    simple_auth_manager_passwords_file: /opt/airflow/auth/passwords.json
+apiServer:
+  extraVolumes:
+    - name: auth
+      secret:
+        secretName: airflow-admin
+  extraVolumeMounts:
+    - name: auth
+      mountPath: /opt/airflow/auth
+      readOnly: true
 # The DAGs are baked into the image.
 dags:
   persistence:
@@ -41,7 +53,11 @@ redis:
   enabled: false
 statsd:
   enabled: false
-# The DAG's tasks run as KubernetesPodOperator pods (dp_common/runner.py).
+# The DAG's tasks run as KubernetesPodOperator pods (dp_common/runner.py). Image tags and bucket names hold the
+# project id, so they come from ConfigMap airflow-dp-env (deploy/scripts/k8s_secrets.py), not from this file.
 env:
   - name: DP_RUNNER
     value: kubernetes
+extraEnvFrom: |
+  - configMapRef:
+      name: airflow-dp-env

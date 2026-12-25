@@ -1,0 +1,48 @@
+# The first two steps of lake_batch on the sample, run once by hand before silver-sample: upload_images (images and
+# sidecar files into MinIO raw, skipping what is there) and bronze, in local mode in one pod, the same argv as the
+# DAG's tasks. Reads the landing bucket's sample/ prefix (FUSE, read-only). GKE_PROJECT is replaced when applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: sample-load
+  namespace: batch
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 7200
+  template:
+    metadata:
+      annotations:
+        gke-gcsfuse/volumes: "true"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      containers:
+        - name: load
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-f1b62b8
+          command: ["sh", "-c"]
+          args:
+            - >-
+              python3 /opt/dataplatform/ingest/upload_images.py --package-dir /source/isic2018_task3_train &&
+              /opt/spark/bin/spark-submit /opt/dataplatform/jobs/bronze_isic.py --dataset isic2018_task3_train
+          env:
+            - {name: AWS_REGION, value: us-east-1}
+            - {name: S3_ENDPOINT, value: "http://minio:9000"}
+          envFrom:
+            - secretRef:
+                name: lake-job-credentials
+          resources:
+            requests: {cpu: "1", memory: 3Gi}
+            limits: {memory: 3Gi}
+          volumeMounts:
+            - {name: source, mountPath: /source, readOnly: true}
+      volumes:
+        - name: source
+          csi:
+            driver: gcsfuse.csi.storage.gke.io
+            readOnly: true
+            volumeAttributes:
+              bucketName: GKE_PROJECT-dp-landing
+              mountOptions: "implicit-dirs,only-dir=sample,uid=185,gid=185"

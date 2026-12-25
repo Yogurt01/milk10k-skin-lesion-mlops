@@ -1,0 +1,5 @@
+# Namespace stream: clinic-db for now; Kafka, Connect, Apicurio, the writer and the FlinkDeployment come later.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - clinic-db.yaml

@@ -1,5 +1,5 @@
-"""deploy/scripts/k8s_secrets.py builds the session's Secrets from .env without printing a value, and the manifests
-under deploy/k8s parse and pin their images by digest."""
+"""deploy/scripts/k8s_secrets.py builds the session's Secrets from .env without printing a value; k8s_render.py fills in
+the project id only into a pipe; the manifests under deploy/k8s parse, pin their images and follow the pod rules."""
 
 from __future__ import annotations
 
@@ -14,24 +14,65 @@ import pytest
 yaml = pytest.importorskip("yaml")
 
 ROOT = Path(__file__).resolve().parent.parent
-_spec = importlib.util.spec_from_file_location("k8s_secrets", ROOT / "deploy" / "scripts" / "k8s_secrets.py")
-k8s_secrets = importlib.util.module_from_spec(_spec)
-sys.modules["k8s_secrets"] = k8s_secrets
-_spec.loader.exec_module(k8s_secrets)
+K8S = ROOT / "deploy" / "k8s"
+
+
+def _load(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "deploy" / "scripts" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+k8s_secrets = _load("k8s_secrets")
+k8s_render = _load("k8s_render")
+from dp_common import runner  # noqa: E402  (k8s_secrets put airflow/dags on sys.path)
 
 FAKE = {name: f"value-of-{name.lower()}" for m in k8s_secrets.SECRETS.values() for name in m.values()}
+FAKE.update({name: f"value-of-{name.lower()}" for name in k8s_secrets.BUILT_FROM})
 FAKE["AIRFLOW_DB_PASSWORD"] = "p@ss/word:%"  # characters a URL must escape
+FAKE["GKE_PROJECT"] = "example-project"
 
 
-def test_secrets_map_only_named_variables_and_escape_the_connection():
-    items = {(i["metadata"]["namespace"], i["metadata"]["name"]): i for i in k8s_secrets.manifests(FAKE)}
-    creds = items[("batch", "lake-job-credentials")]["data"]
-    assert sorted(creds) == ["AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"]
-    assert base64.b64decode(creds["AWS_ACCESS_KEY_ID"]).decode() == FAKE["LAKE_S3_ACCESS_KEY"]
-    connection = base64.b64decode(items[("airflow", "airflow-metadata")]["data"]["connection"]).decode()
+def _items():
+    return {(i["metadata"]["namespace"], i["metadata"]["name"]): i for i in k8s_secrets.manifests(FAKE)}
+
+
+def _decode(item, key):
+    return base64.b64decode(item["data"][key]).decode()
+
+
+def test_job_secrets_are_the_runner_account_sets():
+    items = _items()
+    assert sorted(items[("batch", "lake-job-credentials")]["data"]) == sorted(runner.SECRET_ENV)
+    assert sorted(items[("batch", "feast-job-credentials")]["data"]) == sorted(runner.FEAST_SECRET_ENV)
+    lake = items[("batch", "lake-job-credentials")]
+    assert _decode(lake, "AWS_ACCESS_KEY_ID") == FAKE["LAKE_S3_ACCESS_KEY"]
+    assert "CLINIC_DB_PASSWORD" not in lake["data"]  # the clinic owner only reaches the seed job
+    assert "CLINIC_READER_USER" not in items[("batch", "feast-job-credentials")]["data"]
+
+
+def test_built_secrets_escape_the_connection_and_hold_the_password_file():
+    items = _items()
+    connection = _decode(items[("airflow", "airflow-metadata")], "connection")
     assert connection.endswith("@airflow-db.airflow.svc.cluster.local:5432/airflow")
     assert "p%40ss%2Fword%3A%25" in connection
+    passwords = json.loads(_decode(items[("airflow", "airflow-admin")], "passwords.json"))
+    assert passwords == {"admin": FAKE["AIRFLOW_ADMIN_PASSWORD"]}
+
+
+def test_configmaps_hold_the_repository_files_and_the_scheduler_settings():
+    items = _items()
     assert set(items[("lake", "minio-init")]["data"]) == {"init.sh", "lake-policy.json"}
+    assert "02-feast-registry.sh" in items[("lake", "catalog-db-initdb")]["data"]
+    assert set(items[("stream", "clinic-db-initdb")]["data"]) == {"01-schema.sql", "02-reader-role.sh", "03-cdc.sh"}
+    assert set(items[("batch", "clinic-seed")]["data"]) == {"seed.py"}
+    env = items[("airflow", "airflow-dp-env")]["data"]
+    assert env["DP_LANDING_BUCKET"] == "example-project-dp-landing"
+    assert env["DP_JOB_IMAGE"].startswith("us-central1-docker.pkg.dev/example-project/milk10k-data/spark:")
+    assert set(env) == {"DP_JOB_IMAGE", "DP_FEAST_IMAGE", "DP_LANDING_BUCKET", "DP_LAKE_BUCKET"}
+    assert {name for name, _prefix in runner.K8S_BUCKETS.values()} <= set(env)
 
 
 def test_missing_variables_are_named_and_nothing_is_applied(monkeypatch, capsys):
@@ -40,6 +81,15 @@ def test_missing_variables_are_named_and_nothing_is_applied(monkeypatch, capsys)
     assert k8s_secrets.main([]) == 1
     err = capsys.readouterr().err
     assert "AIRFLOW_JWT_SECRET" in err and "value-of" not in err
+
+
+def test_names_mode_lists_keys_without_values(monkeypatch, capsys):
+    monkeypatch.setattr(k8s_secrets, "read_env", lambda path=None: FAKE)
+    monkeypatch.setattr(k8s_secrets.subprocess, "run", lambda *a, **k: pytest.fail("kubectl must not run"))
+    assert k8s_secrets.main(["--names"]) == 0
+    out = capsys.readouterr().out
+    assert "batch/Secret/lake-job-credentials: AWS_ACCESS_KEY_ID" in out
+    assert "value-of" not in out and "p@ss" not in out and "example-project" not in out
 
 
 def test_apply_sends_values_on_stdin_and_prints_names_only(monkeypatch, capsys):
@@ -59,13 +109,54 @@ def test_apply_sends_values_on_stdin_and_prints_names_only(monkeypatch, capsys):
     assert "value-of" not in capsys.readouterr().out and not any("value-of" in a for a in seen["argv"])
 
 
-@pytest.mark.parametrize("path", sorted((ROOT / "deploy" / "k8s").rglob("*.yaml")), ids=lambda p: p.name)
-def test_manifests_parse_and_pin_images(path):
+def test_render_fills_in_the_project_only_into_a_pipe(monkeypatch, capsys, tmp_path):
+    manifest = tmp_path / "x.yaml"
+    manifest.write_text("bucketName: GKE_PROJECT-dp-lake\n")
+    monkeypatch.setattr(k8s_render, "project_id", lambda: "example-project")
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    assert k8s_render.main([str(manifest)]) == 2
+    assert "example-project" not in capsys.readouterr().out
+    assert k8s_render.main(["--placeholder", str(manifest)]) == 0
+    assert capsys.readouterr().out == "bucketName: GKE_PROJECT-dp-lake\n"
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: False)
+    assert k8s_render.main([str(manifest)]) == 0
+    assert capsys.readouterr().out == "bucketName: example-project-dp-lake\n"
+
+
+MANIFESTS = sorted(p for p in K8S.rglob("*.yaml") if p.name != "kustomization.yaml")
+REGISTRY = "us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/"
+
+
+def _pod_templates(doc):
+    if doc["kind"] in ("Job", "StatefulSet", "Deployment"):
+        template = doc["spec"]["template"]
+        yield template.get("metadata", {}).get("annotations", {}), template["spec"]
+
+
+@pytest.mark.parametrize("path", MANIFESTS, ids=lambda p: p.name)
+def test_manifests_pin_images_and_follow_the_pod_rules(path):
+    tags = set(k8s_secrets.IMAGES.values())
     for doc in yaml.safe_load_all(path.read_text()):
         assert doc and doc.get("kind") and doc.get("metadata", {}).get("name")
-        spec = doc.get("spec", {})
-        pod = spec.get("template", {}).get("spec", {}) if "template" in spec else {}
-        for container in pod.get("containers", []):
-            assert "@sha256:" in container["image"], container["image"]
+        images = []
         if doc["kind"] == "SparkApplication":
-            assert spec["image"] == "SPARK_IMAGE"  # filled in when applied; the registry path holds the project id
+            images.append(doc["spec"]["image"])
+            assert doc["spec"]["driver"]["nodeSelector"] == {"pool": "core"}
+            assert doc["spec"]["executor"]["nodeSelector"] == {"pool": "batch"}
+        for pod_annotations, pod in _pod_templates(doc):
+            assert pod.get("nodeSelector") == {"pool": "core"}, path.name
+            assert pod.get("automountServiceAccountToken") is False, path.name
+            if pod_annotations.get("gke-gcsfuse/volumes") == "true":
+                assert pod["serviceAccountName"] == "lake-jobs"
+            images += [c["image"] for c in pod["containers"]]
+        for image in images:
+            assert "@sha256:" in image or (image.startswith(REGISTRY) and image[len(REGISTRY) :] in tags), image
+
+
+def test_every_manifest_is_in_a_kustomization_or_applied_on_its_own():
+    listed = set()
+    for kustomization in K8S.rglob("kustomization.yaml"):
+        listed |= {kustomization.parent / r for r in yaml.safe_load(kustomization.read_text())["resources"]}
+    assert all(path.exists() for path in listed)
+    on_its_own = {p for p in MANIFESTS if p not in listed}
+    assert all(p.parent.name in ("batch", "lake") or p.name == "namespaces.yaml" for p in on_its_own)

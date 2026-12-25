@@ -1,0 +1,52 @@
+# Last step before the destroy (docs/gke-design.md §3.3): a pg_dump of the catalog database (Iceberg catalog and Feast
+# registry) to the lake bucket's backups/catalog/ prefix, through a writable FUSE mount. The dp-lake-jobs account may
+# write only to the lake bucket, so the dump goes there, not to the landing bucket; it is not under raw/ or the
+# warehouse, so it is not counted in the lake size. GKE_PROJECT is replaced when applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: catalog-dump
+  namespace: batch
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      annotations:
+        gke-gcsfuse/volumes: "true"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+      containers:
+        - name: dump
+          image: postgres@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+          command: ["sh", "-c"]
+          args:
+            - >-
+              set -e; f="/backup/catalog-$(date -u +%Y%m%dT%H%M%SZ).dump";
+              PGPASSWORD="$POSTGRES_PASSWORD" pg_dumpall -h catalog-db -U "$POSTGRES_USER" --globals-only > "${f%.dump}.globals.sql";
+              for db in iceberg_catalog feast_registry; do
+              PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -h catalog-db -U "$POSTGRES_USER" -Fc -d "$db" -f "${f%.dump}.$db.dump"; done;
+              ls -l /backup | tail -n 4
+          envFrom:
+            - secretRef:
+                name: catalog-dump # the catalog owner account (POSTGRES_USER/PASSWORD)
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: backup, mountPath: /backup}
+      volumes:
+        - name: backup
+          csi:
+            driver: gcsfuse.csi.storage.gke.io
+            volumeAttributes:
+              bucketName: GKE_PROJECT-dp-lake
+              mountOptions: "implicit-dirs,only-dir=backups/catalog,uid=999,gid=999"

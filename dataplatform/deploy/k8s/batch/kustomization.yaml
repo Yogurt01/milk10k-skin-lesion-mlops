@@ -1,0 +1,7 @@
+# Lasting objects of namespace batch. The Jobs and SparkApplications are applied one by one, in the session order
+# of docs/gke-runbook.md.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - services.yaml
+  - lake-jobs.yaml

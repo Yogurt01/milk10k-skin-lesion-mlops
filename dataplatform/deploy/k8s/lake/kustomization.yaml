@@ -1,0 +1,7 @@
+# Long-running objects of namespace lake (the init Job is applied on its own, after its ConfigMap exists).
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - minio.yaml
+  - catalog-db.yaml
+  - valkey.yaml

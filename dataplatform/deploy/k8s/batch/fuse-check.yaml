@@ -1,15 +1,7 @@
 # The landing bucket mounted read-only through the Cloud Storage FUSE CSI driver, as the lake_batch task pods will get
-# /source (docs/gke-design.md §4.5). The pod acts as dp-lake-jobs through Workload Identity (ServiceAccount lake-jobs,
-# bound in the cluster root) and lists the snapshot prefix. GKE_PROJECT is replaced when applied: the bucket and the
+# /source (docs/gke-design.md §4.5). The pod acts as dp-lake-jobs through Workload Identity (ServiceAccount lake-jobs in
+# lake-jobs.yaml) and lists the snapshot prefix. GKE_PROJECT is replaced when applied: the bucket and the
 # Google service account names hold the project id.
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: lake-jobs
-  namespace: batch
-  annotations:
-    iam.gke.io/gcp-service-account: dp-lake-jobs@GKE_PROJECT.iam.gserviceaccount.com
----
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,6 +17,7 @@ spec:
     spec:
       restartPolicy: Never
       serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
       nodeSelector:
         pool: core
       securityContext:

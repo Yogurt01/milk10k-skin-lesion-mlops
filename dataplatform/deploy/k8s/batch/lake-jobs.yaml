@@ -1,0 +1,59 @@
+# The account of every job pod in batch (docs/gke-design.md §4.5): ServiceAccount lake-jobs acts as the Google
+# service account dp-lake-jobs through Workload Identity (bound in the cluster root): objectViewer on the landing
+# bucket, objectAdmin on the lake bucket, no key file. GKE_PROJECT is replaced when applied.
+#
+# Two Roles use it: the Spark Operator chart's Role spark-driver (a driver creates its executors), and the Airflow
+# scheduler's right to start the task pods here (KubernetesPodOperator, dp_common/runner.py).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: lake-jobs
+  namespace: batch
+  annotations:
+    iam.gke.io/gcp-service-account: dp-lake-jobs@GKE_PROJECT.iam.gserviceaccount.com
+# The token stays mountable: a Spark driver needs it, and SparkApplication has no per-pod switch. Every Job and task
+# pod that does not call the Kubernetes API turns it off itself (automountServiceAccountToken: false).
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: lake-jobs-spark-driver
+  namespace: batch
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: spark-driver # made by the Spark Operator chart (spark.jobNamespaces: batch)
+subjects:
+  - kind: ServiceAccount
+    name: lake-jobs
+    namespace: batch
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: airflow-task-pods
+  namespace: batch
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "get", "list", "watch", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["events"]
+    verbs: ["list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: airflow-task-pods
+  namespace: batch
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: airflow-task-pods
+subjects:
+  - kind: ServiceAccount
+    name: airflow-scheduler # the chart's scheduler account (release airflow); LocalExecutor runs the tasks there
+    namespace: airflow

@@ -1,0 +1,46 @@
+# Seeds clinic-db with the SYNTHETIC records, as `make clinic-seed`: clinic/seed.py (ConfigMap clinic-seed) on the
+# Spark image, owner account from Secret clinic-owner, the sample package's manifest and ISIC metadata read from the
+# landing bucket's sample/ prefix (FUSE, read-only). Fixed seed: a second run writes nothing. GKE_PROJECT is replaced
+# when applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: clinic-seed
+  namespace: batch
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 7200
+  template:
+    metadata:
+      annotations:
+        gke-gcsfuse/volumes: "true"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      containers:
+        - name: seed
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-f1b62b8
+          command: ["python3", "/opt/dataplatform/clinic/seed.py", "--dataset", "isic2018_task3_train"]
+          envFrom:
+            - secretRef:
+                name: clinic-owner
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: seed, mountPath: /opt/dataplatform/clinic, readOnly: true}
+      volumes:
+        - name: source
+          csi:
+            driver: gcsfuse.csi.storage.gke.io
+            readOnly: true
+            volumeAttributes:
+              bucketName: GKE_PROJECT-dp-landing
+              mountOptions: "implicit-dirs,only-dir=sample,uid=185,gid=185"
+        - name: seed
+          configMap:
+            name: clinic-seed
