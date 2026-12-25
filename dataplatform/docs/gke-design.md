@@ -169,6 +169,8 @@ Artifact Registry lives in the `base` root, so pushes happen once per commit, no
 
   Task pods run in `batch` under a ServiceAccount without a token, with node affinity to `core`.
 
+  **The GX gate on GKE.** Locally the gate's operator reads the container's exit code: an expectation failure (exit 1) fails at once, a gate that could not run (exit 2) is retried. A pod's exit code is not read that way, so on GKE the gate task has `retries=0`: an expectation failure would only fail again. The cost is that a transient gate failure is not retried on GKE; the other tasks keep their two retries for transient errors.
+
   KubernetesPodOperator (the same image and argv) is kept rather than switching the Spark tasks to SparkKubernetesOperator. The operator evidence comes from the SparkApplications above, and the DAG stays identical between Compose and GKE.
 
 ### 4.6 Feature store on GKE (the items carried from the feature store stage)
