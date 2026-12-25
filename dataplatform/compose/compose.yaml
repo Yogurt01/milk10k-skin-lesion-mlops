@@ -119,6 +119,7 @@ services:
     build:
       context: ..
       dockerfile: spark/Dockerfile
+      target: runtime
       args:
         GIT_SHA: ${GIT_SHA:-unknown}
     image: *job-image

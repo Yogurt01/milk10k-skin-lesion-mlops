@@ -205,7 +205,7 @@ These numbers and the screenshots describe the seeded clinic state (`make -C dat
 | Catalyst and broadcast join | [docs/catalyst-joins.md](docs/catalyst-joins.md) |
 | Data quality (GX) | `quality/`; [docs/gx-results.md](docs/gx-results.md); exit codes: clean silver 0, corrupted copy 1 |
 | Idempotency | re-running `batch` writes nothing: same snapshot ids for all nine silver and gold tables (`trino-check C=silver_gold_snapshots`) |
-| Tests | `make -C dataplatform test` (host), `make -C dataplatform test-image` (job image, Spark tests included), `make -C dataplatform bronze-change-test` |
+| Tests | `make -C dataplatform test` (host), `make -C dataplatform test-image` (Spark test image: the job image plus pytest, Spark tests included), `make -C dataplatform bronze-change-test` |
 
 Screenshots (taken 2026-12-17 on the sample; commands in "Screenshot commands" above):
 

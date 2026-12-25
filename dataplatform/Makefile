@@ -47,7 +47,9 @@ DOCKER_GID := $(shell stat -c %g /var/run/docker.sock 2>/dev/null)
 export DOCKER_GID
 AIRFLOW_IMAGE := milk10k-data/airflow:3.4.1-py3.12
 # Phase 2 Python environment (uv project in this folder; never phase 1's serving/.venv).
-UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --no-group feast --group test --no-emit-project --no-header -q
+UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --no-group feast --no-group test --no-emit-project --no-header -q
+# Test target of the Spark job image: pytest and its dependencies only (the runtime target has no test tools).
+UV_EXPORT_TEST = uv export --project . --frozen --only-group test --no-emit-project --no-header -q
 # Feast image environment: the same lock with group feast, without the PyPI pyspark (the base image has Spark).
 FEAST_UV_EXPORT = uv export --project . --frozen --no-dev --no-group spark --group feast --group test --no-emit-project \
 	--no-emit-package pyspark --no-header -q
@@ -56,7 +58,7 @@ FLINK_UV_EXPORT = uv export --project flink --frozen --no-dev --no-emit-project 
 FLINK_UV_EXPORT_TEST = uv export --project flink --frozen --only-group test --no-emit-project --no-header -q
 TRINO_EXEC = $(COMPOSE) exec -T trino trino --catalog lake
 
-.PHONY: reports-dir bronze-change-test gx gx-fail gx-results gx-docs catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test test-image help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
+.PHONY: reports-dir bronze-change-test gx gx-fail gx-results gx-docs catalyst gold batch image-stats silver clinic-seed clinic-reseed clinic-check lock check-lock test test-image spark-test-image help up down status config check-profile check-env check-data spark-image catalog-check ingest upload bronze query queries trino-check lake-ls trino-shell
 
 help: ## List the targets
 	@grep -E '^[a-zA-Z0-9_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -96,10 +98,13 @@ config: ## Validate the Compose model (prints nothing, so no secret from .env is
 check-data:
 	@grep -qE '^DP_DATA_DIR=.+' .env 2>/dev/null || { echo "set DP_DATA_DIR in dataplatform/.env (see .env.example)" >&2; exit 1; }
 
-spark-image: ## Build the Spark job image (pinned base, jar checksums, job code) and tag it with the git short sha
+spark-image: ## Build the Spark job image (runtime target: pinned base, jar checksums, job code; no test tools), tag it with the sha
 	$(COMPOSE) --profile lake-jobs build spark
 	docker tag $(JOB_IMAGE) $(JOB_IMAGE)-$(GIT_SHA)
 	@echo "job image tagged $(JOB_IMAGE)-$(GIT_SHA)"
+
+spark-test-image: ## Build the Spark test image (the runtime target plus pytest, hashed)
+	docker build -q --target test --build-arg GIT_SHA=$(GIT_SHA) -f spark/Dockerfile -t $(JOB_IMAGE)-test .
 
 catalog-check: ## Prove Spark and Trino share the Iceberg catalog (lake profile must be up)
 	$(SPARK_RUN) /opt/dataplatform/jobs/catalog_check.py create
@@ -138,6 +143,7 @@ AIRFLOW_TEST_COMPILE = uv pip compile airflow/requirements-test.in --constraint 
 lock: ## Re-lock both phase 2 Python environments (uv.lock, flink/uv.lock) and export the image requirements (hashed)
 	uv lock --project .
 	$(UV_EXPORT) -o spark/requirements.txt
+	$(UV_EXPORT_TEST) -o spark/requirements-test.txt
 	$(FEAST_UV_EXPORT) -o feast/requirements.txt
 	uv lock --project flink
 	$(FLINK_UV_EXPORT) -o flink/requirements.txt
@@ -148,6 +154,8 @@ check-lock: ## Fail when a lock is stale or an image requirements file differs f
 	uv lock --project . --check
 	@$(UV_EXPORT) | diff -q - spark/requirements.txt >/dev/null \
 		|| { echo "spark/requirements.txt differs from uv.lock: run make -C dataplatform lock" >&2; exit 1; }
+	@$(UV_EXPORT_TEST) | diff -q - spark/requirements-test.txt >/dev/null \
+		|| { echo "spark/requirements-test.txt differs from uv.lock: run make -C dataplatform lock" >&2; exit 1; }
 	@$(FEAST_UV_EXPORT) | diff -q - feast/requirements.txt >/dev/null \
 		|| { echo "feast/requirements.txt differs from uv.lock: run make -C dataplatform lock" >&2; exit 1; }
 	uv lock --project flink --check
@@ -159,17 +167,17 @@ check-lock: ## Fail when a lock is stale or an image requirements file differs f
 		|| { echo "airflow/constraints-3.12.txt is not the official Airflow 3.4.1 / Python 3.12 file" >&2; exit 1; }
 	@$(AIRFLOW_TEST_COMPILE) | diff -q - airflow/requirements-test.txt >/dev/null \
 		|| { echo "airflow/requirements-test.txt differs from its constraints: run make -C dataplatform lock" >&2; exit 1; }
-	@echo "uv.lock, flink/uv.lock, the five requirements files and the Airflow constraints (sha256) are in sync"
+	@echo "uv.lock, flink/uv.lock, the six requirements files and the Airflow constraints (sha256) are in sync"
 
 test: ## Host tests of the phase 2 code (uv environment dataplatform/.venv); Spark tests are skipped here
 	uv run --project . pytest -q
 
-# The same tests inside the job image, plus the Spark ones (Java 17, Iceberg jars, local Hadoop catalog in /tmp).
-# This folder is mounted read-only; no cache or bytecode is written into it.
-test-image: ## All phase 2 tests inside the Spark job image, Spark tests included (no running services needed)
-	$(COMPOSE) run --rm --no-deps -v "$(CURDIR):/work:ro" -w /work -e PYTHONDONTWRITEBYTECODE=1 \
+# The same tests inside the Spark test image (the job image plus pytest), plus the Spark ones (Java 17, Iceberg jars,
+# local Hadoop catalog in /tmp). This folder is mounted read-only; no cache or bytecode is written into it.
+test-image: spark-test-image ## All phase 2 tests inside the Spark test image, Spark tests included (no running services)
+	docker run --rm --network none --hostname localhost -v "$(CURDIR):/work:ro" -w /work -e PYTHONDONTWRITEBYTECODE=1 \
 		-e PYTHONPATH=/opt/spark/python/lib/pyspark.zip:/opt/spark/python/lib/py4j-0.10.9.9-src.zip \
-		--entrypoint python spark -m pytest -q -p no:cacheprovider
+		--entrypoint python $(JOB_IMAGE)-test -m pytest -q -p no:cacheprovider
 
 clinic-seed: check-data ## Seed clinic-db with the SYNTHETIC records (fixed seed; nothing written when unchanged)
 	$(COMPOSE) run --rm --no-deps clinic-seed --dataset $(DATASET)
