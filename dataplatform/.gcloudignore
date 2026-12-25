@@ -1,0 +1,18 @@
+# Upload set of `gcloud builds submit` (make -C dataplatform cloud-build): an allowlist of the four images' build
+# contexts, so .env, data, reports, virtual environments and the other stages' folders never leave the laptop.
+# Check it with: make -C dataplatform cloud-build-files
+/*
+!/.dockerignore
+!/spark/
+!/quality/
+!/ingest/
+!/reference/
+!/feast/
+!/feature_repo/
+!/flink/
+!/airflow/
+**/__pycache__/
+**/*.pyc
+**/.pytest_cache/
+**/.venv/
+**/.env

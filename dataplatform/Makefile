@@ -528,3 +528,33 @@ freshen-replay-check: ## Replay: stop the consumer, move its offsets back REPLAY
 	@$(MAKE) freshen-start
 	@echo "consumer started; waiting 30 s for the replay"; sleep 30
 	@$(MAKE) freshen-verify
+
+# --- GKE images with Cloud Build (docs/gke-design.md, docs/gke-runbook.md) -------------------------------------------
+# The images for GKE are built and pushed by Cloud Build from the committed tree; nothing is uploaded from the laptop
+# but the build contexts (.gcloudignore, about 0.5 MB). The project comes from the gcloud configuration; the staging
+# bucket is the landing bucket of the kept Terraform root, so `gcloud builds submit` creates no bucket of its own.
+.PHONY: cloud-build cloud-build-check cloud-build-files
+CLOUD_REGION ?= us-central1
+CLOUD_REPO ?= milk10k-data
+IMAGES ?= spark flink feast airflow
+CLOUD_SHA = $(shell git rev-parse --short=7 HEAD)
+CLOUD_PROJECT = $(shell gcloud config get-value project 2>/dev/null)
+CLOUD_BUILD_SA = dp-cloud-build@$(CLOUD_PROJECT).iam.gserviceaccount.com
+
+cloud-build-check: ## Check the Cloud Build configs offline (pinned builder, targets, tags, substitutions)
+	uv run --project . python tools/check_cloudbuild.py
+
+cloud-build-files: ## List what cloud-build would upload (gcloud reads .gcloudignore; no Google call) and its size
+	@gcloud meta list-files-for-upload . | sort
+	@gcloud meta list-files-for-upload . | xargs -d '\n' du -cb | tail -1 | awk '{print "upload:", $$1, "bytes"}'
+
+cloud-build: cloud-build-check ## Build and push IMAGES (spark flink feast airflow) with Cloud Build, tagged with HEAD's sha
+	@test -z "$$(git status --porcelain -- .)" || { echo "commit first: Cloud Build gets the committed tree" >&2; exit 1; }
+	@test -n "$(CLOUD_PROJECT)" || { echo "no gcloud project set: see docs/gke-runbook.md" >&2; exit 1; }
+	@for image in $(IMAGES); do \
+		echo "cloud build: $$image at $(CLOUD_SHA)"; \
+		gcloud builds submit --region=$(CLOUD_REGION) --config=cloudbuild/$$image.yaml \
+			--substitutions=_REGION=$(CLOUD_REGION),_REPO=$(CLOUD_REPO),_GIT_SHA=$(CLOUD_SHA) \
+			--service-account=projects/$(CLOUD_PROJECT)/serviceAccounts/$(CLOUD_BUILD_SA) \
+			--gcs-source-staging-dir=gs://$(CLOUD_PROJECT)-dp-landing/cloud-build-source . || exit 1; \
+	done

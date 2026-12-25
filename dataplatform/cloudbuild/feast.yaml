@@ -1,0 +1,26 @@
+# Cloud Build: Feast image (target runtime: Java 17 runtime, Spark install, lake jars, Feast venv, feature repository).
+# Run from the dataplatform folder with `make -C dataplatform cloud-build IMAGES=feast`; the upload is the folder
+# filtered by .gcloudignore (an allowlist, a few hundred KB), and the base images are pulled inside Cloud Build.
+# $PROJECT_ID is filled in by Cloud Build; _REGION, _REPO and _GIT_SHA come from the make target (the short sha of the
+# committed HEAD; the make target refuses a dirty tree). Machine: the default e2-standard-2 pool, the free-tier type.
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker@sha256:0141d23845dcca94e67dad1edc3dab4feed7f880e55d10e5acf93545c5889fb0
+    env: ["DOCKER_BUILDKIT=1"]
+    args:
+      - build
+      - --target=runtime
+      - --build-arg=GIT_SHA=${_GIT_SHA}
+      - --file=feast/Dockerfile
+      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/feast:0.69.0-py3.12-${_GIT_SHA}
+      - .
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/feast:0.69.0-py3.12-${_GIT_SHA}
+substitutions:
+  _REGION: us-central1
+  _REPO: milk10k-data
+  _GIT_SHA: unset
+options:
+  logging: CLOUD_LOGGING_ONLY
+  substitutionOption: MUST_MATCH
+timeout: 1800s

@@ -13,6 +13,7 @@
 #   install, so those folders become links to it.
 # - `runtime` copies that file system into one layer (a deletion in a later layer would not shrink the image) and sets
 #   again the configuration of the Flink image (environment, user, entry point, ports).
+# - the job code (jobs/) is the last layer of `runtime`.
 # - `test` is the runtime image plus pytest (requirements-test.txt, hashed) for `make test-flink`.
 FROM ghcr.io/astral-sh/uv@sha256:e85be844203885286c60ffad8a858d48afb6c5a5c237ca0e67f12e74b8f174b1 AS uv
 
@@ -59,6 +60,8 @@ USER flink
 EXPOSE 6123 8081
 ENTRYPOINT ["/docker-entrypoint.sh"]
 CMD ["help"]
+# The job code, for application mode on GKE (the Compose services still mount the working tree over this folder).
+COPY --chown=flink:flink jobs /opt/dataplatform/flink/jobs
 
 FROM runtime AS test
 USER root
