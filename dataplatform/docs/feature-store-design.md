@@ -307,7 +307,7 @@ The services of the demo sum to 3,144 MiB at their peaks. The largest total in o
 
 ## 12. Open for the cloud deployment
 
-- **Image size.** The Feast image is 3.9 GB because it is built on the Spark job image. It gets slimmer together with the Flink and Spark image splits.
+- **Image size.** The Feast image was 3.9 GB because it was built on the Spark job image. It now starts from a Java 17 runtime with the Spark install copied from the pinned Spark image: 2.67 GB on disk, 912 MB compressed (was 1.32 GB). The point-in-time tests, materialise and the freshen latency test pass on it. The venv still holds the project's packages that the Feast code does not import (GX, SciPy: about 0.2 GB); a narrower export is left open.
 - **Push-table upkeep.** `feast-compact` runs by hand after a demo here; on GKE it becomes a daily job (§5.2).
 - **Credentials of the Feast task on Kubernetes.** The registry and Valkey accounts reach the Docker task from `.env`; how they reach a KubernetesPodOperator task (Secret and its mounting) is not decided (§4).
 - **Online store persistence.** Valkey keeps no data across restarts, so the online store is empty until `feast-materialize` runs. To decide and document: persistence (AOF or RDB on a volume), or an ephemeral store with a materialise on start. Note that a materialise rebuilds only the gold views; `lesion_activity` comes back only from new pushes or a replay of the topic.

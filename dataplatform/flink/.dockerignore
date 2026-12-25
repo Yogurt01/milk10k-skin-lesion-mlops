@@ -1,0 +1,7 @@
+# Build context of the Flink image (context: flink/): an allowlist of what flink/Dockerfile copies or mounts.
+*
+!requirements.txt
+!requirements-test.txt
+!jobs/
+**/__pycache__
+**/*.pyc

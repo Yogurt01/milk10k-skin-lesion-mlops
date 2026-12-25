@@ -2,7 +2,7 @@
 
 Every job task of lake_batch is `lake_job(task_id, argv)`. argv is exactly what the make targets run inside the job
 image (`docker compose run spark <argv>`), so a task and its make target run the same code the same way. The feature
-store task passes `image=feast_image()` (the Feast image, built FROM the job image) and its own accounts
+store task passes `image=feast_image()` (the Feast image: Java 17 runtime, Spark install, Feast) and its own accounts
 (`secret_env=FEAST_SECRET_ENV`, no data folders).
 
 DP_RUNNER=docker (default, local): LakeJobOperator, a DockerOperator that talks to the Docker API through the proxy

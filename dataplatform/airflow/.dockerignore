@@ -1,0 +1,7 @@
+# Build context of the Airflow image (context: airflow/): an allowlist of what airflow/Dockerfile copies.
+*
+!constraints-3.12.txt
+!requirements-test.txt
+!dags/
+**/__pycache__
+**/*.pyc

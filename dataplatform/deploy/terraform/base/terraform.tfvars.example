@@ -1,0 +1,6 @@
+# Copy to terraform.tfvars (gitignored) and fill in; keep the filled copy under DP_DATA_DIR, never in the repository.
+project_id = "your-new-project-id"
+# region               = "us-central1"
+# zone                 = "us-central1-a"
+# catalog_disk_gb      = 10
+# allow_bucket_destroy = false # true only for the final destroy at the end of the block
