@@ -562,6 +562,46 @@ CLOUD_SHA = $(shell git rev-parse --short=7 HEAD)
 CLOUD_PROJECT = $(shell gcloud config get-value project 2>/dev/null)
 CLOUD_BUILD_SA = dp-cloud-build@$(CLOUD_PROJECT).iam.gserviceaccount.com
 
+# Prediction drift demo (docs/extensions-design.md §2): the main project's API with PREDICTION_EVENTS on (a derived
+# image with confluent-kafka), its Prometheus and Grafana; here Kafka, the Flink session cluster and the drift
+# exporter (profile drift, compose/serving-events.yaml). Order: drift-api, drift-up, drift-submit, drift-load;
+# drift-down stops both. Nothing else may run (memory budget, §2.7).
+API_EVENTS_TAG := $(shell git rev-parse --short HEAD)
+DRIFT_COMPOSE = docker compose -p $(PROJECT) -f compose/compose.yaml -f compose/serving-events.yaml $(ENV_FILE) --profile drift
+MAIN_COMPOSE = API_EVENTS_TAG=$(API_EVENTS_TAG) docker compose --project-directory .. -f ../compose.yaml \
+	-f compose/api-events.override.yaml
+PHASE_MINUTES ?= 10
+DRIFT_JOB_ARGS ?=
+
+.PHONY: api-events-image drift-api drift-up drift-submit drift-load drift-down
+api-events-image: ## The main project's API image from serving/ at HEAD, plus confluent-kafka (events/api.Dockerfile)
+	docker build -q -t milk10k-api:$(API_EVENTS_TAG) ../serving
+	docker build -q --build-arg BASE=milk10k-api:$(API_EVENTS_TAG) -f events/api.Dockerfile \
+		-t milk10k-api-events:$(API_EVENTS_TAG) events
+
+drift-api: ## Start the main project's api (events on), prometheus and grafana (no Jaeger, no exporters)
+	@docker image inspect milk10k-api-events:$(API_EVENTS_TAG) >/dev/null 2>&1 || { echo "run make api-events-image first" >&2; exit 1; }
+	$(MAIN_COMPOSE) up -d --no-deps --wait api prometheus grafana
+
+drift-up: ## Kafka, the Flink session cluster and the drift exporter (needs drift-api: its network)
+	@docker network inspect milk10k_monitoring >/dev/null 2>&1 || { echo "run make drift-api first (network milk10k_monitoring)" >&2; exit 1; }
+	$(DRIFT_COMPOSE) up -d --wait kafka kafka-init flink-jobmanager flink-taskmanager drift-exporter
+
+drift-submit: ## Submit the Flink job prediction-drift (DRIFT_JOB_ARGS=--from-earliest for the replay variant)
+	$(DRIFT_COMPOSE) exec -T flink-jobmanager /opt/flink/bin/flink run -d -pyfs $(FLINK_JOBS) \
+		-py $(FLINK_JOBS)/prediction_drift.py $(DRIFT_JOB_ARGS)
+
+drift-load: ## Load generator: PHASE_MINUTES of MILK10k test lesions, then of HAM10000 images (MILK10K_DATA_DIR)
+	@test -n "$(MILK10K_DATA_DIR)" || { echo "set MILK10K_DATA_DIR to the prepared MILK10k dataset" >&2; exit 1; }
+	@data=$$(sed -n 's/^DP_DATA_DIR=//p' .env); reports=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env); \
+		DP_DATA_DIR="$$data" MILK10K_DATA_DIR="$(MILK10K_DATA_DIR)" uv run --project . python events/loadgen.py \
+		--phase reference-like --minutes $(PHASE_MINUTES) --phase shifted --minutes $(PHASE_MINUTES) \
+		--summary "$$reports/drift-demo.json"
+
+drift-down: ## Stop the drift demo: this project's drift services, then the main project's services
+	$(DRIFT_COMPOSE) down
+	$(MAIN_COMPOSE) down
+
 # Image scan (docs/extensions-design.md §4): Trivy pinned by digest, 1 GiB limit, databases in the volume trivy-cache.
 # SCAN_FAIL_ON=none reports only (the first baseline); SCAN_FAIL_ON=critical fails on fixable CRITICAL findings
 # that are not accepted in ci/trivyignore.yaml. Exit 3 = an image is not built (UNSTABLE in Jenkins).

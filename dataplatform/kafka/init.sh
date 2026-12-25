@@ -16,3 +16,7 @@ create() {  # name partitions
 create stream.lesion-activity 3
 create stream.patient-visits 3
 create stream.late-events 1
+# Prediction events of the API and the drift windows of the Flink job (docs/extensions-design.md §2.3, §2.4): one
+# partition each, so the event-time watermark is never held back by an idle partition.
+create serving.prediction-events 1
+create serving.prediction-drift 1

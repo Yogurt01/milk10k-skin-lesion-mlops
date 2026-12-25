@@ -1,0 +1,52 @@
+# The drift demo (docs/extensions-design.md §2.7): added with -f after compose.yaml by the drift-* make targets only.
+# Profile drift = Kafka, its topic init and the Flink session cluster (no registry, no Connect: the events are JSON),
+# plus the drift exporter. Kafka and the exporter also join the main project's internal network milk10k_monitoring
+# (external here), so the API reaches kafka:19092 and Prometheus finds drift-exporter:9464. The main project's
+# compose.yaml is not edited.
+networks:
+  monitoring:
+    external: true
+    name: milk10k_monitoring
+
+services:
+  kafka:
+    profiles: !override [stream, freshen, drift]
+    networks:
+      default: {}
+      monitoring:
+        aliases: [kafka]
+
+  kafka-init:
+    profiles: !override [stream, freshen, drift]
+
+  flink-jobmanager:
+    profiles: !override [stream, freshen, drift]
+    # Only the topics are needed: the drift job reads and writes JSON, without the schema registry.
+    depends_on: !override
+      kafka-init:
+        condition: service_completed_successfully
+    volumes:
+      - ../reference:/opt/dataplatform/reference:ro
+
+  flink-taskmanager:
+    profiles: !override [stream, freshen, drift]
+
+  drift-exporter:
+    image: milk10k-data/feast:0.69.0-py3.12
+    profiles: [drift]
+    entrypoint: ["python", "/opt/dataplatform/events/exporter.py"]
+    command: ${DRIFT_EXPORTER_ARGS:-}
+    environment:
+      KAFKA_BOOTSTRAP: kafka:19092
+    volumes:
+      - ../events:/opt/dataplatform/events:ro
+      - ../reference:/opt/dataplatform/reference:ro
+    networks:
+      default: {}
+      monitoring:
+        aliases: [drift-exporter]
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    mem_limit: 256m
+    restart: unless-stopped

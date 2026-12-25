@@ -1,0 +1,17 @@
+# Predicted class shares of the released model on held-out training data (argmax of the mean of the
+# three seeds' out-of-fold probabilities); written by dataplatform/tools/prediction_reference.py.
+# source training/results/oof/P1a-kg-s42_oof.csv sha256 2594a299fe57e9d493960a55e44bdc88e0640585eacac54213ba0f18049ea202
+# source training/results/oof/P1a-kg-s43_oof.csv sha256 11e21ef90ea1804d7a040da030e7635f8819e013feb1864a94ef5bd2433fe201
+# source training/results/oof/P1a-kg-s44_oof.csv sha256 5f4a352f5822b6a0f7317740724197b76955f998a192528204d20bc48eae3556
+class,count,share
+BCC,2579,0.492176
+NV,918,0.175191
+SCCKA,484,0.092366
+MEL,339,0.064695
+BKL,322,0.061450
+AKIEC,319,0.060878
+DF,92,0.017557
+INF,78,0.014885
+VASC,63,0.012023
+BEN_OTH,40,0.007634
+MAL_OTH,6,0.001145
