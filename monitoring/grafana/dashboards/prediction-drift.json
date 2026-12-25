@@ -157,12 +157,8 @@
                 "value": null
               },
               {
-                "color": "yellow",
-                "value": 0.1
-              },
-              {
-                "color": "red",
-                "value": 0.25
+                "color": "orange",
+                "value": 0.5
               }
             ]
           }
@@ -191,7 +187,7 @@
           "legendFormat": "PSI (5-minute window)"
         }
       ],
-      "description": "Population stability index of the window's predicted class shares against the reference, both smoothed by 0.5 per class. Bands: below 0.1 stable, 0.1-0.25 moderate, above 0.25 large. Empty below 100 events per window."
+      "description": "Population stability index of the window's predicted class shares against the reference, both smoothed by 0.5 per class. Warning line at 0.5, set from the measured baseline: windows of MILK10k test lesions reached 0.30 at most (0.23 over the whole phase), because the reference is the out-of-fold mix on the training lesions, not the test set's predicted mix. Empty below 100 events per window."
     },
     {
       "type": "timeseries",

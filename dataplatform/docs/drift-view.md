@@ -33,7 +33,7 @@ Grafana: <http://127.0.0.1:3000>, dashboard **MILK10k: prediction drift**. `PHAS
 | Reference | `reference/prediction_reference.csv`, `tools/prediction_reference.py` | the released model's predicted class shares on the 5,240 training lesions (argmax of the mean of the three seeds' out-of-fold files), with their sha256 |
 | Exporter | `events/exporter.py`, in the Feast image | the latest window as gauges; an older or duplicated window never replaces a newer one; a NULL PSI is exported as NaN |
 | Scrape job | `monitoring/prometheus/prometheus.yml` (main project) | `prediction-drift`, DNS discovery of `drift-exporter:9464`. Without the demo, the name does not resolve and the job has no target |
-| Dashboard | `monitoring/grafana/dashboards/prediction-drift.json` (main project) | class share per window (stacked), the latest window against the reference, PSI with bands at 0.1 and 0.25, events per window, mean P(malignant), age of the last window, events sent and dropped |
+| Dashboard | `monitoring/grafana/dashboards/prediction-drift.json` (main project) | class share per window (stacked), the latest window against the reference, PSI with a warning line at 0.5, events per window, mean P(malignant), age of the last window, events sent and dropped |
 | Two projects | `compose/serving-events.yaml`, `compose/api-events.override.yaml` | Kafka and the exporter join the main project's internal network `milk10k_monitoring`. The API runs the image with events, with tracing off. The main project's `compose.yaml` is not edited |
 | Load generator | `events/loadgen.py` | 1 request per second, at most 2 in flight, in two phases (below) |
 
@@ -71,6 +71,8 @@ Whole phase, counted by the load generator with the same smoothed measure:
 | MILK10k test lesions | 601 | 0.230 | BCC 0.33, SCCKA 0.19, NV 0.12, AKIEC 0.12, BKL 0.11 |
 | HAM10000 | 601 | 2.336 | NV 0.67, MEL 0.08, BKL 0.08, BCC 0.07, BEN_OTH 0.07 |
 | Reference (training, out of fold) | 5,240 | 0 | BCC 0.49, NV 0.18, SCCKA 0.09, MEL 0.06, BKL 0.06, AKIEC 0.06 |
+
+**Warning threshold.** The PSI panel has one warning line at 0.5. It comes from the measured baseline, not from the usual 0.1 / 0.25 rule: the MILK10k phase measured 0.23 (windows up to 0.30) because the reference is the out-of-fold mix on the training lesions and the test set's predicted mix differs from it. 0.5 sits above that baseline and far below the 2.2 of HAM10000. It is a line on the dashboard, not an alert rule.
 
 **What this shows.** Switching from MILK10k to HAM10000 images raises PSI from about 0.2 to about 2.2. That is a real domain shift on real images: other clinics, dermoscopic images only, a different class mix, and the skin-type placeholder. It is not a model failure, and the images were not chosen by their predictions.
 

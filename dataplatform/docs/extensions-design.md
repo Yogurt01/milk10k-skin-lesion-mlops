@@ -196,7 +196,7 @@ One new provisioned file, `monitoring/grafana/dashboards/prediction-drift.json` 
 | Panel | Query |
 |---|---|
 | Predicted class share per window, with the reference as dashed lines | `prediction_window_share`, `prediction_reference_share` (time series, 11 series) |
-| PSI against the reference, with bands at 0.1 and 0.25 | `prediction_window_psi` |
+| PSI against the reference, with bands at 0.1 and 0.25 (built: one warning line at 0.5, from the measured baseline; see [drift-view.md](drift-view.md#results)) | `prediction_window_psi` |
 | Events per window | `prediction_window_events` |
 | Mean P(malignant) per window | `prediction_window_mean_p_malignant` |
 | Age of the last window | `time() - prediction_window_end_timestamp_seconds` |
