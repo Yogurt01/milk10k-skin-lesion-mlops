@@ -1,0 +1,54 @@
+# MinIO reachable from another namespace with the lake user (docs/gke-design.md §4.3 evidence): list the buckets,
+# write, list and delete one small object in raw. Credentials: Secret lake-job-credentials; mc reads its target from
+# MC_HOST_lake, built inside the container, so no value is on a command line or in the log.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-check
+  namespace: batch
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: check
+          image: cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              export MC_CONFIG_DIR=/tmp/mc
+              export MC_HOST_lake="http://${AWS_ACCESS_KEY_ID}:${AWS_SECRET_ACCESS_KEY}@minio.lake.svc.cluster.local:9000"
+              mc --quiet ls lake
+              printf 'reachable from namespace batch\n' | mc --quiet pipe lake/raw/_gke_check/minio-check.txt
+              mc --quiet ls lake/raw/_gke_check/
+              mc --quiet rm --recursive --force lake/raw/_gke_check/
+              echo "minio-check: OK"
+          envFrom:
+            - secretRef:
+                name: lake-job-credentials
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {}

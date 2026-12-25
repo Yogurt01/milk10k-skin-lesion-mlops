@@ -1,0 +1,38 @@
+# The first check of the GKE sessions (docs/gke-design.md §8): the operator submits with its bundled Spark client, the
+# driver and executors run our runtime image with Spark 4.1.4. The job is the PySpark pi example of that image, so it
+# needs no lake; silver-sample follows once the lake services run on GKE. Driver on core, two executors on the Spot
+# pool batch (tainted). SPARK_IMAGE is replaced when applied (the registry path holds the project id).
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: spark-version-check
+  namespace: batch
+spec:
+  type: Python
+  pythonVersion: "3"
+  mode: cluster
+  image: SPARK_IMAGE
+  imagePullPolicy: IfNotPresent
+  mainApplicationFile: local:///opt/spark/examples/src/main/python/pi.py
+  arguments: ["40"]
+  sparkVersion: "4.1.4"
+  restartPolicy:
+    type: Never
+  timeToLiveSeconds: 3600
+  driver:
+    cores: 1
+    memory: 1g
+    serviceAccount: spark-driver
+    nodeSelector:
+      pool: core
+  executor:
+    instances: 2
+    cores: 1
+    memory: 1g
+    nodeSelector:
+      pool: batch
+    tolerations:
+      - key: batch
+        operator: Equal
+        value: spot
+        effect: NoSchedule

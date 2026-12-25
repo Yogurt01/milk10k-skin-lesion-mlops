@@ -1,0 +1,15 @@
+# Namespaces of the GKE sessions (docs/gke-design.md §4.1). The operators' namespaces come from their charts.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: lake
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: batch
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: airflow

@@ -1,0 +1,47 @@
+# One-shot MinIO setup, as Compose's minio-init: buckets raw and lakehouse, the policy and the user lake. It runs the
+# same minio/init.sh on the same image; the script and the policy come from ConfigMap minio-init, made from minio/ by
+# deploy/scripts/k8s_secrets.py.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: minio-init
+  namespace: lake
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: OnFailure
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: init
+          image: cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c
+          command: ["bash", "/init/init.sh"]
+          envFrom:
+            - secretRef:
+                name: minio-root
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: init, mountPath: /init, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: init
+          configMap:
+            name: minio-init
+        - name: tmp
+          emptyDir: {}
