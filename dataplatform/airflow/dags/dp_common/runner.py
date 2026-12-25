@@ -16,8 +16,10 @@ DP_RUNNER=kubernetes (GKE block): the same image and argv in a KubernetesPodOper
   become Cloud Storage FUSE mounts: /source is the landing bucket's sample/ prefix (read-only), /reports the lake
   bucket's reports/ prefix. Bucket names and image tags hold the project id, so they come from the scheduler's
   environment (ConfigMap airflow-dp-env, deploy/scripts/k8s_secrets.py), never from the repository. Needs
-  apache-airflow-providers-cncf-kubernetes (the kubernetes target of airflow/Dockerfile). Known gap: the GX gate's
-  exit-code contract is local only; on GKE an expectation failure (exit 1) is retried like any failure, then fails.
+  apache-airflow-providers-cncf-kubernetes (the kubernetes target of airflow/Dockerfile). The GX gate's exit-code
+  contract is local only (a pod's exit code is not read), so on GKE the gate task gets retries=0: an expectation
+  failure (exit 1) would fail again. The cost: a transient gate failure is not retried on GKE either; the other tasks
+  keep their retries for transient errors.
 """
 
 from __future__ import annotations
@@ -93,6 +95,8 @@ def lake_job(task_id: str, argv: list[str], *, gate: bool = False, image: str | 
     if os.environ.get("DP_RUNNER", "docker") == "kubernetes":
         secret_env = kwargs.pop("secret_env", None)
         bind_mounts = kwargs.pop("bind_mounts", None)
+        if gate:
+            kwargs["retries"] = 0  # a data failure fails again; see the module docstring
         return _kubernetes_job(
             task_id,
             argv,

@@ -68,3 +68,9 @@ def test_feast_task_gets_its_own_secret_and_no_folder(dag):
 def test_unset_bucket_names_are_visible_not_silent():
     volumes = runner.k8s_volumes(runner.MOUNTS, {})
     assert {v[1] for v in volumes} == {"dp-landing-bucket-not-set", "dp-lake-bucket-not-set"}
+
+
+def test_gate_is_not_retried_on_gke_but_the_other_jobs_are(dag):
+    assert dag.get_task("gx_gate").retries == 0
+    for task_id in ("upload_images", "bronze", "silver", "gold", "feast_materialize", "snapshot_report"):
+        assert dag.get_task(task_id).retries == 2, task_id
