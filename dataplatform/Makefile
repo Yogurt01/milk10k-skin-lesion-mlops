@@ -482,6 +482,27 @@ feast-materialize: ## Materialise the three gold views into Valkey up to now (in
 feast-online: ## Online lookup: ENTITY=image|lesion|patient ID=<key> (no ID: three sample keys from gold)
 	@$(FEAST_RUN) $(FEAST_JOBS)/online.py --entity $(ENTITY) $(if $(ID),--id $(ID),)
 
+# Training-set lineage (docs/extensions-design.md §3): build in the Feast image (features profile up, gold built),
+# then log the manifest to the main project's MLflow store with its venv (`make mlflow-import` at the repo root
+# creates both). Only the experiment milk10k-training-set-lineage is written; the other experiments are checked.
+MLFLOW_PY := ../artifacts/mlflow/.venv/bin/python
+MLFLOW_STORE := ../artifacts/mlflow/mlflow.db
+TRAINING_RUN = $(COMPOSE) --profile features-jobs run --rm --no-deps feast-training
+
+.PHONY: training-set training-set-verify mlflow-fingerprint
+training-set: reports-dir ## Build the training set (labels + Feast retrieval), then log its lineage run to MLflow
+	@test -x $(MLFLOW_PY) || { echo "no MLflow venv: run make mlflow-import at the repository root first" >&2; exit 2; }
+	@dir=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env); mkdir -p "$$dir/training_sets"
+	$(TRAINING_RUN) $(FEAST_JOBS)/training_set.py
+	@dir=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env); \
+		$(MLFLOW_PY) lineage/log_to_mlflow.py --store $(MLFLOW_STORE) --manifest "$$dir/training_sets/latest.json"
+
+training-set-verify: ## The last two lineage runs: same snapshots must give the same content hash
+	@$(MLFLOW_PY) lineage/log_to_mlflow.py --store $(MLFLOW_STORE) --verify
+
+mlflow-fingerprint: ## Row count and sha256 of the main project's MLflow experiments (all but the lineage one)
+	@$(MLFLOW_PY) lineage/log_to_mlflow.py --store $(MLFLOW_STORE) --fingerprint
+
 test-feast: ## Point-in-time tests in the Feast image against the lake (fixture tables in lake.feast_test, dropped after)
 	$(COMPOSE) --profile features-jobs run --rm --no-deps -e PYTHONDONTWRITEBYTECODE=1 feast-tools \
 		-m pytest -q -p no:cacheprovider -s tests
@@ -540,6 +561,61 @@ IMAGES ?= spark flink feast airflow
 CLOUD_SHA = $(shell git rev-parse --short=7 HEAD)
 CLOUD_PROJECT = $(shell gcloud config get-value project 2>/dev/null)
 CLOUD_BUILD_SA = dp-cloud-build@$(CLOUD_PROJECT).iam.gserviceaccount.com
+
+# Prediction drift demo (docs/extensions-design.md §2): the main project's API with PREDICTION_EVENTS on (a derived
+# image with confluent-kafka), its Prometheus and Grafana; here Kafka, the Flink session cluster and the drift
+# exporter (profile drift, compose/serving-events.yaml). Order: drift-api, drift-up, drift-submit, drift-load;
+# drift-down stops both. Nothing else may run (memory budget, §2.7).
+API_EVENTS_TAG := $(shell git rev-parse --short HEAD)
+DRIFT_COMPOSE = docker compose -p $(PROJECT) -f compose/compose.yaml -f compose/serving-events.yaml $(ENV_FILE) --profile drift
+MAIN_COMPOSE = API_EVENTS_TAG=$(API_EVENTS_TAG) docker compose --project-directory .. -f ../compose.yaml \
+	-f compose/api-events.override.yaml
+PHASE_MINUTES ?= 10
+DRIFT_JOB_ARGS ?=
+
+.PHONY: api-events-image drift-api drift-up drift-submit drift-load drift-down
+api-events-image: ## The main project's API image from serving/ at HEAD, plus confluent-kafka (events/api.Dockerfile)
+	docker build -q -t milk10k-api:$(API_EVENTS_TAG) ../serving
+	docker build -q --build-arg BASE=milk10k-api:$(API_EVENTS_TAG) -f events/api.Dockerfile \
+		-t milk10k-api-events:$(API_EVENTS_TAG) events
+
+drift-api: ## Start the main project's api (events on), prometheus and grafana (no Jaeger, no exporters)
+	@docker image inspect milk10k-api-events:$(API_EVENTS_TAG) >/dev/null 2>&1 || { echo "run make api-events-image first" >&2; exit 1; }
+	$(MAIN_COMPOSE) up -d --no-deps --wait api prometheus grafana
+
+drift-up: ## Kafka, the Flink session cluster and the drift exporter (needs drift-api: its network)
+	@docker network inspect milk10k_monitoring >/dev/null 2>&1 || { echo "run make drift-api first (network milk10k_monitoring)" >&2; exit 1; }
+	$(DRIFT_COMPOSE) up -d --wait kafka kafka-init flink-jobmanager flink-taskmanager drift-exporter
+
+drift-submit: ## Submit the Flink job prediction-drift (DRIFT_JOB_ARGS=--from-earliest for the replay variant)
+	$(DRIFT_COMPOSE) exec -T flink-jobmanager /opt/flink/bin/flink run -d -pyfs $(FLINK_JOBS) \
+		-py $(FLINK_JOBS)/prediction_drift.py $(DRIFT_JOB_ARGS)
+
+drift-load: ## Load generator: PHASE_MINUTES of MILK10k test lesions, then of HAM10000 images (MILK10K_DATA_DIR)
+	@test -n "$(MILK10K_DATA_DIR)" || { echo "set MILK10K_DATA_DIR to the prepared MILK10k dataset" >&2; exit 1; }
+	@data=$$(sed -n 's/^DP_DATA_DIR=//p' .env); reports=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env); \
+		DP_DATA_DIR="$$data" MILK10K_DATA_DIR="$(MILK10K_DATA_DIR)" uv run --project . python events/loadgen.py \
+		--phase reference-like --minutes $(PHASE_MINUTES) --phase shifted --minutes $(PHASE_MINUTES) \
+		--summary "$$reports/drift-demo.json"
+
+drift-down: ## Stop the drift demo: this project's drift services, then the main project's services
+	$(DRIFT_COMPOSE) down
+	$(MAIN_COMPOSE) down
+
+# Image scan (docs/extensions-design.md §4): Trivy pinned by digest, 1 GiB limit, databases in the volume trivy-cache.
+# SCAN_FAIL_ON=none reports only (the first baseline); SCAN_FAIL_ON=critical fails on fixable CRITICAL findings
+# that are not accepted in ci/trivyignore.yaml. Exit 3 = an image is not built (UNSTABLE in Jenkins).
+TRIVY_IMAGE := aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+MINIO_IMAGE := $(shell sed -n 's/^x-minio-image: &minio-image //p' compose/compose.yaml)
+SCAN_DIR ?= reports/trivy
+SCAN_FAIL_ON ?= none
+
+.PHONY: scan-images
+scan-images: ## Trivy scan of the Spark, Flink, Feast, Airflow and MinIO images (reports in SCAN_DIR)
+	@test -n "$(MINIO_IMAGE)" || { echo "MinIO image not found in compose/compose.yaml" >&2; exit 2; }
+	uv run --project . python tools/scan_images.py --trivy $(TRIVY_IMAGE) --out $(SCAN_DIR) --fail-on $(SCAN_FAIL_ON) \
+		--image spark=$(JOB_IMAGE) --image flink=$(FLINK_IMAGE) --image feast=$(FEAST_IMAGE) \
+		--image airflow=$(AIRFLOW_IMAGE) --remote minio=$(MINIO_IMAGE)
 
 cloud-build-check: ## Check the Cloud Build configs offline (pinned builder, targets, tags, substitutions)
 	uv run --project . python tools/check_cloudbuild.py

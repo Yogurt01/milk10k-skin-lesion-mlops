@@ -452,6 +452,8 @@ async def predict(
         if wait_span.is_recording():  # still open: rejected (503 busy) before a slot was free
             wait_span.end()
     request.app.state.metrics.p_malignant.observe(response.p_malignant)
+    if request.app.state.events is not None:  # PREDICTION_EVENTS; never waits for Kafka, never raises
+        request.app.state.events.publish(response)
     return response
 
 
@@ -607,6 +609,8 @@ def create_app(
     async def lifespan(app: FastAPI):
         state.start()  # returns at once; the load runs in a background thread
         yield
+        if app.state.events is not None:
+            await run_in_threadpool(app.state.events.close)  # flush for at most 2 s
         if own_provider and provider is not None:
             await run_in_threadpool(provider.shutdown)  # flush buffered spans (bounded by the export timeout)
 
@@ -632,6 +636,13 @@ def create_app(
     app.state.metrics = metrics
     app.state.tracer = tracer_for(provider)
     app.state.stage = stage_recorder(metrics, app.state.tracer)
+    app.state.events = None
+    if settings.prediction_events:  # off by default: nothing is imported or registered then
+        from .events import EventPublisher
+
+        app.state.events = EventPublisher(
+            settings.prediction_events_bootstrap, settings.prediction_events_topic, metrics.registry
+        )
     app.include_router(router)
 
     @app.middleware("http")

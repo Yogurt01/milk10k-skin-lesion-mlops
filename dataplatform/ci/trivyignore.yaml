@@ -1,0 +1,10 @@
+# Accepted Trivy findings (tools/scan_images.py; docs/extensions-design.md §4.2). Each entry names the CVE, the image
+# (the name in make scan-images: spark, flink, feast, airflow, minio), the reason, the date it was added and an
+# expiry at most 90 days later. An expired entry fails the scan under SCAN_FAIL_ON=critical.
+# Example:
+#   - id: CVE-0000-00000
+#     image: spark
+#     reason: the base image has no fixed release yet; the vulnerable code path is not used by the jobs
+#     added: 2027-01-01
+#     expires: 2027-03-31
+ignores: []

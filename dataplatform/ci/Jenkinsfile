@@ -6,7 +6,7 @@ pipeline {
     options {
         timestamps()
         disableConcurrentBuilds()
-        timeout(time: 30, unit: 'MINUTES')
+        timeout(time: 45, unit: 'MINUTES')
         buildDiscarder(logRotator(numToKeepStr: '20'))
     }
     // Also declared in phase2-job.xml, so the job polls right after it is registered.
@@ -38,6 +38,32 @@ pipeline {
             steps {
                 // Builds the Airflow test image and runs the DAG import and integrity tests with --network none.
                 sh 'make -C dataplatform test-dags'
+            }
+        }
+        stage('Image scan') {
+            // Trivy (pinned by digest) on the images on the Docker host; CI does not build the job images, so an
+            // image that is not there makes the build UNSTABLE, not failed. Report-only for the first baseline;
+            // then SCAN_FAIL_ON = 'critical' (docs/extensions-design.md §4.2).
+            options {
+                timeout(time: 20, unit: 'MINUTES')
+            }
+            environment {
+                SCAN_FAIL_ON = 'none'
+            }
+            steps {
+                script {
+                    def rc = sh(script: 'make -C dataplatform scan-images', returnStatus: true)
+                    if (rc == 3) {
+                        unstable('Image scan: an image is not built on this Docker host (see summary.txt)')
+                    } else if (rc != 0) {
+                        error("Image scan failed (exit ${rc})")
+                    }
+                }
+            }
+            post {
+                always {
+                    archiveArtifacts artifacts: 'dataplatform/reports/trivy/*', allowEmptyArchive: true
+                }
             }
         }
     }

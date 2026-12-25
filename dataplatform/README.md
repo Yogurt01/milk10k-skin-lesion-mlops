@@ -43,7 +43,7 @@ make -C dataplatform down PROFILE=lake     # stop and remove them (volumes are k
 
 All targets use the Compose project name `milk10k-data`, so they never touch the phase 1 stack (`milk10k`). `PROFILE` must be one of the names above. Settings come from `dataplatform/.env`, created from `dataplatform/.env.example`; host ports are in [docs/ports.md](docs/ports.md).
 
-Profile `lake` has its services (MinIO, the Iceberg catalog database, Trino; Spark jobs run on demand); profile `batch` is `lake` plus `clinic-db`; profile `stream` is Kafka, the schema registry, Debezium Connect, `clinic-db` and a Flink session cluster (the writer and the tools are in `stream-jobs` and are started by make targets); profile `orchestration` is Airflow with MinIO, the catalog database, `clinic-db` and Valkey (no Trino, Kafka or Flink); profile `features` is MinIO, the catalog database and Valkey (the Feast tools run on demand); profile `freshen` is `stream` plus MinIO, the catalog database and Valkey (the freshen consumer is started by a make target). Designs: [docs/lake-design.md](docs/lake-design.md), [docs/batch-design.md](docs/batch-design.md), [docs/stream-design.md](docs/stream-design.md), [docs/orchestration-design.md](docs/orchestration-design.md), [docs/feature-store-design.md](docs/feature-store-design.md); planned, not built yet: [docs/gke-design.md](docs/gke-design.md), [docs/data-plan.md](docs/data-plan.md) and the runbook [docs/gke-runbook.md](docs/gke-runbook.md); versions: [docs/versions.md](docs/versions.md).
+Profile `lake` has its services (MinIO, the Iceberg catalog database, Trino; Spark jobs run on demand); profile `batch` is `lake` plus `clinic-db`; profile `stream` is Kafka, the schema registry, Debezium Connect, `clinic-db` and a Flink session cluster (the writer and the tools are in `stream-jobs` and are started by make targets); profile `orchestration` is Airflow with MinIO, the catalog database, `clinic-db` and Valkey (no Trino, Kafka or Flink); profile `features` is MinIO, the catalog database and Valkey (the Feast tools run on demand); profile `freshen` is `stream` plus MinIO, the catalog database and Valkey (the freshen consumer is started by a make target). Designs: [docs/lake-design.md](docs/lake-design.md), [docs/batch-design.md](docs/batch-design.md), [docs/stream-design.md](docs/stream-design.md), [docs/orchestration-design.md](docs/orchestration-design.md), [docs/feature-store-design.md](docs/feature-store-design.md); planned, not built yet: [docs/gke-design.md](docs/gke-design.md), [docs/data-plan.md](docs/data-plan.md) and the runbook [docs/gke-runbook.md](docs/gke-runbook.md); [docs/extensions-design.md](docs/extensions-design.md) (built: [drift view](docs/drift-view.md), [training-set lineage](docs/training-set-lineage.md), [image scan](docs/image-scan.md)); versions: [docs/versions.md](docs/versions.md).
 
 ## Lake: MinIO + Iceberg + Trino
 
@@ -473,6 +473,60 @@ Use a clean shell prompt (no user, host or folder name in it), e.g. `PS1='$ '` i
 | Latency marker test: 88.6, 101.2, 109.1 s, offline checks 3/3 | [fs-freshen-latency.png](docs/images/fs-freshen-latency.png) |
 | Point-in-time tests: fixture cases, push line, lake test with 0 mismatches, 4 passed | [fs-pit-test.png](docs/images/fs-pit-test.png) |
 | Airflow graph: `feast_materialize` green between `gold` and `snapshot_report` | [fs-airflow-materialize.png](docs/images/fs-airflow-materialize.png) |
+
+## Extensions: drift view, training-set lineage, image scan
+
+Three additions that connect the platform to the main project's model service. The **drift view** takes the API's prediction events (flag `PREDICTION_EVENTS`, off by default) through Kafka and a Flink job to a Grafana dashboard: the predicted class distribution per window and its PSI against the model's out-of-fold predictions. **Training-set lineage** builds a training set from gold labels and Feast features, and logs its Iceberg snapshots, the feature view and a content hash to a new MLflow experiment in the main project's store. The **image scan** runs Trivy on the platform's images and the pinned MinIO image, by hand and as a Jenkins stage. Design: [docs/extensions-design.md](docs/extensions-design.md).
+
+### Run it
+
+```bash
+# Image scan (no stack needed)
+make -C dataplatform scan-images                     # report only; SCAN_FAIL_ON=critical to enforce
+
+# Training-set lineage (profile features, gold built; `make mlflow-import` at the repository root first)
+make -C dataplatform up PROFILE=features
+make -C dataplatform training-set                    # twice: the second run logs the same hash
+make -C dataplatform training-set-verify
+make -C dataplatform down PROFILE=features
+
+# Drift view (nothing else running; about 4.1 GiB)
+make -C dataplatform api-events-image
+make -C dataplatform drift-api drift-up drift-submit
+MILK10K_DATA_DIR=<prepared dataset> make -C dataplatform drift-load   # 10 min MILK10k, then 10 min HAM10000
+make -C dataplatform drift-down
+```
+
+Details: [docs/drift-view.md](docs/drift-view.md), [docs/training-set-lineage.md](docs/training-set-lineage.md), [docs/image-scan.md](docs/image-scan.md).
+
+### Screenshot commands
+
+Use a clean shell prompt (no user, host or folder name in it), e.g. `PS1='$ '` in bash or `PROMPT='$ '` in zsh, and run the commands from the repository root.
+
+| Screenshot | Command |
+|---|---|
+| Trivy summary | `make -C dataplatform scan-images` (the summary table and the report-only line at the end); the saved table alone: `cat dataplatform/reports/trivy/summary.txt` |
+| MLflow lineage run | `make mlflow-ui`, then the experiment `milk10k-training-set-lineage` → the latest run: the tags `iceberg.*.snapshot_id` and `content_sha256`, the parameters, and the dataset `milk10k-training-set` |
+| Drift dashboard, both phases | during or right after `drift-load` (Grafana keeps the series): Grafana → Dashboards → MILK10k: prediction drift, time range covering both phases (last 30 minutes) |
+
+### Evidence
+
+| Item | Evidence |
+|---|---|
+| Image scan | Trivy 0.77.0 by digest, signature checked once. Baseline: CRITICAL 4 / 2 / 4 / 6 / 0 and HIGH 104 / 11 / 101 / 249 / 0 for Spark, Flink, Feast, Airflow and MinIO; 7 fixable CRITICAL findings would block under `SCAN_FAIL_ON=critical`. Screenshot: [ext-trivy-summary.png](docs/images/ext-trivy-summary.png). Largest Trivy container 322 MiB (limit 1 GiB). The Jenkins run is still to come |
+| Lineage | 10,013 rows, 29 columns; content hash `15298ddd65e8…` in three runs at the same snapshots; changed-input test: a different hash after one new feature version; the main project's 2 experiments and 52 runs unchanged (fingerprint before and after) Screenshots: [ext-mlflow-lineage.png](docs/images/ext-mlflow-lineage.png), [ext-mlflow-lineage-params.png](docs/images/ext-mlflow-lineage-params.png). |
+| Drift, flag off | in-process comparison before and after the change: `/predict` bodies, status codes, header names and the 27 `/metrics` series identical; `make test-all` with the 479-lesion parity test passed |
+| Drift, flag on | 1,202 requests, 0 events dropped. PSI per 5-minute window: 0.18-0.30 with MILK10k test lesions, 2.19-2.27 with HAM10000 images. The MILK10k level matches the stored test predictions (0.239) Screenshot: [ext-drift-dashboard.png](docs/images/ext-drift-dashboard.png). |
+| Memory | drift demo: all containers 4,094 MiB in the largest sample (API 2,099 MiB); swap +147 MiB. Lineage build: 1,373 MiB |
+
+Screenshots (commands in "Screenshot commands" above):
+
+| What | Screenshot |
+|---|---|
+| Trivy summary of the five images (the saved table; this run reused the cached database, so 0-2 s per image) | [ext-trivy-summary.png](docs/images/ext-trivy-summary.png) |
+| MLflow lineage run: snapshot ids, content hash, dataset `milk10k-training-set` | [ext-mlflow-lineage.png](docs/images/ext-mlflow-lineage.png) |
+| MLflow lineage run: the `image_features` view parameters | [ext-mlflow-lineage-params.png](docs/images/ext-mlflow-lineage-params.png) |
+| Drift dashboard over both phases: class shares, PSI crossing the 0.5 line at the switch to HAM10000. The short 0 before the first window came from the first exporter version, since fixed | [ext-drift-dashboard.png](docs/images/ext-drift-dashboard.png) |
 
 ## Data
 

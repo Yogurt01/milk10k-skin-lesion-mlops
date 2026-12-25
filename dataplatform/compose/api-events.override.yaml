@@ -1,0 +1,11 @@
+# The main project's api service with prediction events on (docs/extensions-design.md §2.7). Passed with -f after
+# the main project's compose.yaml by `make -C dataplatform drift-api`; without it the API runs unchanged, flag off.
+# The image is the main project's API image plus confluent-kafka (events/api.Dockerfile); tracing is off (no Jaeger).
+services:
+  api:
+    image: milk10k-api-events:${API_EVENTS_TAG:?set API_EVENTS_TAG (make drift-api does)}
+    build: !reset null
+    environment:
+      PREDICTION_EVENTS: "true"
+      PREDICTION_EVENTS_BOOTSTRAP: kafka:19092
+      OTEL_EXPORTER_OTLP_ENDPOINT: ""

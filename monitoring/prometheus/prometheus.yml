@@ -31,3 +31,12 @@ scrape_configs:
   - job_name: prometheus
     static_configs:
       - targets: ["prometheus:9090"]
+
+  # The data platform's drift exporter (dataplatform/docs/extensions-design.md): only present while its drift demo
+  # runs; otherwise the name does not resolve and this job has no target (no `up` series, no alert sees it).
+  - job_name: prediction-drift
+    dns_sd_configs:
+      - names: [drift-exporter]
+        type: A
+        port: 9464
+        refresh_interval: 15s

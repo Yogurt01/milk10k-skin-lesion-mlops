@@ -1,0 +1,10 @@
+# confluent-kafka for the API's prediction events (the optional extra `events` of milk10k-serving), with the
+# hashes of dataplatform/uv.lock (the same lines as feast/requirements.txt; tests/test_drift.py checks they match).
+confluent-kafka==2.16.2 \
+    --hash=sha256:18e15d76d1e43fb80c4574dc0ecb7aa5f7e6cfb72de6ef8340ca02f81fbd7b89 \
+    --hash=sha256:27784bfe54fa5c2b5eb1a2214f8ec8462e15ec21dda7bf69c67b3d77621c9b19 \
+    --hash=sha256:6183e0e6edae78f7aaa6d02b29c6043e8259ba04a389e7e00d7a66028d8cb561 \
+    --hash=sha256:62e4f21e05340b10bb36fbf10e2a5ebc068a60de8cbe66739ba8d6b543b88ba3 \
+    --hash=sha256:9d047e8689754922d192687dc9ac2901992fde411ccd96a890e9ac940652eecd \
+    --hash=sha256:ecbbe58ddc8a1c9cbcdb1db33ba2d8865c539f2fd8ffd2668900672b8df0aca8 \
+    --hash=sha256:ef03fbce43e4c6b66ca9395bd077645d219e41a125abc1c70079b049c6bb3305

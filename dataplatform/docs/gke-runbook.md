@@ -248,6 +248,11 @@ cd dataplatform/deploy/terraform/base
 # set allow_bucket_destroy = true in terraform.tfvars, then
 terraform apply      # the buckets may now be destroyed with their objects
 terraform destroy
+```
+
+Request a refund of the prepayment balance in Google Payments, after all cloud evidence is collected. Then delete the project:
+
+```bash
 gcloud projects delete "$GKE_PROJECT"
 ```
 
