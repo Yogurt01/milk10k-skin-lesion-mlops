@@ -482,6 +482,27 @@ feast-materialize: ## Materialise the three gold views into Valkey up to now (in
 feast-online: ## Online lookup: ENTITY=image|lesion|patient ID=<key> (no ID: three sample keys from gold)
 	@$(FEAST_RUN) $(FEAST_JOBS)/online.py --entity $(ENTITY) $(if $(ID),--id $(ID),)
 
+# Training-set lineage (docs/extensions-design.md §3): build in the Feast image (features profile up, gold built),
+# then log the manifest to the main project's MLflow store with its venv (`make mlflow-import` at the repo root
+# creates both). Only the experiment milk10k-training-set-lineage is written; the other experiments are checked.
+MLFLOW_PY := ../artifacts/mlflow/.venv/bin/python
+MLFLOW_STORE := ../artifacts/mlflow/mlflow.db
+TRAINING_RUN = $(COMPOSE) --profile features-jobs run --rm --no-deps feast-training
+
+.PHONY: training-set training-set-verify mlflow-fingerprint
+training-set: reports-dir ## Build the training set (labels + Feast retrieval), then log its lineage run to MLflow
+	@test -x $(MLFLOW_PY) || { echo "no MLflow venv: run make mlflow-import at the repository root first" >&2; exit 2; }
+	@dir=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env); mkdir -p "$$dir/training_sets"
+	$(TRAINING_RUN) $(FEAST_JOBS)/training_set.py
+	@dir=$$(sed -n 's/^DP_REPORTS_DIR=//p' .env); \
+		$(MLFLOW_PY) lineage/log_to_mlflow.py --store $(MLFLOW_STORE) --manifest "$$dir/training_sets/latest.json"
+
+training-set-verify: ## The last two lineage runs: same snapshots must give the same content hash
+	@$(MLFLOW_PY) lineage/log_to_mlflow.py --store $(MLFLOW_STORE) --verify
+
+mlflow-fingerprint: ## Row count and sha256 of the main project's MLflow experiments (all but the lineage one)
+	@$(MLFLOW_PY) lineage/log_to_mlflow.py --store $(MLFLOW_STORE) --fingerprint
+
 test-feast: ## Point-in-time tests in the Feast image against the lake (fixture tables in lake.feast_test, dropped after)
 	$(COMPOSE) --profile features-jobs run --rm --no-deps -e PYTHONDONTWRITEBYTECODE=1 feast-tools \
 		-m pytest -q -p no:cacheprovider -s tests

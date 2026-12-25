@@ -491,6 +491,22 @@ services:
       - ../feature_repo:/opt/dataplatform/feature_repo:ro
     mem_limit: 3g
 
+  # The training set with its lineage manifest (feature_repo/jobs/training_set.py): feast-tools plus a writable
+  # folder under DP_REPORTS_DIR for the Parquet file and the manifest (make training-set).
+  feast-training:
+    image: *feast-image
+    profiles: [features-jobs]
+    entrypoint: ["python"]
+    environment: *feast-env
+    volumes:
+      - ../feature_repo:/opt/dataplatform/feature_repo:ro
+      - type: bind
+        source: ${DP_REPORTS_DIR:-./dp-reports-dir-not-set}/training_sets
+        target: /out
+        bind:
+          create_host_path: false
+    mem_limit: 3g
+
   # The latency marker test (feature_repo/jobs/latency.py): the only Feast container with the clinic owner account,
   # which it needs to write the marker observation (the writer uses the same account).
   feast-latency:
