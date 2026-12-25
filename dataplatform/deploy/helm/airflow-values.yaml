@@ -28,3 +28,20 @@ dags:
     enabled: false
   gitSync:
     enabled: false
+# No log volumes: the chart's defaults claim 100 Gi each for the scheduler (a StatefulSet under LocalExecutor) and the
+# triggerer, which would take most of the 250 GB SSD quota. Task logs stay in the pods for the session.
+workers:
+  persistence:
+    enabled: false
+triggerer:
+  persistence:
+    enabled: false
+# LocalExecutor needs no broker, and no StatsD exporter is scraped on GKE.
+redis:
+  enabled: false
+statsd:
+  enabled: false
+# The DAG's tasks run as KubernetesPodOperator pods (dp_common/runner.py).
+env:
+  - name: DP_RUNNER
+    value: kubernetes
