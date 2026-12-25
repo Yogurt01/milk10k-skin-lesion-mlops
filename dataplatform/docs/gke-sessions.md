@@ -7,6 +7,7 @@ Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
 | Date | Session | Created or changed | Leftover check | Cloud Build | Cost |
 |---|---|---|---|---|---|
 | 2026-12-25 | base, images, snapshot transfer (no cluster) | base root: 26 resources (below); the transfer agent's bucket roles changed (2 added, 1 removed); 4 images; transfer job `isic-snapshot` | clean after the base apply, after the builds and at the end of the session | 4 builds, about 8 build-minutes (free tier: 2,500 a month); 2 failed Airflow attempts, about 1 more minute | to be read from Billing after 24 h |
+| 2026-12-25 | session 1: first cluster, 14:09 to 14:37 UTC, about 0.45 cluster-hours, node plan `full` | cluster root: 4 resources (below), destroyed at the end; in the cluster: Spark Operator, Airflow, MinIO, airflow-db, two volumes of 20 and 5 GiB (deleted before the destroy) | clean before the apply and after the destroy | none | to be read from Billing after 24 h |
 
 ## Session details
 
@@ -49,3 +50,13 @@ Registry storage: about 2.97 GB (2.77 GiB), so about $0.23 a month for the part 
 - **Storage:** 114 GB in GCS Standard costs about $2.3 a month (data plan §4, an estimate).
 
 Nothing in this session ran on a VM, and no cluster existed.
+
+### Session 1: first cluster
+
+- **Pre-flight:** the four checks of runbook step 12 passed; `admin_cidrs` had to be refreshed (the address had changed); the leftover check was clean.
+- **Cluster root:** 4 to add (the cluster, pools `core` and `batch`, the Workload Identity binding of `lake-jobs`), 0 to change or destroy. Zonal in `us-central1-a`, REGULAR channel, GKE 1.36.6-gke.1146000. `core`: 2 × `e2-standard-4` on demand; `batch`: 0 to 1 × `e2-standard-4` Spot, tainted. Boot disks 50 GB `pd-balanced`. `max_surge` 0, `max_unavailable` 1; maintenance exclusion `session` with scope `NO_MINOR_OR_NODE_UPGRADES`. This version deprecates `remove_default_node_pool`, so the cluster is now made with `initial_node_count = 0` and no default pool. Apply 6 min 26 s, destroy 9 min 38 s.
+- **Spark Operator 2.6.1:** installed in 57 s. `spark-version-check` (the PySpark pi example of our runtime image) reached COMPLETED in about 2 min 20 s, including the scale-up of the Spot node. The operator submits with its bundled client, Spark 4.2.1; the driver log says `Running Spark version 4.1.4`. Driver on `core`, both executors on `batch`. No fallback was needed.
+- **Airflow chart 1.22.0:** installed in 1 min 49 s with our image and `airflowVersion` 3.4.1. The migration job completed, every pod was Ready with 0 restarts, `airflow version` in the scheduler printed 3.4.1, and `lake_batch` parsed with `DP_RUNNER=kubernetes` (11 tasks, no import errors). The chart's default log volumes (100 Gi each for the scheduler and the triggerer) are turned off in the values. No fallback was needed.
+- **MinIO:** the pinned Chainguard digest pulled directly from `cgr.dev`. Server and init job were ready in 41 s; buckets `raw` and `lakehouse`, the policy and the user `lake` were made by the same `minio/init.sh` as in Compose. A job in namespace `batch` listed both buckets, wrote, listed and removed an object as user `lake`.
+- **Landing bucket in the cluster:** a pod acting as `dp-lake-jobs` through Workload Identity mounted the snapshot prefix read-only with the Cloud Storage FUSE CSI driver and listed both objects at their manifest sizes; a write was refused.
+- **Not done in this session:** `silver-sample` with its output table, and `lake_batch` with `feast_materialize` on GKE. They need the catalog database on `dp-catalog`, `clinic-db`, Valkey, the Feast registry, the sample package in the landing bucket and the task-pod volumes of the Kubernetes runner, none of which is built yet. Billing was not checked from the command line: listing budgets needs an API outside the plan.
