@@ -1,7 +1,9 @@
 """Compare the topic with both stores (make freshen-verify; the restart check ends with it).
 
 1. The consumer group feast-freshen has committed up to the end of every partition (lag 0); otherwise wait.
-2. Online: for every lesion in the topic, the online lesion_activity features equal its latest window in the topic.
+2. Online: for every lesion whose latest topic window was appended after the online store (Valkey, no persistence)
+   started, the online lesion_activity features equal that window. Lesions whose latest window is older are counted
+   as skipped: after a Valkey restart they are empty online until a new window or a replay (activity.online_scope).
 3. Offline: every distinct window of the topic (lesion_id, window_end, record_hash) is in lake.stream.lesion_activity;
    rows - distinct windows = the duplicates from replays (Flink's at-least-once sink and the consumer's).
 4. Retrieval unchanged by duplicates: get_historical_features over 200 windows (at window_end; the duplicated ones
@@ -14,11 +16,13 @@ import os
 import sys
 import time
 import uuid
+from datetime import datetime, timedelta
 
 import _repo  # noqa: F401
 import lake_env
 import pandas as pd
-from activity import TOPIC, Decoder, latest_per_lesion, now_utc, push_frame
+import redis
+from activity import TOPIC, Decoder, latest_per_lesion, now_utc, online_scope, push_frame
 from confluent_kafka import Consumer, TopicPartition
 
 GROUP = "feast-freshen"
@@ -38,7 +42,7 @@ def read_topic() -> tuple[pd.DataFrame, dict[int, int]]:
     partitions = consumer.list_topics(TOPIC, timeout=10).topics[TOPIC].partitions
     ends = {p: consumer.get_watermark_offsets(TopicPartition(TOPIC, p), timeout=10)[1] for p in partitions}
     consumer.assign([TopicPartition(TOPIC, p, 0) for p in partitions])
-    decoder, records, seen = Decoder(), [], {p: 0 for p in partitions}
+    decoder, records, appended, seen = Decoder(), [], [], {p: 0 for p in partitions}
     while any(seen[p] < ends[p] for p in partitions):
         for message in consumer.consume(num_messages=1000, timeout=2.0):
             if message.error():
@@ -46,8 +50,19 @@ def read_topic() -> tuple[pd.DataFrame, dict[int, int]]:
             seen[message.partition()] = message.offset() + 1
             if message.value() is not None:
                 records.append(decoder.decode(message.value()))
+                appended.append(message.timestamp()[1])  # ms since the epoch, the broker's append time
     consumer.close()
-    return push_frame(records, ingested_at=now_utc()), ends
+    frame = push_frame(records, ingested_at=now_utc())
+    frame["appended_at"] = pd.to_datetime(appended, unit="ms", utc=True)
+    return frame, ends
+
+
+def online_store_started() -> datetime:
+    """When the Valkey server started (INFO server uptime); the online store holds nothing older."""
+    client = redis.Redis(host="valkey", port=6379, password=os.environ.get("VALKEY_PASSWORD") or None)
+    uptime = int(client.info("server")["uptime_in_seconds"])
+    client.close()
+    return now_utc() - timedelta(seconds=uptime)
 
 
 def committed(ends: dict[int, int]) -> dict[int, int]:
@@ -69,6 +84,10 @@ def main() -> int:
           f" {topic['lesion_id'].nunique()} lesions; consumer lag {lag}")  # fmt: skip
     store = lake_env.store()
     latest = latest_per_lesion(topic.drop_duplicates(KEY)).reset_index(drop=True)
+    since = online_store_started()
+    latest, skipped = online_scope(latest, since)
+    print(f"online store started {since:%Y-%m-%dT%H:%M:%SZ}: {len(latest)} lesions with a later window compared,"
+          f" {len(skipped)} skipped (latest window older than the store)")  # fmt: skip
     online = store.get_online_features(
         features=[f"lesion_activity:{name}" for name in FEATURES],
         entity_rows=[{"lesion_id": k} for k in latest["lesion_id"]],

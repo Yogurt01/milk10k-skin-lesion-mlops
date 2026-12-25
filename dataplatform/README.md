@@ -43,7 +43,7 @@ make -C dataplatform down PROFILE=lake     # stop and remove them (volumes are k
 
 All targets use the Compose project name `milk10k-data`, so they never touch the phase 1 stack (`milk10k`). `PROFILE` must be one of the names above. Settings come from `dataplatform/.env`, created from `dataplatform/.env.example`; host ports are in [docs/ports.md](docs/ports.md).
 
-Profile `lake` has its services (MinIO, the Iceberg catalog database, Trino; Spark jobs run on demand); profile `batch` is `lake` plus `clinic-db`; profile `stream` is Kafka, the schema registry, Debezium Connect, `clinic-db` and a Flink session cluster (the writer and the tools are in `stream-jobs` and are started by make targets); profile `orchestration` is Airflow with MinIO, the catalog database, `clinic-db` and Valkey (no Trino, Kafka or Flink); profile `features` is MinIO, the catalog database and Valkey (the Feast tools run on demand); profile `freshen` is `stream` plus MinIO, the catalog database and Valkey (the freshen consumer is started by a make target). Designs: [docs/lake-design.md](docs/lake-design.md), [docs/batch-design.md](docs/batch-design.md), [docs/stream-design.md](docs/stream-design.md), [docs/orchestration-design.md](docs/orchestration-design.md), [docs/feature-store-design.md](docs/feature-store-design.md); versions: [docs/versions.md](docs/versions.md).
+Profile `lake` has its services (MinIO, the Iceberg catalog database, Trino; Spark jobs run on demand); profile `batch` is `lake` plus `clinic-db`; profile `stream` is Kafka, the schema registry, Debezium Connect, `clinic-db` and a Flink session cluster (the writer and the tools are in `stream-jobs` and are started by make targets); profile `orchestration` is Airflow with MinIO, the catalog database, `clinic-db` and Valkey (no Trino, Kafka or Flink); profile `features` is MinIO, the catalog database and Valkey (the Feast tools run on demand); profile `freshen` is `stream` plus MinIO, the catalog database and Valkey (the freshen consumer is started by a make target). Designs: [docs/lake-design.md](docs/lake-design.md), [docs/batch-design.md](docs/batch-design.md), [docs/stream-design.md](docs/stream-design.md), [docs/orchestration-design.md](docs/orchestration-design.md), [docs/feature-store-design.md](docs/feature-store-design.md); planned, not built yet: [docs/gke-design.md](docs/gke-design.md), [docs/data-plan.md](docs/data-plan.md) and the runbook [docs/gke-runbook.md](docs/gke-runbook.md); versions: [docs/versions.md](docs/versions.md).
 
 ## Lake: MinIO + Iceberg + Trino
 
@@ -205,7 +205,7 @@ These numbers and the screenshots describe the seeded clinic state (`make -C dat
 | Catalyst and broadcast join | [docs/catalyst-joins.md](docs/catalyst-joins.md) |
 | Data quality (GX) | `quality/`; [docs/gx-results.md](docs/gx-results.md); exit codes: clean silver 0, corrupted copy 1 |
 | Idempotency | re-running `batch` writes nothing: same snapshot ids for all nine silver and gold tables (`trino-check C=silver_gold_snapshots`) |
-| Tests | `make -C dataplatform test` (host), `make -C dataplatform test-image` (job image, Spark tests included), `make -C dataplatform bronze-change-test` |
+| Tests | `make -C dataplatform test` (host), `make -C dataplatform test-image` (Spark test image: the job image plus pytest, Spark tests included), `make -C dataplatform bronze-change-test` |
 
 Screenshots (taken 2026-12-17 on the sample; commands in "Screenshot commands" above):
 
@@ -403,7 +403,7 @@ Valkey keeps no data across restarts (no AOF or RDB file). After `up PROFILE=fea
 
 ```bash
 make -C dataplatform feast-secrets                   # once: registry account and Valkey password in .env (names only)
-make -C dataplatform spark-image feast-image         # the Feast image is built FROM the job image of this commit
+make -C dataplatform feast-image                     # Java 17 runtime + the Spark install + the Feast packages
 make -C dataplatform up PROFILE=features             # MinIO, catalog-db, Valkey
 make -C dataplatform feast-registry-setup            # registry role and database (an existing catalog-db volume)
 make -C dataplatform feast-apply                     # push table if missing, feast apply, list the objects
@@ -433,7 +433,7 @@ make -C dataplatform down PROFILE=freshen
 |---|---|
 | `feast-plan`, `feast-objects` | what `feast apply` would change; the entities, data sources and feature views in the registry |
 | `freshen-logs` | the consumer's last lines: windows per push, push time, `push_done - window_end` |
-| `freshen-verify` | online values against the latest window per lesion in the topic, every topic window in the push table, retrieval against an as-of answer |
+| `freshen-verify` | online values against the latest window per lesion in the topic (only lesions whose latest window was appended after Valkey started; older ones are counted as skipped), every topic window in the push table, retrieval against an as-of answer |
 | `freshen-replay-check REPLAY=100` | moves the consumer's offsets back, starts it, then `freshen-verify` (duplicates offline, nothing changed online) |
 | `feast-compact EXPIRE_MINUTES=60 KEEP_SNAPSHOTS=5` | rewrites the push table's small files and expires old snapshots; run it after each demo |
 | `stats DURATION=900` | `docker stats` sample, as in the other stages |

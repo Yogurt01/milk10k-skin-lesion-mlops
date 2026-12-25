@@ -148,3 +148,15 @@ def test_feast_secrets_group_fills_only_the_feature_store_names():
     assert added == ["FEAST_REGISTRY_DB_USER", "FEAST_REGISTRY_DB_PASSWORD"]
     assert values["FEAST_REGISTRY_DB_USER"] == "feast" and values["VALKEY_PASSWORD"] == "keep"
     assert len(values["FEAST_REGISTRY_DB_PASSWORD"]) == 48
+
+
+def test_online_scope_skips_windows_older_than_the_online_store():
+    since = datetime(2026, 12, 25, 8, 0, tzinfo=UTC)
+    latest = pd.DataFrame({
+        "lesion_id": ["IL_1", "IL_2", "IL_3"],
+        "appended_at": pd.to_datetime([since - timedelta(days=4), since, since + timedelta(seconds=90)], utc=True),
+    })  # fmt: skip
+    compared, skipped = activity.online_scope(latest, since)
+    assert list(compared["lesion_id"]) == ["IL_2", "IL_3"]  # at or after the start: must be online
+    assert list(skipped["lesion_id"]) == ["IL_1"]  # pushed before a restart: may be missing online
+    assert activity.online_scope(latest, since - timedelta(days=5))[1].empty  # store older than every window

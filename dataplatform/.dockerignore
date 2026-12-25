@@ -2,6 +2,7 @@
 # image needs; never .env, data, reports, virtual environments or other stages' folders.
 *
 !spark/requirements.txt
+!spark/requirements-test.txt
 !spark/conf/
 !spark/jobs/
 !quality/

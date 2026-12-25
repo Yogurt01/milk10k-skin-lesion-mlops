@@ -11,7 +11,7 @@ decisions: dataplatform/docs/orchestration-design.md.
 - gx_demo_faults=true: the gate checks a throw-away copy of silver with known faults (lake.gx_faults, made by
   inject_faults.py create) instead of silver, so the run is stopped by the gate while real silver stays untouched;
   drop_faults removes the copy afterwards, whatever the gate did.
-- feast_materialize runs in the Feast image (FROM the job image) and writes the three gold feature views to the online
+- feast_materialize runs in the Feast image (own Spark install) and writes the three gold feature views to the online
   store (Valkey); it covers the whole time range each run, and the online store skips rows that are not newer, so a
   re-run changes nothing (docs/feature-store-design.md, section 4).
 - Live clinic data: silver reads clinic-db as it is now (the stream stage's writer adds rows); `make clinic-reseed`

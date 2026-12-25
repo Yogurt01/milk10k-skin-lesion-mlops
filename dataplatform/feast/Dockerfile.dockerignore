@@ -1,6 +1,8 @@
 # Build context of the Feast image (context: dataplatform/, see feast/Dockerfile). An allowlist, like ../.dockerignore.
 *
 !feast/requirements.txt
+!spark/conf/spark-defaults.conf
+!spark/conf/log4j2.properties
 !feature_repo/
 **/__pycache__
 **/*.pyc
