@@ -541,6 +541,21 @@ CLOUD_SHA = $(shell git rev-parse --short=7 HEAD)
 CLOUD_PROJECT = $(shell gcloud config get-value project 2>/dev/null)
 CLOUD_BUILD_SA = dp-cloud-build@$(CLOUD_PROJECT).iam.gserviceaccount.com
 
+# Image scan (docs/extensions-design.md §4): Trivy pinned by digest, 1 GiB limit, databases in the volume trivy-cache.
+# SCAN_FAIL_ON=none reports only (the first baseline); SCAN_FAIL_ON=critical fails on fixable CRITICAL findings
+# that are not accepted in ci/trivyignore.yaml. Exit 3 = an image is not built (UNSTABLE in Jenkins).
+TRIVY_IMAGE := aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+MINIO_IMAGE := $(shell sed -n 's/^x-minio-image: &minio-image //p' compose/compose.yaml)
+SCAN_DIR ?= reports/trivy
+SCAN_FAIL_ON ?= none
+
+.PHONY: scan-images
+scan-images: ## Trivy scan of the Spark, Flink, Feast, Airflow and MinIO images (reports in SCAN_DIR)
+	@test -n "$(MINIO_IMAGE)" || { echo "MinIO image not found in compose/compose.yaml" >&2; exit 2; }
+	uv run --project . python tools/scan_images.py --trivy $(TRIVY_IMAGE) --out $(SCAN_DIR) --fail-on $(SCAN_FAIL_ON) \
+		--image spark=$(JOB_IMAGE) --image flink=$(FLINK_IMAGE) --image feast=$(FEAST_IMAGE) \
+		--image airflow=$(AIRFLOW_IMAGE) --remote minio=$(MINIO_IMAGE)
+
 cloud-build-check: ## Check the Cloud Build configs offline (pinned builder, targets, tags, substitutions)
 	uv run --project . python tools/check_cloudbuild.py
 
