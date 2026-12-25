@@ -205,6 +205,16 @@ Image preparation and Cloud Build (built locally, not pushed; nothing created in
 | Airflow chart check | chart 1.22.0 with `deploy/helm/airflow-values.yaml` | `helm lint` passes; `helm template` renders with Airflow 3.4.1 (`make gke-helm-check`) | <https://airflow.apache.org> chart repository |
 | Terraform on the laptop | 1.17.2 | inside the roots' `>= 1.17.0, < 2.0.0`; `fmt` and `validate` pass with google provider 8.12.0 (lock files committed) | local |
 
+## Extensions (built)
+
+| Component | Version | Pinned in | Note |
+|---|---|---|---|
+| Trivy | 0.77.0, `aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36` | `Makefile` (`TRIVY_IMAGE`) | cosign signature checked once (sigstore bundle format, issuer `https://token.actions.githubusercontent.com`, identity a workflow of `github.com/aquasecurity/trivy`); ghcr.io serves the same digest |
+| cosign (one-time check only) | 2.6.1, `ghcr.io/sigstore/cosign/cosign@sha256:68839b7f13dac5a6744a5d8818e984dd39183374e37855c19e14d623d9bc9037` | not pinned in a file | run by hand for the signature check above |
+| Kafka client in the API image with events | `confluent-kafka==2.16.2`, the hashes of `uv.lock` | `events/api-requirements.txt` | the main project's API image does not install it |
+| MLflow (lineage) | 3.18.0, the main project's venv and store | the main project's `scripts/requirements-mlflow.txt` | used, not changed |
+| Prometheus client (exporter) | 0.24.1 | `uv.lock` (Feast image) | no new package |
+
 ## Local tooling at the time of pinning
 
 Docker Engine 29.10.2, Docker Compose v5.8.1.

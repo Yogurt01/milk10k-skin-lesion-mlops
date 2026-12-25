@@ -1,6 +1,6 @@
 # Extensions design: prediction drift view, training-set lineage, image scan
 
-Three additions that connect the data platform to the model service of the main project. Each is time-boxed and dropped first if time runs short. Nothing here is built yet.
+Three additions that connect the data platform to the model service of the main project. Each is time-boxed and dropped first if time runs short. All three are built; how to run them and the measured results are in [drift-view.md](drift-view.md), [training-set-lineage.md](training-set-lineage.md) and [image-scan.md](image-scan.md). This note keeps the design as it was agreed, with short notes where the build differs.
 
 | Item | In one line |
 |---|---|
@@ -207,7 +207,7 @@ One new provisioned file, `monitoring/grafana/dashboards/prediction-drift.json` 
 
 **Network.** The main project's services share its internal network `milk10k_monitoring`. A new data platform Compose file, `dataplatform/compose/serving-events.yaml`, used only by the demo targets, attaches two services to that network as an **external** network:
 
-- `kafka`, with the network alias `kafka`. Its advertised listener `kafka:9092` then resolves from both projects, so no new listener is needed.
+- `kafka`, with the network alias `kafka`. Its internal listener `kafka:19092` then resolves from both projects, so no new listener is needed. (Built: the API's bootstrap is `kafka:19092`; this note first named `kafka:9092`, which is the host-facing listener.)
 - `drift-exporter`, with the alias `drift-exporter`, so Prometheus finds it.
 
 The main project's `compose.yaml` is not edited.
@@ -262,7 +262,7 @@ The windows then come from event time, so the dashboard shows the same result, a
 | `shifted` | HAM10000: the images of the sample package | sex and age from the package metadata; site sent as missing; `fitzpatrick_type=3` | `DP_DATA_DIR`, the same files as the lake |
 
 - **No selection by prediction.** Images are taken in a fixed shuffled order (seed 7), never chosen by what the model predicts for them. Selecting by prediction would make the drift view show the selection.
-- **What the PSI rise means.** The reference is the model's predicted class mix on MILK10k training data (§2.4). The first phase sends other MILK10k lesions, so its PSI should stay low. The second phase sends HAM10000 images, a different dataset (other clinics, dermoscopic images only, a different class mix), so its PSI should rise. The dashboard shows a real domain shift, MILK10k → HAM10000, on real images; it is not a model failure, and it is not staged.
+- **What the PSI rise means.** The reference is the model's predicted class mix on MILK10k training data (§2.4). The first phase sends other MILK10k lesions, so its PSI should stay low. (Measured: about 0.2, not below 0.1, because the test set's predicted mix differs from the training one; the stored test predictions give 0.239. See [drift-view.md](drift-view.md#results).) The second phase sends HAM10000 images, a different dataset (other clinics, dermoscopic images only, a different class mix), so its PSI should rise. The dashboard shows a real domain shift, MILK10k → HAM10000, on real images; it is not a model failure, and it is not staged.
 - **The skin-type placeholder.** The API requires a skin-type code. HAM10000 has none, so only the `shifted` phase sends a fixed `fitzpatrick_type=3`. That is a stated placeholder, not data, and it is part of the shift the dashboard shows. The `reference-like` phase sends the real values.
 - **Licence.** Both datasets are CC BY-NC 4.0 (MILK10k: MILK study team; HAM10000: per image), non-commercial use. No image leaves the laptop.
 
