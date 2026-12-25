@@ -78,3 +78,15 @@ def latest_per_lesion(frame: pd.DataFrame) -> pd.DataFrame:
 
 def now_utc() -> datetime:
     return datetime.now(UTC)
+
+
+def online_scope(latest: pd.DataFrame, since: datetime) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split latest-per-lesion windows into (comparable, skipped) for the online check.
+
+    The online store (Valkey, no persistence) only holds windows pushed since it started; a materialise restores the
+    gold views, not lesion_activity. A window appended to the topic at or after `since` (the store's start) was pushed
+    after it, so the online value must equal it; a lesion whose latest window is older may legitimately be missing
+    online. `latest` needs the column `appended_at` (the Kafka message time, UTC).
+    """
+    inside = latest["appended_at"] >= pd.Timestamp(since)
+    return latest[inside], latest[~inside]

@@ -229,7 +229,7 @@ Artifact Registry lives in the `base` root, so pushes happen once per commit, no
 
 The Feast image stays above the 1.6-2.0 GB estimate. Its venv still holds the project's packages that the Feast code does not import (GX, SciPy and their dependencies, about 0.2 GB). A narrower export (group `feast` plus psycopg) is left open.
 
-`freshen-verify` after that run failed on the online part only: 1,488 of 1,558 lesions differed from their last topic window. Valkey has no persistence, so after the restart it held only the windows pushed since. The offline part passed: every topic window was in the table, and retrieval had 0 mismatches. This is the expected state of an ephemeral online store, not an image fault.
+`freshen-verify` after that run first failed on the online part only: 1,488 of 1,558 lesions differed from their last topic window. Valkey has no persistence, so after the restart it held only the windows pushed since. The online comparison now covers only lesions whose latest window was appended to the topic after Valkey started (its `INFO server` uptime); older ones are counted as skipped. On a fresh freshen profile with 1-minute windows it passed: 84 lesions compared, 0 mismatches, 1,474 skipped; offline every one of 4,248 topic windows was in the table, and retrieval had 0 mismatches.
 
 All builds and checks ran on the laptop, one stack at a time. Memory in use rose by:
 

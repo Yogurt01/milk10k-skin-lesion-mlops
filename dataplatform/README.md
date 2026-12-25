@@ -433,7 +433,7 @@ make -C dataplatform down PROFILE=freshen
 |---|---|
 | `feast-plan`, `feast-objects` | what `feast apply` would change; the entities, data sources and feature views in the registry |
 | `freshen-logs` | the consumer's last lines: windows per push, push time, `push_done - window_end` |
-| `freshen-verify` | online values against the latest window per lesion in the topic, every topic window in the push table, retrieval against an as-of answer |
+| `freshen-verify` | online values against the latest window per lesion in the topic (only lesions whose latest window was appended after Valkey started; older ones are counted as skipped), every topic window in the push table, retrieval against an as-of answer |
 | `freshen-replay-check REPLAY=100` | moves the consumer's offsets back, starts it, then `freshen-verify` (duplicates offline, nothing changed online) |
 | `feast-compact EXPIRE_MINUTES=60 KEEP_SNAPSHOTS=5` | rewrites the push table's small files and expires old snapshots; run it after each demo |
 | `stats DURATION=900` | `docker stats` sample, as in the other stages |
