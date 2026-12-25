@@ -36,10 +36,10 @@ JOB_IMAGE := milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12
 CODE_DIRS := spark quality ingest reference .dockerignore
 GIT_SHA := $(or $(shell git log -1 --format=%h --abbrev=7 -- $(CODE_DIRS) 2>/dev/null),unknown)$(shell git status --porcelain -- $(CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
 export GIT_SHA
-# Feast image (feast/Dockerfile, FROM the job image of GIT_SHA): tagged the same way, with the sha of the last commit
-# that changed the job image's code, the Feast requirements or the feature repository.
+# Feast image (feast/Dockerfile: a Java 17 runtime, the Spark install and the lake jars, its own venv): tagged the same
+# way, with the sha of the last commit that changed the Spark settings, the Feast requirements or the feature repository.
 FEAST_IMAGE := milk10k-data/feast:0.69.0-py3.12
-FEAST_CODE_DIRS := $(CODE_DIRS) feast feature_repo
+FEAST_CODE_DIRS := spark/conf feast feature_repo
 FEAST_GIT_SHA := $(or $(shell git log -1 --format=%h --abbrev=7 -- $(FEAST_CODE_DIRS) 2>/dev/null),unknown)$(shell git status --porcelain -- $(FEAST_CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
 export FEAST_GIT_SHA
 # Group of the Docker socket, for the Docker API proxy of the orchestration profile (like phase 1's ci-up).
@@ -452,9 +452,7 @@ RUNS ?= 3
 feast-secrets: ## Fill the missing feature store secrets in .env (registry account, Valkey password); names printed only
 	@python3 tools/airflow_secrets.py .env feast
 
-feast-image: ## Build the Feast image (FROM the job image of this commit, plus the hashed Feast lock) and tag it with the sha
-	@docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || { \
-		echo "job image $(JOB_IMAGE)-$(GIT_SHA) not built: make -C dataplatform spark-image" >&2; exit 1; }
+feast-image: ## Build the Feast image (Java 17 runtime, Spark install, lake jars, hashed Feast lock) and tag it with the sha
 	$(COMPOSE) --profile features-jobs build feast-tools
 	docker tag $(FEAST_IMAGE) $(FEAST_IMAGE)-$(FEAST_GIT_SHA)
 	@echo "Feast image tagged $(FEAST_IMAGE)-$(FEAST_GIT_SHA)"

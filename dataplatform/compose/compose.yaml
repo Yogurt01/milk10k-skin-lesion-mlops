@@ -469,8 +469,8 @@ services:
     build:
       context: ..
       dockerfile: feast/Dockerfile
+      target: runtime
       args:
-        JOB_IMAGE: milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-${GIT_SHA:-unknown}
         GIT_SHA: ${FEAST_GIT_SHA:-unknown}
     image: &feast-image milk10k-data/feast:0.69.0-py3.12
     profiles: [features-jobs]

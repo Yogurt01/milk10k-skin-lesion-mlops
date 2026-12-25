@@ -403,7 +403,7 @@ Valkey keeps no data across restarts (no AOF or RDB file). After `up PROFILE=fea
 
 ```bash
 make -C dataplatform feast-secrets                   # once: registry account and Valkey password in .env (names only)
-make -C dataplatform spark-image feast-image         # the Feast image is built FROM the job image of this commit
+make -C dataplatform feast-image                     # Java 17 runtime + the Spark install + the Feast packages
 make -C dataplatform up PROFILE=features             # MinIO, catalog-db, Valkey
 make -C dataplatform feast-registry-setup            # registry role and database (an existing catalog-db volume)
 make -C dataplatform feast-apply                     # push table if missing, feast apply, list the objects
