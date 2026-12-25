@@ -119,7 +119,7 @@ Namespaces: `lake`, `stream`, `batch`, `airflow`, plus `spark-operator` and `fli
 
 **Cloud Build instead of pushes from the laptop.** The laptop's upload link is slow, and about 3 GB of compressed layers could take hours. `make -C dataplatform cloud-build` runs `gcloud builds submit` once per image, from the committed tree:
 
-- **Upload:** only the build contexts listed in `.gcloudignore` (an allowlist): 79 files, 516,525 bytes. The base images and the packages are downloaded inside Cloud Build.
+- **Upload:** only the build contexts listed in `.gcloudignore` (an allowlist): 81 files, 516,893 bytes. The base images and the packages are downloaded inside Cloud Build.
 - **Configs:** `cloudbuild/{spark,flink,feast,airflow}.yaml`. Each has one `docker build` step with BuildKit and the builder pinned by digest, and tags `<image>:<version>-<HEAD short sha>`. `make cloud-build-check` checks them offline.
 - **Account:** a service account of its own (`dp-cloud-build`: registry writer, landing-bucket reader, log writer). Logs go to Cloud Logging only. The source upload goes to the landing bucket, so Cloud Build creates no bucket of its own.
 - **Machine:** the default pool's `e2-standard-2`, the only type in the free tier of 2,500 build-minutes per month per billing account. Beyond that, $0.006 per minute (<https://cloud.google.com/build/pricing>).

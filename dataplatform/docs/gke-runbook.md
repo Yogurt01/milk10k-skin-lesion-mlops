@@ -154,7 +154,7 @@ The four images (Spark runtime, Flink, Feast, Airflow with the Kubernetes provid
 
 ```bash
 make -C dataplatform cloud-build-check   # offline check of cloudbuild/*.yaml
-make -C dataplatform cloud-build-files   # the upload: 79 files, about 0.5 MB (.gcloudignore)
+make -C dataplatform cloud-build-files   # the upload: 81 files, about 0.5 MB (.gcloudignore)
 make -C dataplatform cloud-build         # IMAGES="spark flink feast airflow" by default
 ```
 
