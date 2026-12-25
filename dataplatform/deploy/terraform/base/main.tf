@@ -175,8 +175,11 @@ data "google_storage_transfer_project_service_account" "this" {
   depends_on = [google_project_service.apis]
 }
 
-resource "google_storage_bucket_iam_member" "transfer_writes_landing" {
-  bucket = google_storage_bucket.this["landing"].name
-  role   = "roles/storage.objectAdmin"
-  member = data.google_storage_transfer_project_service_account.this.member
+# The STS sink roles from the Storage Transfer docs (Cloud Storage sink): legacyBucketWriter (buckets.get, objects
+# create/delete/list) and objectViewer (objects.get), on the landing bucket only.
+resource "google_storage_bucket_iam_member" "transfer_landing" {
+  for_each = toset(["roles/storage.legacyBucketWriter", "roles/storage.objectViewer"])
+  bucket   = google_storage_bucket.this["landing"].name
+  role     = each.value
+  member   = data.google_storage_transfer_project_service_account.this.member
 }

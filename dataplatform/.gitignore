@@ -1,2 +1,4 @@
 # Local outputs of the scan, the training-set build and the drift demo (never committed)
 reports/
+# Saved Terraform plans hold the project id (deploy/terraform/*/*.plan)
+*.plan
