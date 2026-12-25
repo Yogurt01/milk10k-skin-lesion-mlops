@@ -41,10 +41,12 @@ make -C dataplatform down PROFILE=features
 | Training set | 10,013 rows (one per label row), 29 columns: 4 from `gold.image_labels`, 25 from `image_features` |
 | Inputs | `lake.gold.image_labels` snapshot 7499249805574319388 (10,013 rows), `lake.gold.image_features` snapshot 2161817003071090825 (13,304 rows) |
 | Content hash | `15298ddd65e899c16d123325590c3624e6d29342277c55444a571b2a620464b7` in all three runs; the second and third runs logged `same_hash_as_previous: true` and `same_snapshots_as_previous: true` |
-| Changed input (test) | 300 labels and their feature rows copied to `lake.lineage_test`. Built twice: hash `2f7941c9e1751a4d…` both times. After one new version of one image (sharpness + 1, same event time, later `ingested_at`), the hash was `738056fac3b4a6b5…`; the features snapshot changed, the labels snapshot did not, and the row count stayed 300 |
+| Changed input (test) | 300 labels and their 401 feature rows copied to `lake.lineage_test`. Built twice: hash `b3dff7e549ae2c07…` both times. After one new version of one image (sharpness + 1, same event time, later `ingested_at`), the hash was `6584d1c6ec7c4f51…`; the features snapshot changed, the labels snapshot did not, and the row count stayed 300. Two separate runs of the test gave the same two hashes, although the copied tables had new snapshot ids each time |
 | Main project's runs | before the first run and after each one: 2 experiments, 52 runs, fingerprint `3031dfbec1ecc151…`; the main project's own check (`make mlflow-import MLFLOW_ARGS=--check`): 52 runs, no home path, user name or file URI in the store |
 | Time | about 22 s per `make training-set`, build and logging |
 | Memory | the build container peaked at 1,373 MiB; swap rose by at most 126 MiB |
+
+In its first version, the test built its view from `FeatureView.schema`, which Feast returns in a different order in each process. The column order, and so the hash, then changed between test runs, while staying the same within a run. The test now uses the declared order (`.features`), as the job does. The job's hash was the same in three separate runs.
 
 The first two runs stored the login name as the run's user, because MLflow takes it from the system unless `mlflow.user` is set when the run is created. The main project's check found it. Those two rows were corrected in the lineage experiment only, with a copy of the store taken first; the fingerprint of the other experiments did not change. The logger now sets the user at creation and checks it after logging.
 

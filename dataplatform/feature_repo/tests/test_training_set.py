@@ -14,7 +14,7 @@ import lake_env
 import pytest
 import training_set
 from conftest import REPO
-from feast import FeatureStore, FeatureView
+from feast import FeatureStore, FeatureView, Field
 from feast.infra.offline_stores.contrib.spark_offline_store.spark import (
     get_spark_session_or_start_new_with_repoconfig,
 )
@@ -57,7 +57,10 @@ def lineage_store(tmp_path_factory):
                          created_timestamp_column="ingested_at")  # fmt: skip
     from entities import image
 
-    view = FeatureView(name="image_features", entities=[image], ttl=timedelta(0), schema=gold.schema, source=source)
+    # The declared feature order (gold.features). FeatureView.schema comes back in a different order in each process,
+    # and the column order is part of the hash.
+    schema = [Field(name=f.name, dtype=f.dtype) for f in gold.features]
+    view = FeatureView(name="image_features", entities=[image], ttl=timedelta(0), schema=schema, source=source)
     store.apply([image, view])
     yield store, spark
     drop_project(store)
