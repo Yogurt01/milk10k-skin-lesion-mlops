@@ -1,0 +1,116 @@
+# GKE sessions: cost log
+
+One row per session in the Google Cloud project of the GKE block ([gke-design.md](gke-design.md), steps in [gke-runbook.md](gke-runbook.md)). The cost of a session is read from Billing (Reports, this project, gross cost before credits) at least 24 h after it, because billing data arrives with a delay. Until then the cell says so.
+
+Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
+
+**Budget.** `milk10k-dp-usd100`: monthly, scoped to this project, USD 100 (shown in the billing account's currency, VND), alerts at 25, 50, 90 and 100 % of actual spend and at 100 % of forecast spend, credits excluded. Billing records costs with a delay of up to 24 h, so the alert reports a forgotten cluster late; only the teardown prevents it.
+
+| Screenshot | File |
+|---|---|
+| Billing, Budgets & caps: `milk10k-dp-usd100` scoped to the project, its alert thresholds and spend | [gke-budget.png](images/gke-budget.png) |
+| Billing, Reports: this project's cost by service for the current month, no savings | [gke-billing-2026-12.png](images/gke-billing-2026-12.png) |
+
+| Date | Session | Created or changed | Leftover check | Cloud Build | Cost |
+|---|---|---|---|---|---|
+| 2026-12-25 | base, images, snapshot transfer (no cluster) | base root: 26 resources (below); the transfer agent's bucket roles changed (2 added, 1 removed); 4 images; transfer job `isic-snapshot` | clean after the base apply, after the builds and at the end of the session | 4 builds, about 8 build-minutes (free tier: 2,500 a month); 2 failed Airflow attempts, about 1 more minute | in the 2026-12-25 total below |
+| 2026-12-25 | session 1: first cluster, 14:09 to 14:37 UTC, about 0.45 cluster-hours, node plan `full` | cluster root: 4 resources (below), destroyed at the end; in the cluster: Spark Operator, Airflow, MinIO, airflow-db, two volumes of 20 and 5 GiB (deleted before the destroy) | clean before the apply and after the destroy | none | in the 2026-12-25 total below |
+| 2026-12-25 | preparation for session 2 (no cluster) | sample package in the landing bucket (10,018 objects); Airflow image `3.4.1-py3.12-6954a79` | clean at the end | 1 build, 36 s | in the 2026-12-25 total below |
+| 2026-12-25 | session 2, stopped after the apply: 16:11 to 16:28 UTC, about 0.27 cluster-hours, Spot 0 h, node plan `full` | cluster root: 4 resources, destroyed; nothing deployed in the cluster | clean before the apply and after the destroy | none | in the 2026-12-25 total below |
+| 2026-12-28 | session 2: 13:56 to 16:02 UTC, about 2.11 cluster-hours, Spot 0.25 h, node plan `full` | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, Airflow, MinIO, catalog-db on `dp-catalog`, Valkey, clinic-db, airflow-db, volumes of 20, 5 and 5 GiB (deleted before the destroy); in the lake bucket: the run's reports and the first catalog dump (3 files, 31,230 bytes) | clean before the apply and after the destroy | none | to be read from Billing after 24 h |
+| 2026-12-28 | preparation for session 3 (no cluster) | Spark and Feast images `38f5fcb` (the full-set jobs; the Feast image carries `lake_session.py` again) | clean at the end | 2 builds, 1 min 29 s and 2 min 16 s | not in Billing yet |
+
+**Billing actuals so far.** Billing does not split the cost by session, so the four rows of 2026-12-25 have one total: ₫5,755, about USD 0.22 at ₫25,850 to the dollar (Compute Engine ₫2,498, Kubernetes Engine ₫1,858, Cloud Storage ₫1,249, Networking ₫150, Artifact Registry ₫0; no savings). It covers 2026-12-25 and part of 2026-12-26, so part of the storage and nothing of the 2026-12-28 session.
+
+## Session details
+
+### Base root
+
+26 resources from `deploy/terraform/base`, the plan checked against the expected list before the apply:
+
+| Type | Count | What |
+|---|---:|---|
+| `google_project_service` | 11 | the APIs of the plan |
+| `google_artifact_registry_repository` | 1 | `milk10k-data`, Docker, `us-central1`, immutable tags |
+| `google_storage_bucket` | 2 | `<project>-dp-landing`, `<project>-dp-lake`: private, no soft delete |
+| `google_compute_disk` | 1 | `dp-catalog`, 10 GB `pd-standard`, `us-central1-a` |
+| `google_service_account` | 3 | `dp-nodes`, `dp-lake-jobs`, `dp-cloud-build`; no user-managed keys (checked) |
+| IAM bindings | 8 | the roles of runbook step 8 |
+
+Then the transfer agent's roles on the landing bucket were changed to the documented sink roles: `roles/storage.legacyBucketWriter` and `roles/storage.objectViewer` added, `roles/storage.objectAdmin` removed (a plan of exactly 2 to add, 1 to destroy).
+
+The leftover check also listed six enabled APIs outside the plan. The project's audit log shows that Google enabled them as dependents: `apptopology`, `bigquerydatatransfer` and `telemetry` with the default APIs of a new project, `backupdr` and `servicenetworking` with `compute`, and `file` with `container`. The check now expects them. No resource of theirs exists.
+
+### Images
+
+| Image | Tag | Build | Size in the registry |
+|---|---|---:|---:|
+| Spark runtime | `spark:4.1.4-iceberg1.12.0-py3.12-f1b62b8` | 136 s | 1.089 GB |
+| Flink | `flink:2.3.1-py3.12-f1b62b8` | 159 s | 0.641 GB |
+| Feast | `feast:0.69.0-py3.12-f1b62b8` | 119 s | 0.913 GB |
+| Airflow (`kubernetes` target) | `airflow:3.4.1-py3.12-b5d4ce8` | 47 s | 0.327 GB |
+| Spark runtime (full-set jobs) | `spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb` | 89 s | 1.089 GB |
+| Feast (with `lake_session.py`) | `feast:0.69.0-py3.12-38f5fcb` | 136 s | 0.913 GB |
+
+The Airflow image failed twice with the classic build step (31 s and 37 s): the build host's Docker daemon could not unpack a layer of the pinned base. It was built with buildx and a BuildKit container instead, from the same base digest ([gke-runbook.md](gke-runbook.md) step 9). Its tag carries a later commit, because the build config changed.
+
+Registry storage: about 2.97 GB (2.77 GiB), so about $0.23 a month for the part above the free 0.5 GiB, at the rate in the runbook.
+
+After the session 3 builds the repository holds 4,219.6 MB (as `gcloud artifacts repositories describe` prints it), about $0.37 a month above the free 0.5 GiB [verify: the unit of that figure]. The later rows of the table are rebuilds; the earlier tags stay (tags are immutable).
+
+### Snapshot transfer
+
+- **Job:** `isic-snapshot`, one-time, HTTP URL list read from a private `gs://` path in the landing bucket through the Storage Transfer API. The list has no MD5 column; STS accepted it.
+- **Source state:** a manifest of the HEAD values of both files is kept outside the repository (data plan §4).
+- **Result:** SUCCESS in 65 min, 114,085,872,822 bytes at 29.2 MB/s on average, 2 of 2 objects, 0 failures. Both sizes equal the manifest, and the parquet's MD5 equals its source ETag. The per-member CRC-32 check of the zip runs later, in the unpack job.
+- **Objects:** they land under `isic-archive.s3.amazonaws.com/snapshots/` in the landing bucket.
+- **Storage:** 114 GB in GCS Standard costs about $2.3 a month (data plan §4, an estimate).
+
+Nothing in this session ran on a VM, and no cluster existed.
+
+### Session 1: first cluster
+
+- **Pre-flight:** the four checks of runbook step 12 passed; `admin_cidrs` had to be refreshed (the address had changed); the leftover check was clean.
+- **Cluster root:** 4 to add (the cluster, pools `core` and `batch`, the Workload Identity binding of `lake-jobs`), 0 to change or destroy. Zonal in `us-central1-a`, REGULAR channel, GKE 1.36.6-gke.1146000. `core`: 2 × `e2-standard-4` on demand; `batch`: 0 to 1 × `e2-standard-4` Spot, tainted. Boot disks 50 GB `pd-balanced`. `max_surge` 0, `max_unavailable` 1; maintenance exclusion `session` with scope `NO_MINOR_OR_NODE_UPGRADES`. This version deprecates `remove_default_node_pool`, so the cluster is now made with `initial_node_count = 0` and no default pool. Apply 6 min 26 s, destroy 9 min 38 s.
+- **Spark Operator 2.6.1:** installed in 57 s. `spark-version-check` (the PySpark pi example of our runtime image) reached COMPLETED in about 2 min 20 s, including the scale-up of the Spot node. The operator submits with its bundled client, Spark 4.2.1; the driver log says `Running Spark version 4.1.4`. Driver on `core`, both executors on `batch`. No fallback was needed.
+- **Airflow chart 1.22.0:** installed in 1 min 49 s with our image and `airflowVersion` 3.4.1. The migration job completed, every pod was Ready with 0 restarts, `airflow version` in the scheduler printed 3.4.1, and `lake_batch` parsed with `DP_RUNNER=kubernetes` (11 tasks, no import errors). The chart's default log volumes (100 Gi each for the scheduler and the triggerer) are turned off in the values. No fallback was needed.
+- **MinIO:** the pinned Chainguard digest pulled directly from `cgr.dev`. Server and init job were ready in 41 s; buckets `raw` and `lakehouse`, the policy and the user `lake` were made by the same `minio/init.sh` as in Compose. A job in namespace `batch` listed both buckets, wrote, listed and removed an object as user `lake`.
+- **Landing bucket in the cluster:** a pod acting as `dp-lake-jobs` through Workload Identity mounted the snapshot prefix read-only with the Cloud Storage FUSE CSI driver and listed both objects at their manifest sizes; a write was refused.
+- **Not done in this session:** `silver-sample` with its output table, and `lake_batch` with `feast_materialize` on GKE. They need the catalog database on `dp-catalog`, `clinic-db`, Valkey, the Feast registry, the sample package in the landing bucket and the task-pod volumes of the Kubernetes runner, none of which is built yet. The budget was checked in the Console, not from the command line: listing budgets needs an API outside the plan (see Budget above).
+
+### Preparation for session 2 (no cluster)
+
+- **Sample package:** `gcloud storage rsync` of the local package without the zip into `sample/isic2018_task3_train/` of the landing bucket: 10,018 objects, 2,774,931,299 bytes (10,015 images and the three sidecar files), equal to the local files. 14 min at about 3.3 MB/s from the laptop. Storage about $0.06 a month.
+- **Airflow image:** rebuilt with Cloud Build because the DAGs are baked in and the Kubernetes runner changed: `airflow:3.4.1-py3.12-6954a79`, SUCCESS in 36 s. The earlier tag stays (tags are immutable).
+
+### Preparation for session 3 (no cluster)
+
+- **Images:** Spark and Feast rebuilt with Cloud Build at one commit: `spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb` (the unpack job, `bronze_full.py`, `catalog_session.py`, `silver.py --full`), SUCCESS in 1 min 29 s, and `feast:0.69.0-py3.12-38f5fcb`, SUCCESS in 2 min 16 s. The Feast image copies `lake_session.py` again, which `push_table.py` imports; the slimmed `f1b62b8` image had left it out. Session 2 worked around that with ConfigMap `spark-helpers`, which is now removed. Every manifest pins the two new tags.
+- **Local tests of the same code:** listed under runbook step 14, "Before the session".
+
+### Session 2, first attempt: stopped after the apply
+
+- **Pre-flight:** the four checks passed, `admin_cidrs` unchanged, leftover check clean.
+- **Cluster root:** plan 4 to add, 0 to change or destroy, no warning; apply 4 added in 6 min 33 s; two `core` nodes Ready on GKE 1.36.6-gke.1146000.
+- **Stopped:** the session was ended right after the apply, before any workload was deployed. No volume, Helm release or namespace of ours was created, so there was no catalog database to dump and no volume to delete. Destroy 4 destroyed in 9 min 28 s; leftover check clean; kubeconfig deleted.
+- **Moves to the next session:** all of runbook step 13 from step 3 on: `silver-sample` with its output tables, the `lake_batch` run with `feast_materialize`, the first catalog dump, and the three screenshots.
+
+### Session 2
+
+- **Pre-flight:** the four checks passed, `admin_cidrs` unchanged, leftover check clean. The sample package (2,774,931,299 bytes) and the three image tags were in place.
+- **Cluster root:** plan 4 to add, 0 to change or destroy, no warning; apply 6 min 34 s; destroy 9 min 38 s.
+- **Lake services:** MinIO, catalog-db and Valkey Ready in 48 s. The catalog database's PersistentVolume bound the kept `dp-catalog` disk, which was empty, so the init scripts made `iceberg_catalog` and `feast_registry` on it. `minio-init`, clinic-db, the Spark Operator, the `batch` objects and the FUSE check took under a minute each.
+- **Clinic seed and sample load:** the seed wrote 4,986 patients, 7,470 lesions, 8,128 visits and 9,812 observations. `sample-load` read the package through FUSE and uploaded 10,018 objects (2,774,931,299 bytes, 0 failed) to MinIO, then wrote bronze: `isic_image_objects` and `isic_metadata`, 10,015 rows each. It took 4 min 11 s, against 15-25 min expected.
+- **silver-sample:** the first run failed at its first SQL statement, because a cluster-mode driver does not read the image's `spark-defaults.conf` ([gke-runbook.md](gke-runbook.md#what-session-2-changed)). With the lake settings in `sparkConf`, the second run reached COMPLETED in 2 min 40 s. The driver ran on `core`, both executors on the Spot node. Output: `silver.isic_images` 10,013 rows, `isic_image_duplicates` 2, `clinic_observations` 9,812, `image_clinical` 10,013, the same as locally; `table-counts` exited 0.
+- **Feast:** `feast apply` failed twice before it worked: the Feast image lacked the Spark jobs' `lake_session`, and gold did not exist yet. After the ConfigMap `spark-helpers` and the new `gold-sample` job (`image_features` 10,013 rows, `lesion_features` 7,470, `patient_features` 4,952, `image_labels` 10,013), it registered the 4 feature views in 1 min 6 s.
+- **Airflow:** the first install timed out after 15 min because the API server could not open its passwords file on a read-only Secret mount. With the file copied into an `emptyDir`, `helm upgrade` finished in 1 min 9 s.
+- **lake_batch on GKE:** the run of the last daily interval succeeded in 11 min 6 s. 8 tasks ran as pods in `batch` through the Kubernetes runner, `choose_gate_input` ran in the scheduler, and `prepare_faults` and `drop_faults` were skipped. The data-quality gate passed 43 of 43 expectations in 4 suites, and `feast_materialize` succeeded. Reports went to the lake bucket's `reports/` prefix.
+- **Catalog dump:** 21 s; `globals.sql`, `iceberg_catalog.dump` and `feast_registry.dump` under `backups/catalog/` in the lake bucket, 31,230 bytes in total.
+- **Teardown:** both Helm releases uninstalled, the workloads and the 4 volume claims deleted; `dp-catalog` Released (Retain) and not attached, no `pvc-` disk left. Leftover check clean; kubeconfig deleted.
+- **Not done:** nothing of the session plan is left over. The full set (session 3) and the stream (session 4) are next.
+
+| What it shows | File |
+|---|---|
+| Airflow UI: the `lake_batch` run graph on GKE, every task green, the two fault tasks skipped | [gke-airflow-dag-run.png](images/gke-airflow-dag-run.png) |
+| Terminal: `silver-sample` COMPLETED and the output of `table-counts` | [gke-spark-silver.png](images/gke-spark-silver.png) |
+| Terminal: the pods of MinIO, catalog-db, Valkey, the Spark Operator, Airflow and clinic-db, all Running | [gke-pods.png](images/gke-pods.png) |

@@ -12,8 +12,8 @@ All ISIC data is served from one public S3 bucket, `isic-archive` in AWS `us-eas
 - **Bucket facts:**
   - Anonymous reads work, so the bucket is not requester-pays.
   - It answers range requests and has no `robots.txt` (404).
-  - With `x-amz-checksum-mode: ENABLED` a HEAD returns a full-object `x-amz-checksum-crc64nvme`.
-  - ETags are multipart ETags (`…-472`), not MD5 sums.
+  - With `x-amz-checksum-mode: ENABLED` a HEAD returns `x-amz-checksum-crc32`: type COMPOSITE (a checksum of the part checksums) for the zip, FULL_OBJECT for the parquet. No `crc64nvme` is returned (checked again when the transfer was set up).
+  - The zip's ETag is a multipart ETag with 6,800 parts (`…-6800`), not an MD5 sum. The parquet's ETag has no part suffix, so it is its MD5.
 - **The snapshot zip:** its central directory was read with HTTP range requests (47 MB read, no image downloaded). Its metadata file (8 MB Parquet) was downloaded and read with pandas.
 
 ## 2. Candidates
@@ -113,7 +113,7 @@ Nothing passes through the laptop. Two ways were compared.
 | Source egress | free for us: anonymous reads of the open-data bucket, no requester-pays | the same |
 | Our cost | VM about $0.134/h for 1-2 h; with streaming no disk beyond the boot disk; ingress to GCS free | **$0**: "Agentless transfers: No charges" (<https://cloud.google.com/storage-transfer/pricing>) |
 | Storage after it | GCS Standard in `us-central1` for 114 GB: about $2.3 a month [verify] | the same |
-| Time | one 114 GB object at an assumed 50-150 MB/s: about 15-40 min [verify] | not published; for one large object assume 1-2 h [verify]; it runs without the laptop |
+| Time | one 114 GB object at an assumed 50-150 MB/s: about 15-40 min [verify] | measured: 65 min for both files (29.2 MB/s on average); it runs without the laptop |
 | Integrity | `Content-Length` check, then the per-member check below | STS fails a file whose size differs from the size in the list; the per-member check below |
 | Retries, resume | by hand | built in; failed bytes are not billed |
 | Leftovers | a VM and a disk to delete | none (the job stays as a record) |
@@ -122,7 +122,7 @@ The S3 source of STS was ruled out: it needs an AWS access key or a federated AW
 
 **Decision: B, with A as the fallback.** It replaces the spec's earlier "via a GCE VM"; the requirements now name Storage Transfer Service with the VM as the fallback. STS costs nothing, needs no VM or disk to clean up, retries by itself, and checks the size. A becomes the fallback if a transfer job fails twice.
 
-**Checksums against a manifest.** Before the transfer, `manifest.full.json` records for each source file the URL, `Content-Length`, ETag, `x-amz-checksum-crc64nvme` and Last-Modified (the HEAD responses above). After it:
+**Checksums against a manifest.** Before the transfer, `manifest.full.json` records for each source file the URL, `Content-Length`, ETag, `x-amz-checksum-crc32` with its type and Last-Modified (the HEAD responses above). After it:
 
 1. GCS object size = manifest size, for each file.
 2. The zip's own index holds a CRC-32 per member. The unpack job reads every member and checks its CRC-32 (Python's `zipfile` does this on read). It also computes the `sha256` that bronze stores, so all 581,007 members are verified one by one.
@@ -135,16 +135,16 @@ GCS computes only CRC32C and MD5, so the source's CRC64NVME is not compared end 
 | Part | Today (sample) | Full set |
 |---|---|---|
 | Landing | the package zip unpacked on the laptop, uploaded to MinIO `raw` | the snapshot zip in the GCS landing bucket |
-| Unpack | none (files on disk) | **new** Spark job: splits the member list (offsets from the central directory) into ranges, reads each member by byte range from GCS (members are stored, so no decompression), checks CRC-32, computes `sha256`, writes `raw/isic_archive/images/<isic_id>.<ext>` to the lake. Idempotent: an object with the same key and size is skipped |
+| Unpack | none (files on disk) | **new** job `spark/jobs/unpack_snapshot.py` (Python, standard library; runs in the Spark image, not under Spark): reads the zip through a read-only Cloud Storage FUSE mount of the landing bucket, takes the members in file order in batches of 2,000, reads each by byte range (stored or deflated), checks its size and CRC-32 against the central directory, computes `sha256` and writes `raw/isic_archive/images/<name>` through a FUSE mount of the lake bucket. A batch whose members all pass gets a marker under `unpack-state/isic_archive/members/`, which a restart skips; a failing member is not kept and fails the run |
 | Bronze objects | from `manifest.csv` + `manifest.meta.json` | from the unpack job's output list (key, bytes, CRC-32, `sha256`, content type `image/jpeg`, `image/tiff`, `image/png`); `dataset_id` `isic_archive_snapshot` |
-| Bronze metadata | from `isic_metadata_collection66.csv` (a subset of the archive fields) | from `ISIC_metadata.parquet`: the same field names plus 15 more (`fitzpatrick_skin_type`, `personal_hx_mm`, `family_hx_mm`, `acquisition_day`, `clin_size_long_diam_mm`, `anatom_site_4`/`_5`, `diagnosis_4`/`_5`, `mel_mitotic_index`, `mel_thick_mm`, `mel_ulcer`, `dermoscopic_type`, `tbp_tile_type`, `image_manipulation`, `rcm_case_id`): added as nullable columns (Iceberg schema evolution); `diagnosis_1` becomes nullable (20,057 nulls); `patient_id` now comes from the source |
-| Release dates | one row per package in `ingest/dataset_releases.csv` | one row for the snapshot: its S3 Last-Modified, `2026-12-10`, with the HEAD response as the source; `event_timestamp` follows the existing convention (dataset release time) |
-| Class mapping | `reference/diagnosis_map.csv`: 8 rows keyed on `diagnosis_1`-`_3` | 58 distinct `diagnosis_3` values, and 488,443 rows have none (mostly TBP tiles that carry only `Benign`/`Malignant`). Add rows for the 58 values; rows with no row in the map get `diagnosis_ham7 = NULL` and are counted, not dropped |
+| Bronze metadata | from `isic_metadata_collection66.csv` (a subset of the archive fields) | from `ISIC_metadata.parquet` (`spark/jobs/bronze_full.py`, tables in `lakegcs.bronze`): the sample's fields plus the 17 only the snapshot has (`patient_id`, `fitzpatrick_skin_type`, `personal_hx_mm`, `family_hx_mm`, `acquisition_day`, `clin_size_long_diam_mm`, `anatom_site_4`/`_5`, `diagnosis_4`/`_5`, `mel_mitotic_index`, `mel_thick_mm`, `mel_ulcer`, `dermoscopic_type`, `tbp_tile_type`, `image_manipulation`, `rcm_case_id`); `pixels_x` and `pixels_y` are not in the snapshot and stay NULL; `diagnosis_1` is nullable (20,057 nulls). A column the job does not know stops it |
+| Release dates | one row per package in `ingest/dataset_releases.csv` | one row for the snapshot, `isic_archive_snapshot`: its S3 Last-Modified, `2026-12-10T03:59:16Z`, with the HEAD response as the source; `event_timestamp` follows the existing convention (dataset release time) |
+| Class mapping | `reference/diagnosis_map.csv`: 8 rows keyed on `diagnosis_1`-`_3` | 58 distinct `diagnosis_3` values, and 488,443 rows have none (mostly TBP tiles that carry only `Benign`/`Malignant`). The map is unchanged for now: with `silver.py --full`, an image with no row in the map gets `diagnosis_ham7 = NULL` and is counted (`unmapped_diagnosis_rows`), not dropped. Rows for the 58 values are still to be added |
 | SLICE-3D crops | not present | 401,059 TBP close-up tiles, small JPEG crops: no special handling; `image_type` keeps them apart |
-| Image statistics | 10,013 images in 89 s on 4 cores | about 581,000 images: by the sample rate about 85 min on 4 cores, about 45 min on 8 [estimate]. The 82 TIFF files (RCM mosaics, 205 MB each on average) are decoded with a pixel limit or skipped with a reason; the job records which |
-| Silver | clinic-db join, sha256 dedup | unchanged code; the synthetic clinic-db covers only the sample lesions, so `has_clinic_observation` is false for the rest |
-| GX | 43 expectations tuned to the sample (row counts, value sets) | a `full` parameter set: row-count bounds from §2.1, `diagnosis_1` value set plus null, the extended `image_type` set, `copyright_license` in the three licences, `isic_id` unique |
-| Gold | three feature tables | unchanged code; the run is timed and counted |
+| Image statistics | 10,013 images in 89 s on 4 cores | about 581,000 images: by the sample rate about 85 min on 4 cores, about 45 min on 8 [estimate]. The 82 TIFF files (RCM mosaics, 205 MB each on average) are decoded with a pixel limit or skipped with a reason; the job records which (not built yet) |
+| Silver | clinic-db join, sha256 dedup | the same job with `--bronze-namespace lakegcs.bronze --silver-namespace lakegcs.silver --full` (nullable diagnosis columns; the snapshot-only metadata columns stay in bronze); the synthetic clinic-db covers only the sample lesions, so `has_clinic_observation` is false for the rest |
+| GX | 43 expectations tuned to the sample (row counts, value sets) | a `full` parameter set: row-count bounds from §2.1, `diagnosis_1` value set plus null, the extended `image_type` set, `copyright_license` in the three licences, `isic_id` unique (not built yet) |
+| Gold | three feature tables | unchanged code; the run is timed and counted (not built yet) |
 
 Stays as is: the catalog, the convention columns, the bronze → silver → gold job structure, the snapshot report.
 
@@ -158,7 +158,7 @@ Only if the real set falls short, for example if the snapshot is replaced by a s
 |---|---:|
 | Source egress | $0 (anonymous reads of the open-data bucket) |
 | Storage Transfer Service | $0 |
-| GCS Standard, `us-central1`: landing zip 114 GB + unpacked images 114 GB | about $4.6 a month at $0.020 per GB-month [verify] |
+| GCS Standard, `us-central1`: landing zip 114 GB + unpacked images 114 GB | about $4.6 a month at $0.020 per GB-month [verify]; about $2.3 once the zip is deleted (gke-runbook.md step 14) |
 | Writes of 581,007 image objects (Class A, $0.005 per 1,000) | about $2.9 once |
 | Reads for one full processing pass (Class B, $0.0004 per 1,000) | about $0.25 per pass |
 | Fallback VM (only if STS fails) | about $0.3 |

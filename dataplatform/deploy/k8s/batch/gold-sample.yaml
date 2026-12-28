@@ -1,0 +1,36 @@
+# Gold on the sample before the feature store is applied: `feast apply` validates each data source by reading it, so
+# the gold tables must exist first. image_stats (local[4], as the DAG's task) then gold, in local mode in one pod,
+# the same argv as the DAG's tasks; the DAG run later repeats both (they merge, nothing is duplicated). Reads MinIO
+# and the catalog only. GKE_PROJECT is replaced when applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gold-sample
+  namespace: batch
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 7200
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      containers:
+        - name: gold
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb
+          command: ["sh", "-c"]
+          args:
+            - >-
+              /opt/spark/bin/spark-submit --master 'local[4]' /opt/dataplatform/jobs/image_stats.py &&
+              /opt/spark/bin/spark-submit /opt/dataplatform/jobs/gold.py
+          env:
+            - {name: AWS_REGION, value: us-east-1}
+            - {name: S3_ENDPOINT, value: "http://minio:9000"}
+          envFrom:
+            - secretRef:
+                name: lake-job-credentials
+          resources:
+            requests: {cpu: "1", memory: 3Gi}
+            limits: {memory: 3Gi}

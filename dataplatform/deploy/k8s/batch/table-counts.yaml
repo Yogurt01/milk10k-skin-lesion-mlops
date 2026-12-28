@@ -1,0 +1,37 @@
+# The output check of silver-sample: row counts and last snapshot of the bronze and silver tables (checks/
+# table_counts.py, ConfigMap lake-checks), local mode, read only. Exit 1 if a table is missing. GKE_PROJECT is replaced
+# when applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: table-counts
+  namespace: batch
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 7200
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      containers:
+        - name: counts
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb
+          command: ["/opt/spark/bin/spark-submit", "/opt/dataplatform/checks/table_counts.py"]
+          env:
+            - {name: AWS_REGION, value: us-east-1}
+            - {name: S3_ENDPOINT, value: "http://minio:9000"}
+          envFrom:
+            - secretRef:
+                name: lake-job-credentials
+          resources:
+            requests: {cpu: 500m, memory: 2Gi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: checks, mountPath: /opt/dataplatform/checks, readOnly: true}
+      volumes:
+        - name: checks
+          configMap:
+            name: lake-checks

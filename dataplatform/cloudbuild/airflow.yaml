@@ -3,19 +3,24 @@
 # filtered by .gcloudignore (an allowlist, a few hundred KB), and the base images are pulled inside Cloud Build.
 # $PROJECT_ID is filled in by Cloud Build; _REGION, _REPO and _GIT_SHA come from the make target (the short sha of the
 # committed HEAD; the make target refuses a dirty tree). Machine: the default e2-standard-2 pool, the free-tier type.
+#
+# buildx, not the classic docker step: the builder host's Docker daemon failed twice to unpack a layer of the pinned
+# apache/airflow base ("failed to register layer ... invalid tar header"), while the same base builds locally. Here a
+# BuildKit container (docker-container driver) pulls, unpacks, builds and pushes, so the host daemon never handles the
+# image and there is no images: list. The registry login uses the build's service-account token from the metadata
+# server, passed on stdin and never printed.
+# docker:29-cli (Docker 29.10.2, buildx 0.39.1); moby/buildkit buildx-stable-1.
 steps:
   - id: build
-    name: gcr.io/cloud-builders/docker@sha256:0141d23845dcca94e67dad1edc3dab4feed7f880e55d10e5acf93545c5889fb0
-    env: ["DOCKER_BUILDKIT=1"]
+    name: docker@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
+    entrypoint: sh
     args:
-      - build
-      - --target=kubernetes
-      - --build-arg=GIT_SHA=${_GIT_SHA}
-      - --file=airflow/Dockerfile
-      - --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/airflow:3.4.1-py3.12-${_GIT_SHA}
-      - airflow
-images:
-  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/airflow:3.4.1-py3.12-${_GIT_SHA}
+      - -c
+      - |
+        set -eu
+        wget -qO- --header 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p' | docker login --username oauth2accesstoken --password-stdin https://${_REGION}-docker.pkg.dev >/dev/null
+        docker buildx create --name bk --driver docker-container --driver-opt image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c --use
+        docker buildx build --push --target=kubernetes --build-arg=GIT_SHA=${_GIT_SHA} --file=airflow/Dockerfile --tag=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/airflow:3.4.1-py3.12-${_GIT_SHA} airflow
 substitutions:
   _REGION: us-central1
   _REPO: milk10k-data

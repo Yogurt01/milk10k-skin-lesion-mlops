@@ -80,3 +80,23 @@ def test_every_check_passes_the_project():
     assert len(seen) == len(leftover_check.CHECKS) + 1
     assert all(f"--project={PROJECT}" in argv for argv in seen)
     assert ["builds", "list", "--ongoing", "--region=europe-west1", f"--project={PROJECT}"] in seen
+
+
+def test_gcloud_never_prompts_and_a_hang_is_a_failed_call(monkeypatch):
+    seen = {}
+
+    def fake_run(argv, **kwargs):
+        seen.update(kwargs)
+        raise leftover_check.subprocess.TimeoutExpired(argv, kwargs["timeout"])
+
+    monkeypatch.setattr(leftover_check.subprocess, "run", fake_run)
+    code, out, err = leftover_check.run_gcloud(["sql", "instances", "list"])
+    assert seen["stdin"] is leftover_check.subprocess.DEVNULL and seen["env"]["CLOUDSDK_CORE_DISABLE_PROMPTS"] == "1"
+    assert code != 0 and out == "" and "no answer" in err
+    findings, errors = leftover_check.check("p", "us-central1", runner=lambda argv: (code, out, err))
+    assert errors and leftover_check.report(findings, errors) == 2
+
+
+def test_api_dependents_seen_in_the_project_are_expected():
+    dependents = {"apptopology", "bigquerydatatransfer", "telemetry", "backupdr", "servicenetworking", "file"}
+    assert {f"{name}.googleapis.com" for name in dependents} <= leftover_check.EXPECTED_SERVICES

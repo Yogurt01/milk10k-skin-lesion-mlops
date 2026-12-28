@@ -1,0 +1,76 @@
+# The Feast online store (docs/gke-design.md §4.6): Valkey, the digest of Compose, one replica without a volume; the
+# DAG's feast_materialize fills it at each run. Same flags as Compose: no snapshots, no AOF, 192 MB, noeviction. The
+# password comes from Secret valkey on stdin of the server (never on its command line).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: valkey
+  namespace: lake
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  namespace: lake
+spec:
+  selector:
+    app: valkey
+  ports:
+    - name: valkey
+      port: 6379
+      targetPort: 6379
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: valkey
+  namespace: lake
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: valkey
+  template:
+    metadata:
+      labels:
+        app: valkey
+    spec:
+      serviceAccountName: valkey
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 1000
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: valkey
+          image: valkey/valkey@sha256:ae04a5023e8dcdcf6aee74542ca38e1e55769bad888e7b2fb99c232b6a63b21a
+          command: ["sh", "-c"]
+          args:
+            - printf 'requirepass %s\n' "$VALKEY_PASSWORD" | exec valkey-server - --save "" --appendonly no --maxmemory 192mb --maxmemory-policy noeviction
+          envFrom:
+            - secretRef:
+                name: valkey
+          ports:
+            - containerPort: 6379
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "REDISCLI_AUTH=\"$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 128Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          emptyDir: {}

@@ -1,0 +1,72 @@
+# The Spark Operator evidence (docs/gke-design.md §4.5): the batch silver job on the sample lake as a SparkApplication,
+# in cluster mode with the driver on core and two executors on the Spot pool batch. Before it: sample-load (bronze)
+# and clinic-seed (silver reads clinic-db over JDBC). Output check: the job table-counts. The driver runs under
+# lake-jobs (Role spark-driver bound in lake-jobs.yaml). GKE_PROJECT is replaced when applied.
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: silver-sample
+  namespace: batch
+spec:
+  type: Python
+  pythonVersion: "3"
+  mode: cluster
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb
+  imagePullPolicy: IfNotPresent
+  mainApplicationFile: local:///opt/dataplatform/jobs/silver.py
+  deps:
+    # silver.py's own modules, so executors can import them too (the driver finds them next to the script)
+    pyFiles:
+      - local:///opt/dataplatform/jobs/batch_rules.py
+      - local:///opt/dataplatform/jobs/lake_merge.py
+      - local:///opt/dataplatform/jobs/lake_session.py
+  sparkVersion: "4.1.4"
+  # In cluster mode the driver reads the properties the operator's spark-submit hands it, not the image's
+  # spark-defaults.conf, so the lake settings are repeated here (tests/test_k8s_secrets.py keeps them equal to
+  # spark/conf/spark-defaults.conf; master and driver memory come from this resource instead).
+  sparkConf:
+    spark.ui.enabled: "false"
+    spark.sql.session.timeZone: UTC
+    spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+    spark.sql.defaultCatalog: lake
+    spark.sql.catalog.lake: org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.lake.type: jdbc
+    spark.sql.catalog.lake.uri: jdbc:postgresql://catalog-db:5432/iceberg_catalog
+    spark.sql.catalog.lake.jdbc.schema-version: V1
+    spark.sql.catalog.lake.warehouse: s3://lakehouse/warehouse
+    spark.sql.catalog.lake.io-impl: org.apache.iceberg.aws.s3.S3FileIO
+    spark.sql.catalog.lake.s3.endpoint: http://minio:9000
+    spark.sql.catalog.lake.s3.path-style-access: "true"
+    spark.sql.catalog.lake.client.region: us-east-1
+  restartPolicy:
+    type: Never
+  timeToLiveSeconds: 7200
+  driver:
+    cores: 1
+    memory: 2g
+    serviceAccount: lake-jobs
+    nodeSelector:
+      pool: core
+    env:
+      - {name: AWS_REGION, value: us-east-1}
+      - {name: S3_ENDPOINT, value: "http://minio:9000"}
+    envFrom:
+      - secretRef:
+          name: lake-job-credentials
+  executor:
+    instances: 2
+    cores: 1
+    memory: 2g
+    nodeSelector:
+      pool: batch
+    tolerations:
+      - key: batch
+        operator: Equal
+        value: spot
+        effect: NoSchedule
+    env:
+      - {name: AWS_REGION, value: us-east-1}
+      - {name: S3_ENDPOINT, value: "http://minio:9000"}
+    envFrom:
+      - secretRef:
+          name: lake-job-credentials

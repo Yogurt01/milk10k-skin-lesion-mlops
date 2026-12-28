@@ -1,0 +1,35 @@
+# Feast on GKE before the first DAG run, as `make feast-apply`: create the push table if missing, then feast apply
+# against the SQL registry on catalog-db. Feast image, Secret feast-job-credentials (no clinic account, no folder).
+# push_table.py imports lake_session from the Spark jobs (feature_repo/jobs/_repo.py puts /opt/dataplatform/jobs on
+# its path); the Feast image has carried that file since 38f5fcb (feast/Dockerfile), so no ConfigMap is mounted.
+# GKE_PROJECT is replaced when applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: feast-apply
+  namespace: batch
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 7200
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      containers:
+        - name: apply
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/feast:0.69.0-py3.12-38f5fcb
+          command: ["sh", "-c"]
+          args:
+            - /opt/spark/bin/spark-submit /opt/dataplatform/feature_repo/jobs/push_table.py create && feast apply
+          env:
+            - {name: AWS_REGION, value: us-east-1}
+            - {name: S3_ENDPOINT, value: "http://minio:9000"}
+          envFrom:
+            - secretRef:
+                name: feast-job-credentials
+          resources:
+            requests: {cpu: 500m, memory: 3Gi}
+            limits: {memory: 3Gi}

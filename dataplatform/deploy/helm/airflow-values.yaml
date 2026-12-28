@@ -22,9 +22,55 @@ createUserJob:
 config:
   core:
     auth_manager: airflow.api_fastapi.auth.managers.simple.simple_auth_manager.SimpleAuthManager
+    # One admin user as locally; its password file comes from Secret airflow-admin (AIRFLOW_ADMIN_PASSWORD in .env).
+    simple_auth_manager_users: admin:admin
+    simple_auth_manager_passwords_file: /opt/airflow/auth/passwords.json
+# The simple auth manager opens its passwords file in append mode, which a Secret mount (always read-only) refuses,
+# so an init container copies the Secret into a writable emptyDir that the API server mounts.
+apiServer:
+  extraInitContainers:
+    - name: copy-admin-password
+      image: '{{ .Values.defaultAirflowRepository }}:{{ .Values.defaultAirflowTag }}'
+      command: ["sh", "-c", "cp /opt/airflow/auth-secret/passwords.json /opt/airflow/auth/passwords.json"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: auth-secret, mountPath: /opt/airflow/auth-secret, readOnly: true}
+        - {name: auth, mountPath: /opt/airflow/auth}
+  extraVolumes:
+    - name: auth-secret
+      secret:
+        secretName: airflow-admin
+    - name: auth
+      emptyDir: {sizeLimit: 1Mi}
+  extraVolumeMounts:
+    - name: auth
+      mountPath: /opt/airflow/auth
 # The DAGs are baked into the image.
 dags:
   persistence:
     enabled: false
   gitSync:
     enabled: false
+# No log volumes: the chart's defaults claim 100 Gi each for the scheduler (a StatefulSet under LocalExecutor) and the
+# triggerer, which would take most of the 250 GB SSD quota. Task logs stay in the pods for the session.
+workers:
+  persistence:
+    enabled: false
+triggerer:
+  persistence:
+    enabled: false
+# LocalExecutor needs no broker, and no StatsD exporter is scraped on GKE.
+redis:
+  enabled: false
+statsd:
+  enabled: false
+# The DAG's tasks run as KubernetesPodOperator pods (dp_common/runner.py). Image tags and bucket names hold the
+# project id, so they come from ConfigMap airflow-dp-env (deploy/scripts/k8s_secrets.py), not from this file.
+env:
+  - name: DP_RUNNER
+    value: kubernetes
+extraEnvFrom: |
+  - configMapRef:
+      name: airflow-dp-env

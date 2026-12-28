@@ -1,6 +1,6 @@
 # GKE runbook: the new project, the kept resources, the images and the transfer
 
-Steps before the first cluster session of the GKE block ([gke-design.md](gke-design.md)), in order. No command here has been run against Google Cloud yet. Steps marked **(by hand)** are done in the console or need a decision.
+Steps before the first cluster session of the GKE block ([gke-design.md](gke-design.md)), in order, and the command order of sessions 2 and 3 (steps 13 and 14). Steps 1-11 have been run once; what each created and the measured results are in the cost log [gke-sessions.md](gke-sessions.md). Steps marked **(by hand)** are done in the console or need a decision.
 
 Each step says how to check it. Values that identify the account (project id, billing account, your address) go only into `dataplatform/.env` (mode 600) and the gitignored `terraform.tfvars` files, never into the repository.
 
@@ -17,6 +17,9 @@ Each step says how to check it. Values that identify the account (project id, bi
 | 9 | images with Cloud Build | command |
 | 10 | Storage Transfer job | command |
 | 11 | leftover check | command, after each session |
+| 12 | session pre-flight | command, at the start of every session |
+| 13 | session 2: sample lake, Spark Operator, Airflow DAG run | commands, one session |
+| 14 | session 3: the full set on GCS (unpack, bronze, silver, lake size, the zip deleted) | commands, one session; the zip is deleted only after an explicit yes |
 
 Tools on the laptop: gcloud 593.0.0, Terraform 1.17.2 (the roots accept `>= 1.17.0`), Helm and kubectl. During the cloud steps no Compose stack runs.
 
@@ -136,7 +139,7 @@ Then copy `terraform.tfstate` and `terraform.tfvars` under `DP_DATA_DIR` (outsid
 | `dp-nodes` | `roles/container.defaultNodeServiceAccount`; Artifact Registry reader on `milk10k-data` | the node pools |
 | `dp-lake-jobs` | object admin on the lake bucket, object viewer on the landing bucket | Kubernetes ServiceAccount `batch/lake-jobs` through Workload Identity (the binding is in the cluster root) |
 | `dp-cloud-build` | Artifact Registry writer on `milk10k-data`, object viewer on the landing bucket (its source upload), log writer | `make cloud-build` |
-| STS service agent (Google-managed) | object admin on the landing bucket | the transfer job |
+| STS service agent (Google-managed) | `roles/storage.legacyBucketWriter` and `roles/storage.objectViewer` on the landing bucket (the Cloud Storage sink roles of the STS docs) | the transfer job |
 
 No account has a key. Check:
 
@@ -172,8 +175,9 @@ Machine and cost:
 - **Machine:** the default pool, `e2-standard-2` (2 vCPU, 8 GB). On the laptop each build raised the memory in use by 143-351 MiB, and the largest image is about 1.9 GB unpacked.
 - **Free tier:** "Each billing account comes with 2,500 free build-minutes per month", for `e2-standard-2` in the default pool (<https://cloud.google.com/build/pricing>). Beyond it, $0.006 per minute. `e2-highcpu-8` costs $0.0156 per minute and has no free tier.
 - **Disk:** the first 100 GB of build disk are free.
-- **Time:** a full set of four builds should take well under 2,500 minutes [verify the minutes per build on the first run].
-- **Storage:** Artifact Registry charges about $0.10 per GiB-month above the free 0.5 GiB. Pulls within `us-central1` are free (<https://cloud.google.com/artifact-registry/pricing>). The four images are about 3.0 GB compressed (1.09 + 0.64 + 0.91 + 0.33 GB, the content sizes of the local builds).
+- **Time (measured):** Spark 136 s, Flink 159 s, Feast 119 s, Airflow 47 s, so about 8 build-minutes for the set (two failed Airflow attempts added about 1 minute). That is far inside the free 2,500 minutes.
+- **Airflow with buildx:** with the classic step, the build host's Docker daemon failed twice to unpack a layer of the pinned `apache/airflow` base ("failed to register layer … invalid tar header"); all its layers are plain gzip and the same base builds locally. `cloudbuild/airflow.yaml` therefore runs a pinned `docker` CLI image with a pinned `moby/buildkit` builder (docker-container driver). BuildKit pulls, unpacks, builds and pushes the image itself, with the registry login taken from the build's service-account token. The base digest is unchanged. The image is pushed as an index that also carries BuildKit's provenance attestation.
+- **Storage:** Artifact Registry charges about $0.10 per GiB-month above the free 0.5 GiB. Pulls within `us-central1` are free (<https://cloud.google.com/artifact-registry/pricing>). The four images are about 3.0 GB compressed: 1.089 + 0.641 + 0.913 + 0.327 GB in the registry, as the local builds predicted.
 
 ## 10. Storage Transfer job (the snapshot)
 
@@ -184,9 +188,9 @@ What moves:
 
 Both come from the public `isic-archive` bucket ([data-plan.md](data-plan.md) §2.1, §4). STS copies them straight into the landing bucket; nothing passes through the laptop.
 
-1. Record the source state first: `manifest.full.json` with the HEAD values of both files. That is the size, ETag, `x-amz-checksum-crc64nvme` and Last-Modified (data-plan §4).
+1. Record the source state first: `manifest.full.json` with the HEAD values of both files. That is the size, ETag, the `x-amz-checksum-*` headers and Last-Modified (data-plan §4). The source returns `x-amz-checksum-crc32` (COMPOSITE for the zip, FULL_OBJECT for the parquet), not `crc64nvme`. The parquet's ETag has no part suffix, so it is its MD5. Keep the manifest under `DP_DATA_DIR`, not in the repository.
 
-2. Write the URL list. The header is `TsvHttpData-1.0`; each row holds a URL and its size in bytes, separated by a tab [verify on the STS page that the MD5 column may be left out]:
+2. Write the URL list. The header is `TsvHttpData-1.0`; each row holds a URL and its size in bytes, separated by a tab. STS accepted the list without the MD5 column: it found both objects and 114,085,872,822 bytes, the sum of the two sizes.
 
    ```text
    TsvHttpData-1.0
@@ -194,19 +198,30 @@ Both come from the public `isic-archive` bucket ([data-plan.md](data-plan.md) §
    https://isic-archive.s3.amazonaws.com/snapshots/ISIC_metadata.parquet	8085391
    ```
 
-3. Put the list where STS can read it, and create a one-time job:
+3. Put the list in the landing bucket and create a one-time job through the Storage Transfer API. gcloud cannot do this step: `gcloud transfer jobs create gs://…` reads a `gs://` source as a bucket folder to copy, not as a URL list. The API's `httpDataSource.listUrl` takes the private `gs://` path, which the STS agent reads with its bucket roles (step 8). No signed URL is needed.
 
    ```bash
    gcloud storage cp url-list.tsv "gs://$GKE_PROJECT-dp-landing/sts/url-list.tsv"
-   gcloud transfer jobs create "gs://$GKE_PROJECT-dp-landing/sts/url-list.tsv" "gs://$GKE_PROJECT-dp-landing/" \
-     --name=isic-snapshot --description="ISIC archive snapshot (CC BY-NC, non-commercial)" \
-     --overwrite-when=different --log-actions=copy --log-action-states=succeeded,failed
+   cat > job.json <<EOF
+   {"projectId": "$GKE_PROJECT", "name": "transferJobs/isic-snapshot", "status": "ENABLED",
+    "description": "ISIC archive snapshot (CC BY-NC, non-commercial)",
+    "transferSpec": {"httpDataSource": {"listUrl": "gs://$GKE_PROJECT-dp-landing/sts/url-list.tsv"},
+                     "gcsDataSink": {"bucketName": "$GKE_PROJECT-dp-landing"},
+                     "transferOptions": {"overwriteWhen": "DIFFERENT"}},
+    "loggingConfig": {"logActions": ["COPY"], "logActionStates": ["SUCCEEDED", "FAILED"]}}
+   EOF
+   (umask 077; gcloud auth print-access-token | sed 's/^/Authorization: Bearer /' > sts.header)   # never on the command line
+   curl -sS -H @sts.header -H "Content-Type: application/json" -d @job.json \
+     https://storagetransfer.googleapis.com/v1/transferJobs
+   curl -sS -H @sts.header -H "Content-Type: application/json" -d "{\"projectId\": \"$GKE_PROJECT\"}" \
+     https://storagetransfer.googleapis.com/v1/transferJobs/isic-snapshot:run
+   rm sts.header job.json
    ```
 
-   Without a schedule the job runs once, at creation.
+   A job without a schedule does not start by itself; `:run` starts it once.
 
-   - **Where the list may live** [verify]: gcloud's reference names an HTTP(S) URL of the TSV as the source. The landing bucket is private, and the STS agent can read it. If STS refuses the `gs://` form, use a URL that STS can fetch for the list file only, such as a short-lived signed URL. The two data files stay private either way.
-   - **Prefix:** STS writes the URL's path below the destination, so the objects land under `snapshots/`.
+   - **Access:** the job is refused (400, no `storage.buckets.get`) when the agent has only object roles on the bucket. The two roles of step 8 are enough.
+   - **Prefix:** STS names each object after the URL's host and path, so the objects land under `isic-archive.s3.amazonaws.com/snapshots/` in the landing bucket. The unpack job reads that prefix.
 
 4. Watch it:
 
@@ -215,15 +230,15 @@ Both come from the public `isic-archive` bucket ([data-plan.md](data-plan.md) §
    gcloud transfer operations monitor <operation name>
    ```
 
-   The data plan assumes 1-2 h for the one large object [verify]. STS needs no laptop meanwhile.
+   Measured: the whole job took 65 min (29.2 MB/s on average, 0 failures); the parquet arrived in seconds. STS needs no laptop meanwhile.
 
 5. Check sizes against the manifest:
 
    ```bash
-   gcloud storage ls -l "gs://$GKE_PROJECT-dp-landing/snapshots/"
+   gcloud storage ls -l "gs://$GKE_PROJECT-dp-landing/isic-archive.s3.amazonaws.com/snapshots/"
    ```
 
-   Both sizes must equal the manifest. The per-member CRC-32 check runs in the unpack job (data-plan §4).
+   Both sizes must equal the manifest. For the parquet, the object's MD5 must also equal the source ETag (single-part, so an MD5); the zip's multipart ETag is no MD5. The per-member CRC-32 check runs in the unpack job (data-plan §4).
 
 Fallback (by hand, only if the job fails twice): the GCE VM of data-plan §4 A, deleted afterwards, then the leftover check.
 
@@ -240,6 +255,148 @@ It lists every billable resource type of the project with gcloud: clusters, VM i
 - **Incomplete** (exit 2): a call failed. Run it again.
 
 Run it after the base apply too: the result must be clean. Then write the result in the cost log.
+
+## 12. Session pre-flight (start of every session)
+
+Before any command of a session:
+
+```bash
+export CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k-data
+export GKE_PROJECT="$(sed -n 's/^GKE_PROJECT=//p' dataplatform/.env)"
+gcloud config get core/project                        # must equal GKE_PROJECT
+gcloud billing projects describe "$GKE_PROJECT" --format='value(billingEnabled)'   # True
+```
+
+Then refresh `admin_cidrs` in `deploy/terraform/cluster/terraform.tfvars`: the laptop's public IPv4 as `/32`, because a home address can change between sessions and the cluster's control plane accepts only these ranges (authorized networks in the cluster root). Google's DNS answers with the address the request comes from:
+
+```bash
+dig -4 +short TXT o-o.myaddr.l.google.com @ns1.google.com   # write it as ["<address>/32"]; do not paste it anywhere else
+```
+
+## 13. Session 2: sample lake, Spark Operator, Airflow DAG run
+
+Goal: `silver-sample` COMPLETED with its output tables, and a `lake_batch` run with `feast_materialize` that succeeds on GKE. Time box: 4 h from the cluster apply; at 3.5 h stop new work, collect evidence and tear down. The times below are expectations: those marked *measured* come from session 1, the others are estimates.
+
+### Before the session (no cluster)
+
+1. **Sample package in the landing bucket** (once; 2,774,931,299 bytes in 10,018 files: 10,015 images, `manifest.csv`, `manifest.meta.json` and the ISIC metadata CSV; the zip is left out, no job reads it). Storage about $0.06 a month, writes about $0.05 once. Done once: 14 min at about 3.3 MB/s from the laptop; the bucket then held 10,018 objects and 2,774,931,299 bytes under `sample/`.
+
+   ```bash
+   gcloud storage rsync -r --exclude='.*\.zip$' "$DP_DATA_DIR/isic2018_task3_train" \
+     "gs://$GKE_PROJECT-dp-landing/sample/isic2018_task3_train"
+   gcloud storage du -s "gs://$GKE_PROJECT-dp-landing/sample/"     # 2774931299 (10,018 objects)
+   ```
+
+2. **Airflow image with the Kubernetes runner.** The DAGs are baked into the image, so the runner's volumes and Secrets need a new build of the committed tree (about 1 min, step 9): `make -C dataplatform cloud-build-check`, then the Airflow build of step 9. Note its tag (`airflow:3.4.1-py3.12-<sha>`; built: `airflow:3.4.1-py3.12-6954a79`, 36 s). The Spark and Feast images are unchanged (`f1b62b8`).
+3. Offline checks pass: `make -C dataplatform test`, `make -C dataplatform test-dags-kubernetes`, `make -C dataplatform gke-helm-check`.
+
+### Start order
+
+Each step waits for the one before it. The reasons: the Secrets and ConfigMaps exist before any pod that reads them; MinIO, catalog-db and Valkey before any job; `minio-init` before a job uses the `lake` user; clinic-db before its seed, and the seed before silver (silver reads clinic-db over JDBC); the operator (it makes Role `spark-driver`) before any SparkApplication; bronze (`sample-load`) before `silver-sample`; gold (`gold-sample`) before `feast apply`, which reads every data source to validate it; `feast apply` before the DAG's `feast_materialize`; `airflow-db` before the Airflow chart.
+
+All commands run from `dataplatform/` with the session shell set up: `CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k-data`, `GKE_PROJECT` from `.env`, `KUBECONFIG="$DP_DATA_DIR/gke/kubeconfig"`, `CLOUDSDK_CORE_DISABLE_PROMPTS=1`. `R=deploy/scripts/k8s_render.py` fills in the project id and pipes it to kubectl; it never prints it.
+
+| # | Step | Command | Expected | Check |
+|---:|---|---|---|---|
+| 0 | pre-flight | step 12; `make gke-leftover-check` | 1 min *measured* | four checks pass; exit 0 |
+| 1 | plan and apply the cluster | `terraform plan -out=session.plan`, then `terraform apply session.plan` in `deploy/terraform/cluster` | apply 6 min 26 s and 6 min 34 s *measured* | plan: 4 to add, 0 to change or destroy; apply: 4 added |
+| 2 | credentials | `gcloud container clusters get-credentials milk10k-data --zone us-central1-a` | 1 min | `kubectl get nodes`: 2 `core` Ready |
+| 3 | dry run on the server | `python3 $R deploy/k8s/namespaces.yaml deploy/k8s/lake deploy/k8s/stream \| kubectl apply --dry-run=server -f -` (after `kubectl apply -f deploy/k8s/namespaces.yaml`) | 1 min | no error |
+| 4 | Secrets and ConfigMaps | `python3 deploy/scripts/k8s_secrets.py` | 1 min | 14 Secrets, 7 ConfigMaps (names only); 6 from session 3 on, without `spark-helpers` |
+| 5 | lake services | `python3 $R deploy/k8s/lake \| kubectl apply -f -`; `kubectl rollout status` for `statefulset/minio`, `deployment/catalog-db`, `deployment/valkey` in `lake` | 1 min *measured* | all Ready; `kubectl get pv dp-catalog`: Bound |
+| 6 | MinIO buckets and user | `kubectl apply -f deploy/k8s/lake/minio-init.yaml`; `kubectl wait --for=condition=complete job/minio-init -n lake` | 1 min *measured* | log ends `buckets raw lakehouse ready` |
+| 7 | clinic-db | `kubectl apply -k deploy/k8s/stream`; `kubectl rollout status statefulset/clinic-db -n stream` | 1 min *measured* | Ready |
+| 8 | Spark Operator | `helm install spark-operator spark-operator --repo https://kubeflow.github.io/spark-operator --version 2.6.1 -n spark-operator --create-namespace -f deploy/helm/spark-operator.yaml --wait` | 1 min *measured* | controller and webhook Running |
+| 9 | batch objects | `python3 $R deploy/k8s/batch \| kubectl apply -f -` | 1 min | Services `minio`, `catalog-db`, `valkey`, `clinic-db` (ExternalName); RoleBindings `lake-jobs-spark-driver`, `airflow-task-pods` |
+| 10 | landing bucket in the cluster | `python3 $R deploy/k8s/batch/fuse-check.yaml \| kubectl apply -f -` | 1 min | log ends `fuse-check: OK (read-only)` |
+| 11 | clinic seed | `python3 $R deploy/k8s/batch/clinic-seed.yaml \| kubectl apply -f -`; `kubectl wait --for=condition=complete job/clinic-seed -n batch --timeout=10m` | 1 min *measured* | log: row counts of the seed |
+| 12 | sample into MinIO and bronze | `python3 $R deploy/k8s/batch/sample-load.yaml \| kubectl apply -f -`; wait with `--timeout=30m` | 4 min 11 s *measured* (10,015 images read through FUSE) | log: images uploaded, bronze rows; `mc du` on `raw` about 2.77 GB |
+| 13 | **silver-sample** | `python3 $R deploy/k8s/batch/silver-sample.yaml \| kubectl apply -f -`; watch `kubectl get sparkapplication silver-sample -n batch` | 2 min 40 s *measured*, including the Spot node's scale-up | state COMPLETED; executors on `batch` (Spot) |
+| 14 | output tables | `python3 $R deploy/k8s/batch/table-counts.yaml \| kubectl apply -f -`; wait | 3 min | exit 0; bronze 10,015 rows each; `silver.isic_images` and `silver.image_clinical` 10,013 rows, as locally (batch design) |
+| 15 | gold, then the Feast registry and push table | `python3 $R deploy/k8s/batch/gold-sample.yaml \| kubectl apply -f -`; wait; then the same with `feast-apply.yaml`, wait `--timeout=15m` | gold 4 min 52 s, Feast 1 min 6 s *measured* | gold log: `image_features` 10,013, `lesion_features` 7,470 rows; Feast log: `Deploying infrastructure for` each of the 4 feature views |
+| 16 | airflow-db | `kubectl apply -k deploy/k8s/airflow`; `kubectl rollout status statefulset/airflow-db -n airflow` | 1 min *measured* | Ready |
+| 17 | Airflow | `helm install airflow airflow --repo https://airflow.apache.org --version 1.22.0 -n airflow -f deploy/helm/airflow-values.yaml --set defaultAirflowRepository="us-central1-docker.pkg.dev/$GKE_PROJECT/milk10k-data/airflow" --set defaultAirflowTag=3.4.1-py3.12-6954a79 --wait --timeout 15m` | 1 min 9 s *measured* (2 min in session 1) | migration job Completed, every pod Ready |
+| 18 | pool and DAG | `kubectl exec -n airflow deploy/airflow-scheduler -c scheduler -- airflow pools set spark 1 "one Spark job at a time"`; then `airflow dags unpause lake_batch`, which starts the run of the last daily interval, as locally; pause it again only after the run, because a paused DAG's run starts no further task | 1 min | `airflow dags list-import-errors`: none |
+| 19 | **DAG run** | watch `airflow dags list-runs lake_batch` and `kubectl get pods -n batch -w` | 11 min 6 s *measured* (8 task pods; locally 2 min 41 s with warm containers) | run `success`; `prepare_faults` and `drop_faults` skipped; `feast_materialize` success |
+| 20 | evidence | `kubectl get pods,pvc,svc -n lake`, `mc ls`/`mc du` on `raw` and `lakehouse` (step 6's job image), the logs of steps 13-15 and 19, through the redaction filter into `DP_REPORTS_DIR/gke/session-2/`; UI screenshots through `kubectl port-forward` (Airflow 8080, login `admin` with `AIRFLOW_ADMIN_PASSWORD`) | 15 min | files written, scanned for ids |
+| 21 | catalog dump | `python3 $R deploy/k8s/batch/catalog-dump.yaml \| kubectl apply -f -`; wait | 21 s *measured* | three files under `backups/catalog/` in the lake bucket |
+| 22 | volumes off | `helm uninstall airflow -n airflow`; `helm uninstall spark-operator -n spark-operator`; delete the StatefulSets and Deployments in `lake`, `stream` and `airflow`, then `kubectl delete pvc --all -n <namespace>` for each of the three | 1 min *measured* | `kubectl get pv`: only `dp-catalog` (Released, Retain); `gcloud compute disks list`: no `pvc-` disk |
+| 23 | destroy | `terraform destroy` in `deploy/terraform/cluster` only (never `base`) | 9 min 28 s to 9 min 38 s *measured* | 4 destroyed |
+| 24 | leftover check | `make gke-leftover-check`; remove the kubeconfig | 1 min *measured* | exit 0; `dp-catalog` kept, not attached |
+
+Expected total: about 2 h 30 min of cluster time, inside the 4 h box. Measured: 2 h 6 min, of which about 36 min was waiting for screenshots and about 36 min went to the four failures below. If step 12 or 19 runs past its window, keep the order and move what is left to the next session; never skip the teardown (steps 21-24).
+
+**If something fails:** wait for `condition=failed` as well as `condition=complete` (`kubectl wait` on `complete` alone sits out its whole timeout when a job fails). A failed job is re-applied after `kubectl delete job <name> -n batch` (every job is idempotent: uploads skip existing objects, bronze and silver merge, the seed writes nothing when unchanged). A failed SparkApplication is deleted and applied again. The DAG run is triggered again; tasks retry twice on their own, except the data-quality gate, which does not retry on GKE.
+
+### What session 2 changed
+
+Steps 13 and 17 failed once, step 15 twice with different errors; each passed after a fix, and no step failed twice with the same error.
+
+| Step | Error | Fix |
+|---:|---|---|
+| 13 | `REQUIRES_SINGLE_PART_NAMESPACE`: in cluster mode the driver reads the properties the operator's `spark-submit` hands it, not the image's `spark-defaults.conf`, so the `lake` catalog was missing | `silver-sample.yaml` repeats the lake settings in `sparkConf`; a test keeps them equal to `spark/conf/spark-defaults.conf` |
+| 15 | `ModuleNotFoundError: lake_session`: `push_table.py` imports the Spark jobs' session helper, which the Feast image does not contain | the file is mounted from ConfigMap `spark-helpers` at `/opt/dataplatform/jobs`; since session 3 the Feast image carries it (`38f5fcb`), with a test that imports every job inside the image, and the ConfigMap is gone |
+| 15 | `TABLE_OR_VIEW_NOT_FOUND lake.gold.image_features`: `feast apply` reads every data source, and gold did not exist yet | new job `gold-sample.yaml` (`image_stats`, then `gold`) runs first |
+| 17 | API server restarted until the install timed out: `PermissionError` on `passwords.json`, which the simple auth manager opens in append mode, and a Secret mount is always read-only | an init container copies the Secret into a writable `emptyDir`; the failed release was upgraded in place (`helm upgrade`, same flags) |
+
+## 14. Session 3: the full set on GCS
+
+Goal: the snapshot unpacked into the lake bucket with every member checked, `full-bronze` and `full-silver` COMPLETED in the `lakegcs` warehouse, and the lake size above 100 GB with `gcloud storage du`. Time box: 4 h from the cluster apply. Image statistics and gold over the full set are not built yet and are not part of this session. Times marked *measured* come from session 2; the others are estimates.
+
+### Before the session (no cluster)
+
+1. **Images.** The Spark image carries the unpack job, `bronze_full.py`, `catalog_session.py` and the `--full` silver; the Feast image carries `lake_session.py` again. Both were built with Cloud Build at one commit (step 9): `spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb` in 1 min 29 s, `feast:0.69.0-py3.12-38f5fcb` in 2 min 16 s. The manifests pin those tags (`deploy/scripts/k8s_secrets.py` `IMAGES`, the `deploy/k8s/batch/*.yaml` images). ConfigMap `spark-helpers` is gone, so step 4 makes 6 ConfigMaps.
+2. **Offline checks pass:** `make -C dataplatform test`, `make -C dataplatform test-image`, `make -C dataplatform gke-helm-check`.
+3. **What was tested locally** (same code, local paths):
+   - The unpack on the 2.77 GB sample zip (10,017 members): stopped by SIGKILL after 4 batches, restarted, finished; the check matched the central directory, and all 10,015 sha256 values equal `manifest.csv`.
+   - A copy with one byte changed in one stored member: that member failed its CRC-32, its batch got no marker, and the run and `--check` both exited 1.
+   - `bronze_full.py` over the unpack's member lists and `ISIC_metadata.parquet` limited to the unpacked images: 10,015 rows in each table, and 0 inserted on the second run. `silver.py --full` on that bronze gave the same counts as the sample silver.
+4. **The snapshot is still in the landing bucket:**
+
+   ```bash
+   gcloud storage ls -l "gs://$GKE_PROJECT-dp-landing/isic-archive.s3.amazonaws.com/snapshots/"
+   # ISIC_images.zip 114077787431, ISIC_metadata.parquet 8085391
+   ```
+
+### Steps
+
+The session shell is the one of step 13; `R=deploy/scripts/k8s_render.py`.
+
+| # | Step | Command | Expected | Check |
+|---:|---|---|---|---|
+| 0 | pre-flight | step 12; `make gke-leftover-check` | 1 min *measured* | exit 0 |
+| 1-11 | cluster and services | steps 1-11 of session 2, in that order (cluster, credentials, dry run, Secrets and ConfigMaps, lake services, MinIO init, clinic-db, Spark Operator, batch objects, FUSE check, clinic seed). Leave out steps 12-19 | 12 min *measured* (apply start to the seed) | as in step 13 |
+| 12 | **unpack** | `python3 $R deploy/k8s/batch/full-unpack.yaml \| kubectl apply -f -`; then `kubectl wait --for=condition=complete job/full-unpack -n batch --timeout=75m` and, in a second shell, the same with `condition=failed` | Spot node about 2 min, then 30-45 min for 114 GB and 581,007 objects (no full-size run yet); allowed: 60 min | exit 0; the last log line is the summary: `check` `passed`, 581,007 members, 581,002 image objects of 113,871,989,515 bytes; 291 markers under `unpack-state/isic_archive/members/` |
+| 13 | **bronze** | `python3 $R deploy/k8s/batch/full-bronze.yaml \| kubectl apply -f -`; watch `kubectl get sparkapplication full-bronze -n batch` | 10 min | COMPLETED; driver log: every count under `checks` that names a problem is 0; `isic_image_objects` and `isic_metadata` 581,002 rows each |
+| 14 | **silver** | the same with `full-silver.yaml` | 15 min | COMPLETED; driver log: `silver_images`, `dup_sha256_rows_dropped` and `unmapped_diagnosis_rows` (counted, not a failure); `clinic_observations` 9,877 (clinic-db holds only the sample's lesions) |
+| 15 | **lake size** | `make -C dataplatform gke-lake-size` (on the laptop; no cluster needed) | 5 min | exit 0: `raw/` plus `warehouse/` of the lake bucket at least 100 GB, in bytes, GB (10^9) and GiB (2^30); `unpack-state/`, `backups/` and `reports/` listed, not counted. Write the three numbers in the cost log |
+| 16 | evidence | `kubectl get pods -n batch -o wide` (the executors on the Spot node), the logs of steps 12-15 through the redaction filter into `DP_REPORTS_DIR/gke/session-3/` | 10 min | files written, scanned for ids |
+| 17 | catalog dump | as step 21 of session 2 | 21 s *measured* | three files under `backups/catalog/`; the dump now holds the `lakegcs` tables too |
+| 18 | volumes off | as step 22 of session 2 (no Airflow release this time) | 1 min *measured* | no `pvc-` disk |
+| 19 | destroy | as step 23 of session 2 | 9 min 38 s *measured* | 4 destroyed |
+| 20 | leftover check | `make gke-leftover-check`; remove the kubeconfig | 1 min *measured* | exit 0 |
+| 21 | **delete the zip** (asks first; no cluster) | only when step 12's check passed and step 15's sizes are in the cost log; ask "delete ISIC_images.zip from the landing bucket now?" and run it only after an explicit yes: `gcloud storage rm "gs://$GKE_PROJECT-dp-landing/isic-archive.s3.amazonaws.com/snapshots/ISIC_images.zip"` | 1 min | `gcloud storage ls -l` on the prefix lists only `ISIC_metadata.parquet`; cost-log row: the deletion, the check it rests on, the bytes freed (114,077,787,431) |
+
+**Cluster-hours.** Steps 1-11 about 0.25 h, step 12 0.6-0.8 h with the Spot scale-up, steps 13-14 about 0.45 h, steps 15-16 about 0.25 h, steps 17-19 about 0.2 h: about 1.8-2.0 h, and 2.3 h if the unpack takes its whole 60 min. That fits the 4 h box with room for one failed step, so the unpack stays in this session. The Spot node runs from step 12 to the end of step 14 plus the autoscaler's idle time: about 1.3-1.6 h.
+
+**Stop and resume.** The session can stop after any step from 12 on; everything it needs persists in the buckets and on `dp-catalog`.
+
+- **Unpack too slow.** If step 12 is not complete 2 h after the apply, run `kubectl delete job full-unpack -n batch`. The pod gets SIGTERM, finishes the members in flight and leaves the unfinished batch unmarked. Then go to step 17. The next session runs steps 0-11, then step 12 again with the same manifest: batches with a marker are skipped, and progress is the count of markers out of 291 (`gcloud storage ls "gs://$GKE_PROJECT-dp-lake/unpack-state/isic_archive/members/" | wc -l`).
+- **Spot preemption.** The Job ignores a pod lost to a disruption (`podFailurePolicy`), and the next pod resumes from the markers. Spark retries a lost executor's tasks.
+- **A member fails its CRC-32** (exit 1, `unpack-state/isic_archive/failed/`). The Job fails at once, without retries. Run step 12 once more: a failure that repeats on the same member means the copy in the landing bucket is damaged. Then stop the session after step 17; the zip is not deleted, and the next session first copies it again (step 10, the same STS job at no transfer charge).
+- **Bronze or silver fails.** Delete the SparkApplication and apply it again. Both jobs merge, so a re-run writes only what is missing. If the session has to stop, the next one resumes at step 13.
+
+**Cost.**
+
+- *Cluster:* about 2-2.3 cluster-hours at $0.40 plus about 1.5 Spot hours at $0.06: about $0.9-1.0.
+- *Object writes, once:* 581,007 objects at $0.005 per 1,000 Class A operations: about $2.9. That assumes one write per object; if Cloud Storage FUSE writes a new file in two operations (an empty object at create, then the content), it is about $5.8 [verify: read the Class A count in Billing after the session].
+- *Reads:* the ranged reads of the zip and the FUSE listings (Class B, $0.0004 per 1,000): about $0.5 at most.
+- *Storage per month after step 21:* about $3.2.
+  - Lake bucket: about 114.1 GB (the images, the other members, the tables) × $0.020 = about $2.3. Billing's GB may be 2^30 bytes; then it is 106.3 × $0.020 = about $2.1 [verify].
+  - The sample in the landing bucket: about $0.06.
+  - `dp-catalog`: $0.40.
+  - Artifact Registry: about $0.45 [verify].
+- *Until step 21:* the zip adds about $2.3 a month. The buckets have no soft delete (`retention_duration_seconds = 0` in the base root), so the charge stops when the object is deleted.
 
 ## End of the block
 

@@ -1,0 +1,90 @@
+# Unpack of the ISIC archive snapshot into the lake bucket (spark/jobs/unpack_snapshot.py; docs/gke-runbook.md
+# step 14). One pod on the Spot pool: a preemption is not counted as a failure (podFailurePolicy, DisruptionTarget)
+# and the next pod skips the batches already marked; a damaged member (exit 1) or an input error (exit 2) fails the
+# Job at once, without retries. SIGTERM (exit 3) leaves the unfinished batch unmarked.
+# Reads the zip through a read-only FUSE mount of the landing bucket's snapshot prefix; writes the members under
+# raw/isic_archive/ and the progress markers under unpack-state/isic_archive/ of the lake bucket (one FUSE mount).
+# GKE_PROJECT is replaced when applied.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: full-unpack
+  namespace: batch
+spec:
+  backoffLimit: 3
+  podFailurePolicy:
+    rules:
+      - action: Ignore
+        onPodConditions:
+          - type: DisruptionTarget
+      - action: FailJob
+        onExitCodes:
+          containerName: unpack
+          operator: In
+          values: [1, 2]
+  ttlSecondsAfterFinished: 7200
+  template:
+    metadata:
+      annotations:
+        gke-gcsfuse/volumes: "true"
+        # the sidecar copies 114 GB each way: no CPU or memory cap on it (the node has nothing else to run)
+        gke-gcsfuse/cpu-limit: "0"
+        gke-gcsfuse/memory-limit: "0"
+        gke-gcsfuse/ephemeral-storage-limit: "0"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 25
+      nodeSelector:
+        pool: batch
+      tolerations:
+        - key: batch
+          operator: Equal
+          value: spot
+          effect: NoSchedule
+      securityContext:
+        runAsUser: 185
+        runAsGroup: 185
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: unpack
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb
+          command:
+            - python3
+            - /opt/dataplatform/jobs/unpack_snapshot.py
+            - --zip
+            - /source/ISIC_images.zip
+            - --out
+            - /lake/raw/isic_archive
+            - --state
+            - /lake/unpack-state/isic_archive
+            - --workers
+            - "32"
+          resources:
+            requests: {cpu: 2500m, memory: 4Gi}
+            limits: {memory: 6Gi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: lake, mountPath: /lake}
+      volumes:
+        - name: source
+          csi:
+            driver: gcsfuse.csi.storage.gke.io
+            readOnly: true
+            volumeAttributes:
+              bucketName: GKE_PROJECT-dp-landing
+              mountOptions: "implicit-dirs,only-dir=isic-archive.s3.amazonaws.com/snapshots,uid=185,gid=185"
+        - name: lake
+          csi:
+            driver: gcsfuse.csi.storage.gke.io
+            volumeAttributes:
+              bucketName: GKE_PROJECT-dp-lake
+              mountOptions: "implicit-dirs,uid=185,gid=185,file-mode=644,dir-mode=755"

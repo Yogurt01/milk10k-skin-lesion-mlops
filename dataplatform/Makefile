@@ -37,9 +37,10 @@ CODE_DIRS := spark quality ingest reference .dockerignore
 GIT_SHA := $(or $(shell git log -1 --format=%h --abbrev=7 -- $(CODE_DIRS) 2>/dev/null),unknown)$(shell git status --porcelain -- $(CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
 export GIT_SHA
 # Feast image (feast/Dockerfile: a Java 17 runtime, the Spark install and the lake jars, its own venv): tagged the same
-# way, with the sha of the last commit that changed the Spark settings, the Feast requirements or the feature repository.
+# way, with the sha of the last commit that changed the Spark settings, the Spark session helper it copies, the Feast
+# requirements or the feature repository.
 FEAST_IMAGE := milk10k-data/feast:0.69.0-py3.12
-FEAST_CODE_DIRS := spark/conf feast feature_repo
+FEAST_CODE_DIRS := spark/conf spark/jobs/lake_session.py feast feature_repo
 FEAST_GIT_SHA := $(or $(shell git log -1 --format=%h --abbrev=7 -- $(FEAST_CODE_DIRS) 2>/dev/null),unknown)$(shell git status --porcelain -- $(FEAST_CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
 export FEAST_GIT_SHA
 # Group of the Docker socket, for the Docker API proxy of the orchestration profile (like phase 1's ci-up).
@@ -372,7 +373,7 @@ stats: ## Sample docker stats (project and Airflow job containers) every 5 s for
 	@python3 tools/sample_stats.py --project $(PROJECT) --seconds $(DURATION)
 
 # ---------------------------------------------------------------- orchestration (docs/orchestration-design.md)
-.PHONY: airflow-secrets airflow-image airflow-test-image test-dags airflow-trigger airflow-fault-demo airflow-runs \
+.PHONY: airflow-secrets airflow-image airflow-test-image test-dags test-dags-kubernetes airflow-trigger airflow-fault-demo airflow-runs \
 	airflow-tasks airflow-log airflow-pause airflow-unpause snapshot-report docker-api-check stats \
 	jenkins-phase2-lint jenkins-phase2-register jenkins-phase2-build jenkins-phase2-status
 AIRFLOW_EXEC = $(COMPOSE) exec -T airflow-scheduler
@@ -394,6 +395,14 @@ test-dags: airflow-test-image ## DAG import and integrity tests in the Airflow t
 	docker run --rm --network none -v "$(CURDIR)/airflow:/opt/dataplatform/airflow:ro" -w /opt/dataplatform/airflow \
 		-e PYTHONDONTWRITEBYTECODE=1 -e AIRFLOW_HOME=/tmp/airflow-home -e AIRFLOW__CORE__LOAD_EXAMPLES=False \
 		-e DP_JOB_IMAGE=$(JOB_IMAGE)-test -e DP_FEAST_IMAGE=$(FEAST_IMAGE)-test --entrypoint python $(AIRFLOW_IMAGE)-test -m pytest -q -p no:cacheprovider tests
+
+# The same tests plus those of the Kubernetes runner, in the kubernetes target with pytest (DP_RUNNER=kubernetes).
+test-dags-kubernetes: ## DAG tests with DP_RUNNER=kubernetes in the kubernetes image target plus pytest (--network none)
+	docker build --target kubernetes-test -t $(AIRFLOW_IMAGE)-kubernetes-test airflow
+	docker run --rm --network none -v "$(CURDIR)/airflow:/opt/dataplatform/airflow:ro" -w /opt/dataplatform/airflow \
+		-e PYTHONDONTWRITEBYTECODE=1 -e AIRFLOW_HOME=/tmp/airflow-home -e AIRFLOW__CORE__LOAD_EXAMPLES=False \
+		-e DP_JOB_IMAGE=$(JOB_IMAGE)-test -e DP_FEAST_IMAGE=$(FEAST_IMAGE)-test --entrypoint python \
+		$(AIRFLOW_IMAGE)-kubernetes-test -m pytest -q -p no:cacheprovider tests/test_kubernetes_runner.py
 
 airflow-unpause: ## Turn on the daily schedule of lake_batch (the scheduler then starts the last complete day's run)
 	$(AIRFLOW_EXEC) airflow dags unpause lake_batch
@@ -439,7 +448,7 @@ jenkins-phase2-status: ## Result of the last milk10k-phase2 build
 
 # ---------------------------------------------------------------- feature store (docs/feature-store-design.md)
 .PHONY: feast-secrets feast-image feast-registry-setup feast-apply feast-plan feast-objects feast-materialize \
-	feast-online feast-training-set test-feast feast-compact feast-snapshots freshen-start freshen-stop freshen-logs \
+	feast-online feast-training-set test-feast test-feast-imports feast-compact feast-snapshots freshen-start freshen-stop freshen-logs \
 	freshen-latency freshen-verify freshen-restart-check freshen-replay-check
 FEAST_RUN = $(COMPOSE) --profile features-jobs run --rm --no-deps feast-tools
 FEAST_JOBS := /opt/dataplatform/feature_repo/jobs
@@ -506,6 +515,10 @@ mlflow-fingerprint: ## Row count and sha256 of the main project's MLflow experim
 test-feast: ## Point-in-time tests in the Feast image against the lake (fixture tables in lake.feast_test, dropped after)
 	$(COMPOSE) --profile features-jobs run --rm --no-deps -e PYTHONDONTWRITEBYTECODE=1 feast-tools \
 		-m pytest -q -p no:cacheprovider -s tests
+
+test-feast-imports: ## Every feature_repo/jobs script imports in the Feast image (no service needed)
+	$(COMPOSE) --profile features-jobs run --rm --no-deps -e PYTHONDONTWRITEBYTECODE=1 feast-tools \
+		-m pytest -q -p no:cacheprovider tests/test_job_imports.py
 
 EXPIRE_MINUTES ?= 60
 KEEP_SNAPSHOTS ?= 5
@@ -634,6 +647,10 @@ cloud-build: cloud-build-check ## Build and push IMAGES (spark flink feast airfl
 			--service-account=projects/$(CLOUD_PROJECT)/serviceAccounts/$(CLOUD_BUILD_SA) \
 			--gcs-source-staging-dir=gs://$(CLOUD_PROJECT)-dp-landing/cloud-build-source . || exit 1; \
 	done
+
+.PHONY: gke-lake-size
+gke-lake-size: ## Full-set lake size: gcloud storage du of raw/ and warehouse/ in the lake bucket (bytes, GB, GiB)
+	python3 deploy/scripts/lake_size.py
 
 .PHONY: gke-leftover-check
 gke-leftover-check: ## List every billable resource type in the gcloud project; exit 1 on anything but the kept resources

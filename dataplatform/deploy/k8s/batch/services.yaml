@@ -1,0 +1,37 @@
+# The job code and spark-defaults.conf name their services as in Compose (minio, catalog-db, clinic-db, valkey). In
+# namespace batch these names point to the services of the other namespaces, so the jobs run unchanged on GKE.
+apiVersion: v1
+kind: Service
+metadata:
+  name: minio
+  namespace: batch
+spec:
+  type: ExternalName
+  externalName: minio.lake.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: catalog-db
+  namespace: batch
+spec:
+  type: ExternalName
+  externalName: catalog-db.lake.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: valkey
+  namespace: batch
+spec:
+  type: ExternalName
+  externalName: valkey.lake.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clinic-db
+  namespace: batch
+spec:
+  type: ExternalName
+  externalName: clinic-db.stream.svc.cluster.local

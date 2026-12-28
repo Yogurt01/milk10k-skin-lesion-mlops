@@ -1,0 +1,57 @@
+# The landing bucket mounted read-only through the Cloud Storage FUSE CSI driver, as the lake_batch task pods will get
+# /source (docs/gke-design.md §4.5). The pod acts as dp-lake-jobs through Workload Identity (ServiceAccount lake-jobs in
+# lake-jobs.yaml) and lists the snapshot prefix. GKE_PROJECT is replaced when applied: the bucket and the
+# Google service account names hold the project id.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: fuse-check
+  namespace: batch
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      annotations:
+        gke-gcsfuse/volumes: "true"
+    spec:
+      restartPolicy: Never
+      serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: check
+          image: cgr.dev/chainguard/minio@sha256:28f164c066f5ed71e8735361910308da83c38782dd239e9a1218f515063a4f9c
+          command:
+            - bash
+            - -c
+            - |
+              set -euo pipefail
+              ls -l /source
+              if touch /source/write-test 2>/dev/null; then echo "fuse-check: mount is writable"; exit 1; fi
+              echo "fuse-check: OK (read-only)"
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - {name: source, mountPath: /source, readOnly: true}
+      volumes:
+        - name: source
+          csi:
+            driver: gcsfuse.csi.storage.gke.io
+            readOnly: true
+            volumeAttributes:
+              bucketName: GKE_PROJECT-dp-landing
+              mountOptions: "implicit-dirs,only-dir=isic-archive.s3.amazonaws.com/snapshots,uid=65532,gid=65532"

@@ -1,0 +1,26 @@
+# Values of the kubeflow Spark Operator chart 2.6.1 (docs/gke-design.md §4.5). The operator submits with its bundled
+# Spark client; drivers and executors run our image (Spark 4.1.4). Webhook on: it applies volumes, node selectors and
+# tolerations to driver and executor pods. It makes its own certificate, so no cert-manager.
+image:
+  registry: ghcr.io
+  repository: kubeflow/spark-operator/controller
+  tag: "2.6.1@sha256:4dfd98f04dab54d166432d78dd7ca8c30b83cce1ee5e846540c8d122b8fd22fb"
+controller:
+  replicas: 1
+  nodeSelector:
+    pool: core
+webhook:
+  enable: true
+  replicas: 1
+  nodeSelector:
+    pool: core
+spark:
+  # SparkApplications run in batch only; the chart creates the driver's ServiceAccount and Role there.
+  jobNamespaces:
+    - batch
+  serviceAccount:
+    create: true
+    name: spark-driver
+prometheus:
+  metrics:
+    enable: false

@@ -10,8 +10,16 @@ DP_RUNNER=docker (default, local): LakeJobOperator, a DockerOperator that talks 
   joins the Compose network of the lake services, gets the two data folders as bind mounts and the lake credentials
   as private environment (not rendered, not logged). Mounts and credentials are read from the scheduler's environment
   when the task runs, so they are never part of the parsed DAG or its rendered fields.
-DP_RUNNER=kubernetes (GKE block): the same image and argv in a KubernetesPodOperator; credentials from a Kubernetes
-  Secret. Needs apache-airflow-providers-cncf-kubernetes (not in the local image); not built or tested yet.
+DP_RUNNER=kubernetes (GKE block): the same image and argv in a KubernetesPodOperator in namespace batch, on the core
+  pool, under ServiceAccount lake-jobs (Workload Identity, no token mounted). Credentials come from the task's Secret
+  (lake-job-credentials, or feast-job-credentials for the Feast task, docs/gke-design.md 4.6). The two data folders
+  become Cloud Storage FUSE mounts: /source is the landing bucket's sample/ prefix (read-only), /reports the lake
+  bucket's reports/ prefix. Bucket names and image tags hold the project id, so they come from the scheduler's
+  environment (ConfigMap airflow-dp-env, deploy/scripts/k8s_secrets.py), never from the repository. Needs
+  apache-airflow-providers-cncf-kubernetes (the kubernetes target of airflow/Dockerfile). The GX gate's exit-code
+  contract is local only (a pod's exit code is not read), so on GKE the gate task gets retries=0: an expectation
+  failure (exit 1) would fail again. The cost: a transient gate failure is not retried on GKE either; the other tasks
+  keep their retries for transient errors.
 """
 
 from __future__ import annotations
@@ -55,6 +63,14 @@ FEAST_SECRET_ENV = {
 # Host folders (absolute paths from .env, never committed) -> mount point and mode.
 MOUNTS = {"DP_DATA_DIR": ("/source", True), "DP_REPORTS_DIR": ("/reports", False)}
 
+# GKE: the Secret per account set, and what replaces each host folder: scheduler variable naming the bucket, prefix.
+K8S_NAMESPACE = "batch"
+K8S_SERVICE_ACCOUNT = "lake-jobs"
+K8S_SECRETS = {"lake": "lake-job-credentials", "feast": "feast-job-credentials"}
+K8S_BUCKETS = {"DP_DATA_DIR": ("DP_LANDING_BUCKET", "sample"), "DP_REPORTS_DIR": ("DP_LAKE_BUCKET", "reports")}
+K8S_JOB_UID = 185  # user spark in the Spark and Feast images: owner of the files on the FUSE mounts
+K8S_RESOURCES = {"requests": {"cpu": "1", "memory": "3Gi"}, "limits": {"memory": "3Gi"}}  # JOB_MEMORY, as a pod
+
 
 def spark_submit(script: str, *args: str, master: str | None = None) -> list[str]:
     return [SPARK_SUBMIT, *(["--master", master] if master else []), script, *args]
@@ -77,24 +93,74 @@ def missing_settings(environ: dict[str, str], secret_env: dict[str, str] = SECRE
 
 def lake_job(task_id: str, argv: list[str], *, gate: bool = False, image: str | None = None, **kwargs):
     if os.environ.get("DP_RUNNER", "docker") == "kubernetes":
-        kwargs.pop("secret_env", None)
-        kwargs.pop("bind_mounts", None)
-        return _kubernetes_job(task_id, argv, image=image, **kwargs)
+        secret_env = kwargs.pop("secret_env", None)
+        bind_mounts = kwargs.pop("bind_mounts", None)
+        if gate:
+            kwargs["retries"] = 0  # a data failure fails again; see the module docstring
+        return _kubernetes_job(
+            task_id,
+            argv,
+            image=image,
+            secret=k8s_secret_name(secret_env),
+            mounts=MOUNTS if bind_mounts is None else bind_mounts,
+            **kwargs,
+        )
     return LakeJobOperator(task_id=task_id, command=argv, gate=gate, **({"image": image} if image else {}), **kwargs)
 
 
-def _kubernetes_job(task_id: str, argv: list[str], image: str | None = None, **kwargs):
-    # GKE block: swap only. The Secret name and volumes are decided there (docs/orchestration-design.md 3.4).
+def k8s_secret_name(secret_env: dict | None) -> str:
+    """The Kubernetes Secret holding a task's account set: the Feast set has its own, every other task the lake one."""
+    return K8S_SECRETS["feast"] if secret_env == FEAST_SECRET_ENV else K8S_SECRETS["lake"]
+
+
+def k8s_volumes(mounts: dict, environ: dict[str, str]) -> list[tuple[str, str, str, str, bool]]:
+    """(volume name, bucket, prefix, mount point, read-only) per host folder the task would get locally."""
+    volumes = []
+    for name, (target, read_only) in mounts.items():
+        bucket_variable, prefix = K8S_BUCKETS[name]
+        bucket = environ.get(bucket_variable, f"{bucket_variable.lower().replace('_', '-')}-not-set")
+        volumes.append((target.strip("/"), bucket, prefix, target, read_only))
+    return volumes
+
+
+def _kubernetes_job(task_id: str, argv: list[str], *, image: str | None, secret: str, mounts: dict, **kwargs):
     from airflow.providers.cncf.kubernetes.operators.pod import KubernetesPodOperator
     from kubernetes.client import models as k8s
 
+    volumes, volume_mounts = [], []
+    for name, bucket, prefix, target, read_only in k8s_volumes(mounts, dict(os.environ)):
+        options = f"implicit-dirs,only-dir={prefix},uid={K8S_JOB_UID},gid={K8S_JOB_UID}"
+        volumes.append(
+            k8s.V1Volume(
+                name=name,
+                csi=k8s.V1CSIVolumeSource(
+                    driver="gcsfuse.csi.storage.gke.io",
+                    read_only=read_only,
+                    volume_attributes={"bucketName": bucket, "mountOptions": options},
+                ),
+            )
+        )
+        volume_mounts.append(k8s.V1VolumeMount(name=name, mount_path=target, read_only=read_only))
     return KubernetesPodOperator(
         task_id=task_id,
         image=image or job_image(),
         cmds=argv[:1],
         arguments=argv[1:],
-        env_vars=PLAIN_ENV,
-        env_from=[k8s.V1EnvFromSource(secret_ref=k8s.V1SecretEnvSource(name="lake-job-credentials"))],
+        namespace=K8S_NAMESPACE,
+        in_cluster=True,
+        service_account_name=K8S_SERVICE_ACCOUNT,
+        automount_service_account_token=False,
+        node_selector={"pool": "core"},
+        annotations={"gke-gcsfuse/volumes": "true"} if volumes else None,
+        env_vars=dict(PLAIN_ENV),
+        env_from=[k8s.V1EnvFromSource(secret_ref=k8s.V1SecretEnvSource(name=secret))],
+        volumes=volumes,
+        volume_mounts=volume_mounts,
+        container_resources=k8s.V1ResourceRequirements(**K8S_RESOURCES),
+        labels={"dp.stage": "orchestration", "dp.task": task_id},
+        on_finish_action="delete_pod",
+        get_logs=True,
+        do_xcom_push=False,
         **kwargs,
     )
 
@@ -184,10 +250,13 @@ class LakeJobOperator(DockerOperator):  # type: ignore[misc,valid-type]
 
 __all__ = [
     "FEAST_SECRET_ENV",
+    "K8S_SECRETS",
     "PASS",
     "LakeJobOperator",
     "feast_image",
     "job_image",
+    "k8s_secret_name",
+    "k8s_volumes",
     "lake_job",
     "missing_settings",
     "spark_submit",

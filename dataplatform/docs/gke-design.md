@@ -83,7 +83,7 @@ Keeping it would cost about $2.3 a month for a second copy of the same bytes. Th
 | In-cluster PostgreSQL, data on a dynamically provisioned disk | small | lost on `terraform destroy` of the cluster (or the disk is orphaned and still billed) | no |
 | **In-cluster PostgreSQL (the pinned 18.7 image), data on a 10 GiB pd-standard disk created by the `base` root, bound with a static PersistentVolume** | $0.40 a month (10 GiB × $0.04) | kept: the cluster root never owns the disk | **yes** |
 
-`gke-down` also writes a `pg_dump` of the catalog database to the landing bucket, so a lost disk costs a restore, not the tables. If the dump is lost as well, Iceberg can re-register each table from its last metadata file (`system.register_table`). The same PostgreSQL holds the Feast registry database, as in Compose. Airflow keeps its own small database (§4.5).
+The last step of each session writes a `pg_dump` of the catalog database (Iceberg catalog and Feast registry) to the lake bucket's `backups/catalog/` prefix (job `catalog-dump`; the jobs' account may write only to the lake bucket, and the prefix is outside `raw/` and the warehouse, so it is not counted in the lake size). A lost disk then costs a restore, not the tables. If the dump is lost as well, Iceberg can re-register each table from its last metadata file (`system.register_table`). The same PostgreSQL holds the Feast registry database, as in Compose. Airflow keeps its own small database (§4.5).
 
 ## 4. Deployments
 
@@ -97,12 +97,12 @@ dataplatform/deploy/
     lake/                MinIO StatefulSet + init Job, catalog-db, Valkey
     stream/              Kafka StatefulSet + topic Job, clinic-db, Debezium Connect, Apicurio, writer, FlinkDeployment
     batch/               SparkApplications (sample silver; full-set unpack, bronze, silver, image statistics, gold)
-    airflow/             airflow-db, ServiceAccount for task pods, Role for pod creation
-  helm/                  values files: spark-operator.yaml, flink-operator.yaml, airflow.yaml
-  scripts/               secrets from .env, image push, session up/down, leftover check, cost log
+    airflow/             airflow-db (the task pods' account and Role are in batch/, where the pods run)
+  helm/                  values files: spark-operator.yaml, flink-operator.yaml, airflow-values.yaml
+  scripts/               Secrets and ConfigMaps from .env (k8s_secrets.py), manifest render (k8s_render.py), leftover check
 ```
 
-Namespaces: `lake`, `stream`, `batch`, `airflow`, plus `spark-operator` and `flink-operator` for the operators. Each workload gets its own ServiceAccount without a mounted token, except the two that call the Kubernetes API (Airflow's scheduler, the operators).
+Namespaces: `lake`, `stream`, `batch`, `airflow`, plus `spark-operator` and `flink-operator` for the operators. Each workload gets its own ServiceAccount without a mounted token, except those that call the Kubernetes API: Airflow's scheduler, the operators and the Spark drivers (they create their executors).
 
 ### 4.2 Images and Artifact Registry
 
@@ -169,6 +169,8 @@ Artifact Registry lives in the `base` root, so pushes happen once per commit, no
 
   Task pods run in `batch` under a ServiceAccount without a token, with node affinity to `core`.
 
+  **The GX gate on GKE.** Locally the gate's operator reads the container's exit code: an expectation failure (exit 1) fails at once, a gate that could not run (exit 2) is retried. A pod's exit code is not read that way, so on GKE the gate task has `retries=0`: an expectation failure would only fail again. The cost is that a transient gate failure is not retried on GKE; the other tasks keep their two retries for transient errors.
+
   KubernetesPodOperator (the same image and argv) is kept rather than switching the Spark tasks to SparkKubernetesOperator. The operator evidence comes from the SparkApplications above, and the DAG stays identical between Compose and GKE.
 
 ### 4.6 Feature store on GKE (the items carried from the feature store stage)
@@ -182,9 +184,10 @@ Artifact Registry lives in the `base` root, so pushes happen once per commit, no
 
 ### 4.7 Secrets
 
-- **Source:** every value stays in `dataplatform/.env` (mode 600). `deploy/scripts/k8s-secrets.sh` builds one Secret per consumer from named variables in `.env`, with `kubectl create secret generic --from-env-file` on a filtered copy in a temporary file (mode 600, removed on exit), then `--dry-run=client -o yaml | kubectl apply -f -`.
+- **Source:** every value stays in `dataplatform/.env` (mode 600). `deploy/scripts/k8s_secrets.py` builds one Secret per consumer from named variables in `.env` and sends them to `kubectl apply -f -` on stdin; no temporary file is written. The two job Secrets take their variable sets from the DAG's runner (`FEAST_SECRET_ENV` and the lake set), so a task and its Secret cannot drift apart. The same script makes the ConfigMaps from repository files (init scripts, the clinic seed, the table check) and `airflow-dp-env` (image tags and bucket names, which hold the project id).
 - **Hygiene:** no value is printed or passed on a command line, and nothing goes into git.
-- **Secrets:** `minio-root`, `lake-job-credentials`, `feast-job-credentials`, `catalog-db`, `clinic-db`, `connect`, `airflow-secrets`, `valkey`.
+- **Secrets:** `minio-root`, `catalog-db`, `valkey` (lake); `clinic-db` (stream); `lake-job-credentials`, `feast-job-credentials`, `clinic-owner` (the seed only), `catalog-dump` (batch); `airflow-db`, `airflow-metadata`, `airflow-fernet`, `airflow-api-secret`, `airflow-jwt`, `airflow-admin` (airflow). `connect` comes with the stream session.
+- **Project id in manifests:** where a name holds it (registry path, bucket names, the catalog disk, the Workload Identity account), the manifests have the placeholder `GKE_PROJECT`; `deploy/scripts/k8s_render.py` fills it in from `.env` into a pipe to `kubectl apply` and refuses to print it to a terminal.
 - **Without secrets:** access to GCS uses Workload Identity, and the nodes pull from Artifact Registry with the node service account's reader role. No JSON key is created anywhere.
 
 ## 5. Terraform and the local preparation
@@ -248,7 +251,7 @@ Swap stayed between 2.7 and 3.0 GiB throughout. Nothing changed touches phase 1.
 | Pool | Machines | What runs there | Why |
 |---|---|---|---|
 | `core` | 2 × e2-standard-4 (4 vCPU, 16 GB each), on demand, fixed | operators, MinIO, catalog-db, Valkey, Kafka and the CDC stack, Flink JobManager and TaskManager, Airflow and its task pods, Spark drivers | stateful or long-running work must not be preempted during a demo |
-| `batch` | 1 × e2-standard-4 Spot, autoscaling 0-1, tainted `batch=spot:NoSchedule` | Spark executors of the full-set jobs | executors are disposable (Spark retries lost tasks); the pool scales to 0 when idle |
+| `batch` | 1 × e2-standard-4 Spot, autoscaling 0-1, tainted `batch=spot:NoSchedule` | Spark executors of the full-set jobs, the unpack job | executors are disposable (Spark retries lost tasks) and the unpack resumes from its markers; the pool scales to 0 when idle |
 
 - **Memory on `core`:** about 15 GB of the about 26 GB that two nodes offer to pods. That covers about 1.5 GB of GKE system pods and up to 3 GB for one task pod. The stream and batch stacks run in different sessions.
 - **CPU quota:** the pools add up to 12 vCPU, the all-regions CPU quota measured in the phase 1 account. That leaves no headroom, so:
@@ -284,14 +287,19 @@ Kept between sessions, per month:
 
 ### 6.3 Sessions
 
-| | What it proves | Hours up | Gross cost |
-|---|---|---:|---:|
-| Preparation (no cluster) | `base` applied; budget visible; STS copies the snapshot zip, its metadata and the sample package; manifest written; images pushed | 0 | storage only; Class A writes of the copy under $0.01 |
-| Session 1 | cluster up; MinIO with buckets and the sample lake (MinIO); SparkApplication `silver-sample` COMPLETED with its output table (Spark); `lake_batch` with `feast_materialize` succeeds on GKE (Airflow) | about 3 | about $1.2 |
-| Session 2 | Kafka, CDC stack and the Flink Operator; FlinkDeployment RUNNING, windows visible (Flink); full-set chain on GCS with counts and timings; `gcloud storage du` above 100 GB (data) | about 4 | about $1.8 (the unpack writes add about $2.9 once) |
-| Session 3 (reserve) | re-runs, missing screenshots, anything that failed | about 3 | about $1.2 |
+Session 1 ran: cluster, Spark Operator and Airflow checks, MinIO, the landing bucket in the cluster ([gke-sessions.md](gke-sessions.md)). It was 0.45 cluster-hours, because the lake services and the DAG's Kubernetes runner were not built yet. Session 2 ran the sample through bronze, silver, gold and Feast, then `lake_batch` on GKE, in 2.11 cluster-hours. The rest is planned below, each session inside a 4 h box. Rates from §6.2 at node plan `full`: $0.40 an hour for the two `core` nodes, the zonal fee and the disks, plus $0.06 an hour while the Spot node runs. The costs are estimates; each session's real cost is read from Billing and written in the cost log.
 
-**Total:** about $4-6 for sessions, about $3 once for object writes, and about $6 a month for what is kept. That makes about $15-20 for the block if it takes up to a month: 15-20 % of the USD 100 budget [verify after session 1]. A cluster forgotten for a day costs about $10. That is the main risk, and only the teardown prevents it; the budget alert only reports it.
+| Session | Tasks and what it proves | Built before it (no cluster) | On the Spot pool | Cluster-hours | Gross cost | Running total |
+|---|---|---|---|---:|---:|---:|
+| 1 (done) | cluster plan, apply, destroy; Spark Operator 2.6.1 with Spark 4.1.4; Airflow chart 1.22.0 with 3.4.1; MinIO; landing bucket through FUSE | | the version check's executors | 0.45 | about $0.2 | about $0.2 |
+| 2 (done) | `silver-sample` COMPLETED with its output tables (Spark Operator); `lake_batch` with `feast_materialize` succeeds on GKE (Airflow, Feast on GKE); catalog on the kept disk, first `pg_dump` | lake services, clinic-db and seed, Valkey, Feast registry, Kubernetes runner volumes and Secrets, session script (runbook step 13), the sample package upload and the Airflow image build | `silver-sample` executors (0.25 h) | 2.11, plus 0.27 for a first attempt stopped after the apply | about $1.0 | about $1.2 |
+| 3 | full set on GCS: `full-unpack` with the per-member CRC-32 check of the zip, then `full-bronze` → `full-silver` with counts and timings; `gcloud storage du` of the lake bucket above 100 GB; the zip deleted after the unpack check ([runbook step 14](gke-runbook.md#14-session-3-the-full-set-on-gcs)) | the unpack job (restartable: batches with a marker are skipped, so a Spot preemption costs a restart, not a rerun), `full-bronze` and `full-silver` (warehouse `lakegcs`), the lake-size step; tested locally on the sample zip | the unpack and every executor | about 2-2.3 | about $1.0, plus about $2.9 once for the object writes (581,007 Class A operations; up to $5.8 if FUSE writes each object twice [verify]) | about $5.1 |
+| 4 | stream on GKE: Kafka, the CDC stack (clinic-db, Connect, Apicurio, writer), Flink Operator 1.16.1, `FlinkDeployment` RUNNING, window records read from the output topic | Kafka StatefulSet and topic job, Connect, Apicurio, writer, `flink-operator.yaml` values, `FlinkDeployment`, checkpoints in MinIO | none: long-running pods stay on `core` | about 3 | about $1.2 | about $6.3 |
+| 5 (reserve) | `full-image-stats` → `full-gold` over the full set (not built yet), re-runs, missing screenshots, anything that failed | the two full-set jobs | the executors | up to 3 | up to $1.4 | about $7.7 |
+
+Not a session task: Jenkins does not deploy to GKE. The specification gives Jenkins the phase 2 tests and checks only (`phase2` job, Trivy stage). The synthetic top-up is not needed: the real full set is 114 GB. The `lake_maintenance` DAG (§4.6) is still to be built and tested locally; it needs no cluster.
+
+**Total:** about $7.7 for the sessions and the one-time writes. What is kept costs about $3.2 a month once the zip is deleted (runbook step 14), about $6 until the last session. That makes about $14, or about 14 % of the USD 100 budget. A cluster forgotten for a day costs about $10. That is the main risk, and only the teardown prevents it; the budget alert only reports it.
 
 ### 6.4 Image pull time
 
@@ -299,10 +307,10 @@ The job images are 2-4 GB. Image streaming (GKE's `gcfs_config`) lets a pod star
 
 ### 6.5 Teardown and the cost log
 
-`make -C dataplatform gke-down` does, in order:
+The teardown is the end of the session script ([gke-runbook.md](gke-runbook.md) step 13, steps 21-24); a `gke-down` make target is not built. In order:
 
-1. Dumps the catalog database to the landing bucket.
-2. Deletes the FlinkDeployment and the SparkApplications, uninstalls the Helm releases and deletes the namespaces. This removes the dynamically provisioned disks, which `terraform destroy` would not.
+1. Dumps the catalog database to the lake bucket's `backups/catalog/` prefix (§3.3).
+2. Deletes the FlinkDeployment and the SparkApplications, uninstalls the Helm releases and deletes the volume claims. This removes the dynamically provisioned disks, which `terraform destroy` would not. The catalog disk's PersistentVolume has the `Retain` policy, so the disk stays (sessions 1 and 2 checked that no `pvc-` disk is left).
 3. Waits until no disk with the cluster's label is left.
 4. `terraform destroy` of the `cluster` root.
 5. Runs the leftover check.
@@ -360,7 +368,7 @@ The steps before session 1 are in [gke-runbook.md](gke-runbook.md), with exact c
 | Spark Operator client 4.2.1 vs our Spark 4.1.4 | the driver fails to start or rejects a setting | the first check of session 1: `silver-sample` must reach COMPLETED with its output table. Fallback 1: spark-operator 2.5.2 with `spec.sparkVersion` pinned. Fallback 2: a plain Kubernetes Job running `spark-submit --master k8s://` from our own image (its Spark 4.1.4 client), recorded as a deviation |
 | Airflow chart 1.22.0 is older than Airflow 3.4.1 | a value or template does not fit 3.4 | checked on the laptop: lint and template pass with our values (§4.5); session-1 check of the pods and `airflow version`; fallback 1: own manifests from the rendered chart (Airflow stays 3.4.1); fallback 2: Airflow 3.2.2 (the chart's default) for the GKE run only, recorded as a deviation |
 | The trial ends | resources stop, evidence missing | trial end date in the cost log; the last session at least 7 days before it |
-| A forgotten cluster | about $10 a day | `gke-down` at the end of every session, the leftover check after every session (`make gke-leftover-check`), the console budget |
+| A forgotten cluster | about $10 a day | the teardown steps at the end of every session, the leftover check after every session (`make gke-leftover-check`), the console budget |
 | The snapshot is replaced at the source | a different file is copied | the manifest records Last-Modified, ETag and CRC64NVME before the transfer; STS fails on a size different from the list |
 | Laptop memory (5-6 GiB free) | local builds compete with other stacks | the laptop only runs gcloud, kubectl, Helm and Terraform during sessions; the GKE images are built by Cloud Build; local builds run with no stack up |
 | Slow upload from the laptop | pushing about 3 GB of layers takes hours | Cloud Build builds and pushes; the upload is the build contexts only (about 0.5 MB) |

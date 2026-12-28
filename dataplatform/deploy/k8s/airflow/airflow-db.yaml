@@ -1,0 +1,80 @@
+# Airflow's own metadata database (docs/gke-design.md §4.5): the pinned PostgreSQL 18.7 digest, as Compose's
+# airflow-db, with a 5 GiB volume made per session (the metadata does not outlive a session). Credentials: Secret
+# airflow-db (deploy/scripts/k8s_secrets.py).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: airflow-db
+  namespace: airflow
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: airflow-db
+  namespace: airflow
+spec:
+  selector:
+    app: airflow-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: airflow-db
+  namespace: airflow
+spec:
+  serviceName: airflow-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app: airflow-db
+  template:
+    metadata:
+      labels:
+        app: airflow-db
+    spec:
+      serviceAccountName: airflow-db
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+          args: ["-c", "shared_buffers=32MB", "-c", "max_connections=60"]
+          env:
+            - name: POSTGRES_DB
+              value: airflow
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef: {name: airflow-db, key: POSTGRES_USER}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: airflow-db, key: POSTGRES_PASSWORD}
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d airflow"]
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: standard-rwo
+        resources:
+          requests:
+            storage: 5Gi

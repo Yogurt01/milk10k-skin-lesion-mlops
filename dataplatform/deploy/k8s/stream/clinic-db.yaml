@@ -1,0 +1,95 @@
+# The SYNTHETIC clinic database (docs/batch-design.md §2): the pinned PostgreSQL 18.7 digest with the Compose flags
+# (logical replication on, for the CDC stack of a later session), a 5 GiB volume made per session, and the init scripts
+# of clinic-db/initdb (ConfigMap clinic-db-initdb: schema, read-only role, CDC role). It is seeded by the job
+# batch/clinic-seed.yaml. Credentials: Secret clinic-db.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: clinic-db
+  namespace: stream
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: clinic-db
+  namespace: stream
+spec:
+  selector:
+    app: clinic-db
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: clinic-db
+  namespace: stream
+spec:
+  serviceName: clinic-db
+  replicas: 1
+  selector:
+    matchLabels:
+      app: clinic-db
+  template:
+    metadata:
+      labels:
+        app: clinic-db
+    spec:
+      serviceAccountName: clinic-db
+      automountServiceAccountToken: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        fsGroup: 999
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: postgres
+          image: postgres@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+          args:
+            - -c
+            - shared_buffers=64MB
+            - -c
+            - max_connections=50
+            - -c
+            - wal_level=logical
+            - -c
+            - max_replication_slots=4
+            - -c
+            - max_wal_senders=4
+            - -c
+            - max_slot_wal_keep_size=1GB
+          env:
+            - name: POSTGRES_DB
+              value: clinic
+          envFrom:
+            - secretRef:
+                name: clinic-db # owner, reader and CDC accounts, as the Compose service gets them
+          ports:
+            - containerPort: 5432
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "pg_isready -U \"$POSTGRES_USER\" -d clinic"]
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/postgresql}
+            - {name: initdb, mountPath: /docker-entrypoint-initdb.d, readOnly: true}
+      volumes:
+        - name: initdb
+          configMap:
+            name: clinic-db-initdb
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        storageClassName: standard-rwo
+        resources:
+          requests:
+            storage: 5Gi

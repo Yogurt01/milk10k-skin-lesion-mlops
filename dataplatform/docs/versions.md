@@ -39,26 +39,27 @@ Trino needs no extra jar: Trino 484 bundles Iceberg **1.12.0** (`dep.iceberg.ver
 - **PostgreSQL 18.7, not 19.0:** 19.0 is also published (`postgres:19.0-alpine3.25@sha256:c11abae8b93955fd349fc6aa13cb13b950b8dd7a9317ed11d48f87446a2e641b`). The catalog holds a few rows; the mature 18.x line is the safer pick. Open for the owner to change.
 - **MinIO from Chainguard (D7):** only `latest` and `latest-dev` are free; every dated tag needs a subscription, so the digest of today's `latest` is pinned. The server image is not shell-less: it contains `bash`, coreutils and `mc`. The client image `minio-client:latest` has no shell (checked: `docker run --entrypoint /bin/sh` fails).
 
-## Chainguard free tier and digests (spec Q5, still partly unverified)
+## Chainguard free tier and digests (spec Q5)
 
 Read on 2026-12-16:
 
 - Pulling by digest is the documented way to pin a build: "A digest identifies one build and keeps identifying that same build even after the tag that pointed to it has moved on" (<https://www.chainguard.dev/docs/chainguard/containers/troubleshooting/container-version-troubleshooting.md>). A pinned digest "stops receiving patches" (same page).
-- **Not found:** any retention promise for old digests of free images. Free containers "are limited to the latest build of a given image" (container categories page, <https://www.chainguard.dev/docs/chainguard/containers/concepts/container-categories>, read through a summary, not verbatim). Risk: a pinned digest may stop being pullable; mitigation below.
+- **Free images and old digests (checked against Chainguard's documentation):** free images are public and can be pulled without authentication; they are limited to the latest builds, tagged `latest` and `latest-dev` (images categories page, <https://edu.chainguard.dev/chainguard/containers/about/images-categories/>). Pulling by digest works on every tier, and old digests are not deleted (Chainguard blog, "How I learned to stop worrying and love the latest tag", <https://www.chainguard.dev/unchained/how-i-learned-to-stop-worrying-and-love-the-latest-tag>). So the pinned digest stays pullable; it only stops receiving patches.
+- **Checked in practice:** the first GKE session pulled the pinned digest directly from `cgr.dev` on the cluster nodes, without a login and without a mirror ([gke-sessions.md](gke-sessions.md), session 1).
 - **Mirroring:** the Starter (self-serve) plan says "The self-serve plans' terms don't allow mirroring Chainguard images into a repository manager, such as JFrog Artifactory" (<https://www.chainguard.dev/docs/chainguard/containers/reference/starter.md>). Nothing found for anonymous free pulls copied to Google Artifact Registry. Working assumption for S5: pull from `cgr.dev` directly, do not mirror.
 - **Rate limits:** unauthenticated access is "subject to applicable rate limits and usage restrictions", no numbers given (<https://www.chainguard.dev/legal/terms-of-use>, section 5.1).
 - Mitigation: the digest is recorded here and in the Compose file; the image stays in the local Docker cache. If a pull by digest fails later, re-pin to the then-current `latest` digest, record the change here, and re-run the lake checks.
 
 ## Re-pin procedure for the Chainguard MinIO digest
 
-Old digests of free Chainguard images have no retention promise, so a pull by digest can fail one day (`manifest unknown`). Then re-pin:
+Old digests are not deleted (above), so a re-pin is for picking up patches, or for the case that a pull by digest fails anyway (`manifest unknown`). Then:
 
 1. Read the digest of today's `latest` (index digest, multi-arch):
    `docker buildx imagetools inspect cgr.dev/chainguard/minio:latest` → the line `Digest: sha256:...`.
 2. Read the version it contains: `docker run --rm cgr.dev/chainguard/minio@sha256:<new> --version`.
-3. Change the digest in **one place**: the `x-minio-image` anchor at the top of `dataplatform/compose/compose.yaml` (used by `minio` and `minio-init`). Update the MinIO row of the table above (version, digest, amd64 digest from step 1, date).
+3. Change the digest in the `x-minio-image` anchor at the top of `dataplatform/compose/compose.yaml` (used by `minio` and `minio-init`) and in the GKE manifests that use the same image: `deploy/k8s/lake/minio.yaml`, `deploy/k8s/lake/minio-init.yaml`, `deploy/k8s/batch/minio-check.yaml` and `deploy/k8s/batch/fuse-check.yaml` (`grep -rl chainguard/minio deploy/k8s` lists them). Update the MinIO row of the table above (version, digest, amd64 digest from step 1, date).
 4. Re-run the checks: `make -C dataplatform config PROFILE=lake`; `make -C dataplatform down PROFILE=lake && make -C dataplatform up PROFILE=lake` (MinIO healthy, `minio-init` exit 0, re-run idempotent); `docker inspect milk10k-data-minio-1 --format '{{.Config.Image}} {{.Config.User}}'` (new digest, `65532:65532`); `make -C dataplatform catalog-check` (both engines still read and write through MinIO); and, once bronze exists, the ingest re-run (0 uploads, 0 rows).
-5. Commit the two files with a one-line message (e.g. "Re-pin the MinIO image to the current digest").
+5. Commit the changed files with a one-line message (e.g. "Re-pin the MinIO image to the current digest").
 
 Same steps for the other images when a newer release is adopted (Trino, Spark, PostgreSQL); for Spark also rebuild with `make -C dataplatform spark-image`. The S5 GKE values must use the same digest as Compose.
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Callable
@@ -85,6 +86,16 @@ EXPECTED_SERVICES = {
     "autoscaling.googleapis.com",
     "containerfilesystem.googleapis.com",
     "dns.googleapis.com",
+    # dependents seen in the real project's audit log (no resource of theirs is billed when unused; the resource
+    # checks above still list Filestore instances): with cloudapis at project creation
+    "apptopology.googleapis.com",
+    "bigquerydatatransfer.googleapis.com",
+    "telemetry.googleapis.com",
+    # with compute
+    "backupdr.googleapis.com",
+    "servicenetworking.googleapis.com",
+    # with container
+    "file.googleapis.com",
 }
 
 API_OFF_MARKERS = ("SERVICE_DISABLED", "has not been used in project", "is disabled", "API has not been enabled")
@@ -100,9 +111,21 @@ class Finding:
     note: str = ""
 
 
+CALL_TIMEOUT_S = 120
+
+
 def run_gcloud(args: list[str]) -> tuple[int, str, str]:
-    """Run gcloud with JSON output; returns (exit code, stdout, stderr)."""
-    proc = subprocess.run(["gcloud", *args, "--format=json"], capture_output=True, text=True, check=False)
+    """Run gcloud with JSON output; returns (exit code, stdout, stderr).
+
+    Prompts are off and stdin is closed: for a disabled API gcloud would otherwise ask "enable and retry? (y/N)" and
+    wait for ever. A call that still hangs counts as a failed call (the check is then incomplete, exit 2).
+    """
+    env = os.environ | {"CLOUDSDK_CORE_DISABLE_PROMPTS": "1"}
+    try:
+        proc = subprocess.run(["gcloud", *args, "--format=json"], capture_output=True, text=True, check=False,
+                              stdin=subprocess.DEVNULL, env=env, timeout=CALL_TIMEOUT_S)  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return 124, "", f"no answer within {CALL_TIMEOUT_S} s"
     return proc.returncode, proc.stdout, proc.stderr
 
 
