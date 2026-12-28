@@ -5,7 +5,8 @@ catalog lakegcs). Listed, not counted: unpack-state/ (the unpack's progress mark
 reports/. The zip is in the landing bucket, which is not part of the lake. The bucket is printed as <lake bucket>;
 the project comes from GKE_PROJECT in dataplatform/.env and is never printed.
 
-Exit codes: 0 the counted total is at least 100 GB (10^9 bytes); 1 below; 2 gcloud failed on a counted prefix.
+Exit codes: 0 the counted total is at least 100 GB (10^9 bytes); 1 below; 2 gcloud failed on a counted prefix
+(an empty prefix is 0 bytes, not a failure).
 Usage (session shell, gcloud configuration of the block): python3 deploy/scripts/lake_size.py
 """
 
@@ -56,10 +57,13 @@ def main(du: Callable[[str], subprocess.CompletedProcess] = gcloud_du, bucket: s
     for prefix in (*COUNTED, *LISTED):
         result = du(f"gs://{bucket}/{prefix}")
         if result.returncode != 0:
+            if "matched no objects" in result.stderr:  # an empty prefix (gcloud exits 1): 0 bytes
+                sizes[prefix] = 0
+                continue
             if prefix in COUNTED:
                 print(f"gcloud storage du failed on <lake bucket>/{prefix}", file=sys.stderr)
                 return 2
-            sizes[prefix] = 0  # no object under it (gcloud exits 1 on an empty prefix)
+            sizes[prefix] = 0
             continue
         sizes[prefix] = parse_du(result.stdout)
     total = sum(sizes[p] for p in COUNTED)
