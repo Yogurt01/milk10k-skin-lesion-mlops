@@ -1,5 +1,7 @@
 # Feast on GKE before the first DAG run, as `make feast-apply`: create the push table if missing, then feast apply
 # against the SQL registry on catalog-db. Feast image, Secret feast-job-credentials (no clinic account, no folder).
+# push_table.py imports lake_session from the Spark jobs (feature_repo/jobs/_repo.py puts /opt/dataplatform/jobs on
+# its path); the Feast image f1b62b8 does not contain that folder, so the file comes from ConfigMap spark-helpers.
 # GKE_PROJECT is replaced when applied.
 apiVersion: batch/v1
 kind: Job
@@ -31,3 +33,9 @@ spec:
           resources:
             requests: {cpu: 500m, memory: 3Gi}
             limits: {memory: 3Gi}
+          volumeMounts:
+            - {name: spark-helpers, mountPath: /opt/dataplatform/jobs, readOnly: true}
+      volumes:
+        - name: spark-helpers
+          configMap:
+            name: spark-helpers

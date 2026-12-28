@@ -160,3 +160,29 @@ def test_every_manifest_is_in_a_kustomization_or_applied_on_its_own():
     assert all(path.exists() for path in listed)
     on_its_own = {p for p in MANIFESTS if p not in listed}
     assert all(p.parent.name in ("batch", "lake") or p.name == "namespaces.yaml" for p in on_its_own)
+
+
+def test_cluster_mode_spark_apps_repeat_the_image_spark_defaults():
+    """The driver of a SparkApplication does not read the image's spark-defaults.conf (cluster mode)."""
+    conf = {}
+    for line in (ROOT / "spark" / "conf" / "spark-defaults.conf").read_text().splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            key, value = line.split(None, 1)
+            conf[key] = value.strip()
+    expected = {k: v for k, v in conf.items() if k not in ("spark.master", "spark.driver.memory")}
+    app = yaml.safe_load((K8S / "batch" / "silver-sample.yaml").read_text())
+    assert {k: str(v) for k, v in app["spec"]["sparkConf"].items()} == expected
+
+
+def test_airflow_passwords_file_is_on_a_writable_volume():
+    """The simple auth manager opens its passwords file in append mode; a Secret mount is always read-only."""
+    values = yaml.safe_load((ROOT / "deploy" / "helm" / "airflow-values.yaml").read_text())
+    path = values["config"]["core"]["simple_auth_manager_passwords_file"]
+    api = values["apiServer"]
+    volumes = {v["name"]: v for v in api["extraVolumes"]}
+    mount = next(m for m in api["extraVolumeMounts"] if path.startswith(m["mountPath"] + "/"))
+    assert "emptyDir" in volumes[mount["name"]] and not mount.get("readOnly")
+    init = {c["name"]: c for c in api["extraInitContainers"]}["copy-admin-password"]
+    sources = {m["name"] for m in init["volumeMounts"]}
+    assert mount["name"] in sources
+    assert any(volumes[name].get("secret", {}).get("secretName") == "airflow-admin" for name in sources)

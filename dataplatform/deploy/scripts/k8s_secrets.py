@@ -74,6 +74,8 @@ CONFIGMAPS: dict[tuple[str, str], list[Path]] = {
     ("stream", "clinic-db-initdb"): sorted((ROOT / "clinic-db" / "initdb").iterdir()),
     ("batch", "clinic-seed"): [ROOT / "clinic" / "seed.py"],
     ("batch", "lake-checks"): [ROOT / "deploy" / "k8s" / "batch" / "checks" / "table_counts.py"],
+    # push_table.py imports the Spark jobs' lake_session, which the Feast image f1b62b8 lacks (feast-apply.yaml)
+    ("batch", "spark-helpers"): [ROOT / "spark" / "jobs" / "lake_session.py"],
 }
 AIRFLOW_DB_HOST = "airflow-db.airflow.svc.cluster.local:5432"
 

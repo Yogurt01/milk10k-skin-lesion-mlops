@@ -25,15 +25,28 @@ config:
     # One admin user as locally; its password file comes from Secret airflow-admin (AIRFLOW_ADMIN_PASSWORD in .env).
     simple_auth_manager_users: admin:admin
     simple_auth_manager_passwords_file: /opt/airflow/auth/passwords.json
+# The simple auth manager opens its passwords file in append mode, which a Secret mount (always read-only) refuses,
+# so an init container copies the Secret into a writable emptyDir that the API server mounts.
 apiServer:
+  extraInitContainers:
+    - name: copy-admin-password
+      image: '{{ .Values.defaultAirflowRepository }}:{{ .Values.defaultAirflowTag }}'
+      command: ["sh", "-c", "cp /opt/airflow/auth-secret/passwords.json /opt/airflow/auth/passwords.json"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities: {drop: [ALL]}
+      volumeMounts:
+        - {name: auth-secret, mountPath: /opt/airflow/auth-secret, readOnly: true}
+        - {name: auth, mountPath: /opt/airflow/auth}
   extraVolumes:
-    - name: auth
+    - name: auth-secret
       secret:
         secretName: airflow-admin
+    - name: auth
+      emptyDir: {sizeLimit: 1Mi}
   extraVolumeMounts:
     - name: auth
       mountPath: /opt/airflow/auth
-      readOnly: true
 # The DAGs are baked into the image.
 dags:
   persistence:
