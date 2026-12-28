@@ -29,8 +29,8 @@ from dp_common.runner import FEAST_SECRET_ENV, K8S_SECRETS, SECRET_ENV  # noqa: 
 REGISTRY = "us-central1-docker.pkg.dev/{project}/milk10k-data"
 # The job images of the session: the tags pushed by Cloud Build (docs/gke-sessions.md). The manifests use the same.
 IMAGES = {
-    "DP_JOB_IMAGE": "spark:4.1.4-iceberg1.12.0-py3.12-f1b62b8",
-    "DP_FEAST_IMAGE": "feast:0.69.0-py3.12-f1b62b8",
+    "DP_JOB_IMAGE": "spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb",
+    "DP_FEAST_IMAGE": "feast:0.69.0-py3.12-38f5fcb",
 }
 
 # (namespace, Secret) -> {key in the Secret: variable in .env}
@@ -74,8 +74,6 @@ CONFIGMAPS: dict[tuple[str, str], list[Path]] = {
     ("stream", "clinic-db-initdb"): sorted((ROOT / "clinic-db" / "initdb").iterdir()),
     ("batch", "clinic-seed"): [ROOT / "clinic" / "seed.py"],
     ("batch", "lake-checks"): [ROOT / "deploy" / "k8s" / "batch" / "checks" / "table_counts.py"],
-    # push_table.py imports the Spark jobs' lake_session, which the Feast image f1b62b8 lacks (feast-apply.yaml)
-    ("batch", "spark-helpers"): [ROOT / "spark" / "jobs" / "lake_session.py"],
 }
 AIRFLOW_DB_HOST = "airflow-db.airflow.svc.cluster.local:5432"
 

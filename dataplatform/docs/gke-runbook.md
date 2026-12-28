@@ -302,7 +302,7 @@ All commands run from `dataplatform/` with the session shell set up: `CLOUDSDK_A
 | 1 | plan and apply the cluster | `terraform plan -out=session.plan`, then `terraform apply session.plan` in `deploy/terraform/cluster` | apply 6 min 26 s and 6 min 34 s *measured* | plan: 4 to add, 0 to change or destroy; apply: 4 added |
 | 2 | credentials | `gcloud container clusters get-credentials milk10k-data --zone us-central1-a` | 1 min | `kubectl get nodes`: 2 `core` Ready |
 | 3 | dry run on the server | `python3 $R deploy/k8s/namespaces.yaml deploy/k8s/lake deploy/k8s/stream \| kubectl apply --dry-run=server -f -` (after `kubectl apply -f deploy/k8s/namespaces.yaml`) | 1 min | no error |
-| 4 | Secrets and ConfigMaps | `python3 deploy/scripts/k8s_secrets.py` | 1 min | 14 Secrets, 7 ConfigMaps (names only) |
+| 4 | Secrets and ConfigMaps | `python3 deploy/scripts/k8s_secrets.py` | 1 min | 14 Secrets, 7 ConfigMaps (names only); 6 from session 3 on, without `spark-helpers` |
 | 5 | lake services | `python3 $R deploy/k8s/lake \| kubectl apply -f -`; `kubectl rollout status` for `statefulset/minio`, `deployment/catalog-db`, `deployment/valkey` in `lake` | 1 min *measured* | all Ready; `kubectl get pv dp-catalog`: Bound |
 | 6 | MinIO buckets and user | `kubectl apply -f deploy/k8s/lake/minio-init.yaml`; `kubectl wait --for=condition=complete job/minio-init -n lake` | 1 min *measured* | log ends `buckets raw lakehouse ready` |
 | 7 | clinic-db | `kubectl apply -k deploy/k8s/stream`; `kubectl rollout status statefulset/clinic-db -n stream` | 1 min *measured* | Ready |
@@ -335,7 +335,7 @@ Steps 13 and 17 failed once, step 15 twice with different errors; each passed af
 | Step | Error | Fix |
 |---:|---|---|
 | 13 | `REQUIRES_SINGLE_PART_NAMESPACE`: in cluster mode the driver reads the properties the operator's `spark-submit` hands it, not the image's `spark-defaults.conf`, so the `lake` catalog was missing | `silver-sample.yaml` repeats the lake settings in `sparkConf`; a test keeps them equal to `spark/conf/spark-defaults.conf` |
-| 15 | `ModuleNotFoundError: lake_session`: `push_table.py` imports the Spark jobs' session helper, which the Feast image does not contain | the file is mounted from ConfigMap `spark-helpers` at `/opt/dataplatform/jobs` |
+| 15 | `ModuleNotFoundError: lake_session`: `push_table.py` imports the Spark jobs' session helper, which the Feast image does not contain | the file is mounted from ConfigMap `spark-helpers` at `/opt/dataplatform/jobs`; since session 3 the Feast image carries it (`38f5fcb`), with a test that imports every job inside the image, and the ConfigMap is gone |
 | 15 | `TABLE_OR_VIEW_NOT_FOUND lake.gold.image_features`: `feast apply` reads every data source, and gold did not exist yet | new job `gold-sample.yaml` (`image_stats`, then `gold`) runs first |
 | 17 | API server restarted until the install timed out: `PermissionError` on `passwords.json`, which the simple auth manager opens in append mode, and a Secret mount is always read-only | an init container copies the Secret into a writable `emptyDir`; the failed release was upgraded in place (`helm upgrade`, same flags) |
 
@@ -345,7 +345,7 @@ Goal: the snapshot unpacked into the lake bucket with every member checked, `ful
 
 ### Before the session (no cluster)
 
-1. **Images.** The Spark image carries the unpack job, `bronze_full.py`, `catalog_session.py` and the `--full` silver; the Feast image carries `lake_session.py` again. Both are built with Cloud Build at one commit (step 9), and the manifests pin those tags (`deploy/scripts/k8s_secrets.py` `IMAGES`, the `deploy/k8s/batch/*.yaml` images).
+1. **Images.** The Spark image carries the unpack job, `bronze_full.py`, `catalog_session.py` and the `--full` silver; the Feast image carries `lake_session.py` again. Both were built with Cloud Build at one commit (step 9): `spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb` in 1 min 29 s, `feast:0.69.0-py3.12-38f5fcb` in 2 min 16 s. The manifests pin those tags (`deploy/scripts/k8s_secrets.py` `IMAGES`, the `deploy/k8s/batch/*.yaml` images). ConfigMap `spark-helpers` is gone, so step 4 makes 6 ConfigMaps.
 2. **Offline checks pass:** `make -C dataplatform test`, `make -C dataplatform test-image`, `make -C dataplatform gke-helm-check`.
 3. **What was tested locally** (same code, local paths):
    - The unpack on the 2.77 GB sample zip (10,017 members): stopped by SIGKILL after 4 batches, restarted, finished; the check matched the central directory, and all 10,015 sha256 values equal `manifest.csv`.
