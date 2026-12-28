@@ -290,8 +290,11 @@ def unpack(zip_path: Path, out: Path, state: Path, members: list[Member], plan: 
     return 1 if failed_batches else 0
 
 
-def check(out: Path, state: Path, members: list[Member], plan: dict, directories: int) -> int:
-    """Markers against the central directory, and the image objects on disk (or in the bucket, through FUSE)."""
+def check(out: Path, state: Path, members: list[Member], plan: dict, directories: int, workers: int = 16) -> int:
+    """Markers against the central directory, and the image objects on disk (or in the bucket, through FUSE).
+
+    The listing gives the names; the sizes need one stat per object, which through FUSE is one request each, so
+    they are read by a pool of threads (session 3: one thread took over 25 min for the 581,002 objects)."""
     rows, missing = [], []
     for number in range(plan["batches"]):
         path = state / "members" / batch_name(number)
@@ -309,12 +312,14 @@ def check(out: Path, state: Path, members: list[Member], plan: dict, directories
         or r["crc32"] != f"{by_key[r['key']].crc32:08x}"
     ]
     images = [m for m in members if m.kind == "image"]
-    image_objects, image_object_bytes = 0, 0
     with os.scandir(out / "images") as entries:
-        for entry in entries:
-            if entry.is_file():
-                image_objects += 1
-                image_object_bytes += entry.stat().st_size
+        names = [entry.name for entry in entries if entry.is_file()]
+    expected = {PurePosixPath(m.key).name for m in images}
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        sizes = list(pool.map(lambda name: os.stat(out / "images" / name).st_size, names, chunksize=256))
+    image_objects, image_object_bytes = len(names), sum(sizes)
+    unexpected = sorted(set(names) - expected)
+    absent = sorted(expected - set(names))
     by_type: dict[str, list[int]] = {}
     for m in members:
         counts = by_type.setdefault(m.content_type, [0, 0])
@@ -338,7 +343,12 @@ def check(out: Path, state: Path, members: list[Member], plan: dict, directories
             "bytes_checked": sum(r["bytes"] for r in rows),
             "mismatched_with_index": mismatched[:20],
         },
-        "image_objects": {"count": image_objects, "bytes": image_object_bytes},
+        "image_objects": {
+            "count": image_objects,
+            "bytes": image_object_bytes,
+            "not_in_the_index": unexpected[:20],
+            "missing": absent[:20],
+        },
     }
     passed = (
         not missing
@@ -347,6 +357,8 @@ def check(out: Path, state: Path, members: list[Member], plan: dict, directories
         and len(rows) == len(members)
         and summary["markers"]["bytes_checked"] == plan["member_bytes"]
         and image_objects == len(images)
+        and not unexpected
+        and not absent
         and image_object_bytes == summary["central_directory"]["image_bytes"]
     )
     summary["check"] = "passed" if passed else "FAILED"
@@ -382,7 +394,7 @@ def main(argv: list[str] | None = None) -> int:
         code = unpack(args.zip_path, args.out, args.state, members, plan, args.workers)
         if code:
             return code
-    return check(args.out, args.state, members, plan, directories)
+    return check(args.out, args.state, members, plan, directories, args.workers)
 
 
 if __name__ == "__main__":

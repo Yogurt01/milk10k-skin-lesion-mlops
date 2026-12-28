@@ -80,7 +80,7 @@ def test_every_member_is_written_checked_and_listed(tmp_path):
     result = summary(tmp_path)
     assert result["check"] == "passed"
     assert result["central_directory"]["members"] == 13 and result["central_directory"]["directories_left_out"] == 1
-    assert result["image_objects"] == {"count": 12, "bytes": 12 * 3000}
+    assert result["image_objects"] == {"count": 12, "bytes": 12 * 3000, "not_in_the_index": [], "missing": []}
     rows = [
         json.loads(line)
         for p in sorted((tmp_path / "state" / "members").glob("*.jsonl"))
@@ -197,3 +197,11 @@ def test_members_larger_than_one_read_come_out_whole(tmp_path, monkeypatch):
     for path in (tmp_path / "raw", tmp_path / "state"):
         subprocess.run(["rm", "-rf", str(path)], check=True)
     assert run(tmp_path) == 1
+
+
+def test_check_names_an_object_that_is_not_in_the_index(tmp_path):
+    make_zip(tmp_path / "a.zip")
+    assert run(tmp_path) == 0
+    (tmp_path / "raw" / "images" / "stray.jpg").write_bytes(b"x")
+    assert run(tmp_path, "--check") == 1
+    assert summary(tmp_path)["image_objects"]["not_in_the_index"] == ["stray.jpg"]
