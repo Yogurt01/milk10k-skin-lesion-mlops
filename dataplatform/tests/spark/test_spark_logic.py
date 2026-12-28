@@ -134,6 +134,43 @@ def test_silver_stops_on_a_diagnosis_missing_from_the_map(spark):
         silver.build_images(spark, mapping)
 
 
+def test_silver_full_counts_unmapped_diagnoses_and_drops_the_extra_metadata_columns(spark):
+    """--full (the archive snapshot): an unmapped diagnosis keeps NULL classes; the snapshot-only metadata columns
+    (fitzpatrick_skin_type clashes with the clinic column) do not reach silver."""
+    import silver
+
+    bronze_tables(spark, [("ISIC_0000001", "IL_1", "aa", "Something new"), ("ISIC_0000002", "IL_2", "bb", "Nevus")])
+    spark.sql("ALTER TABLE lake.bronze.isic_metadata ADD COLUMNS (fitzpatrick_skin_type string, rcm_case_id string)")
+    mapping = silver.diagnosis_map_frame(spark, ROOT / "reference" / "diagnosis_map.csv")
+    kept, _, stats = silver.build_images(spark, mapping, full=True)
+    assert stats["unmapped_diagnosis_rows"] == 1
+    assert {r.isic_id: r.diagnosis_ham7 for r in kept.collect()} == {"ISIC_0000001": None, "ISIC_0000002": "nv"}
+    assert not {"fitzpatrick_skin_type", "rcm_case_id"} & set(kept.columns)
+
+
+def test_silver_full_ddl_only_relaxes_the_diagnosis_columns():
+    import silver
+
+    default, full = silver.build_ddl(), silver.build_ddl(full=True)
+    assert default == silver.DDL
+    for table in (silver.IMAGES, silver.JOINED):
+        assert "    diagnosis_ham7 STRING NOT NULL" in default[table]
+        assert "    diagnosis_ham7 STRING NOT NULL" not in full[table]
+        assert full[table].replace(" NOT NULL", "") == default[table].replace(" NOT NULL", "")
+        assert "    isic_id STRING NOT NULL" in full[table]
+
+
+def test_bronze_full_refuses_unknown_or_missing_snapshot_columns(spark):
+    import bronze_full
+
+    columns = ", ".join(f"{name} string" for name in bronze_full.METADATA_TYPES)
+    bronze_full.check_metadata_columns(spark.createDataFrame([], columns))
+    with pytest.raises(SystemExit, match=r"unknown columns \['new_field'\], missing columns \[\]"):
+        bronze_full.check_metadata_columns(spark.createDataFrame([], columns + ", new_field string"))
+    with pytest.raises(SystemExit, match=r"missing columns \['sex'\]"):
+        bronze_full.check_metadata_columns(spark.createDataFrame([], columns.replace("sex string, ", "")))
+
+
 def test_spark_site_general_matches_the_pure_rule(spark):
     import batch_rules
     import silver

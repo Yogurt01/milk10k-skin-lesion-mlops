@@ -1,2 +1,3 @@
 dataset_id,source_dataset,release_timestamp,source
 isic2018_task3_train,ISIC 2018 Task 3 Training,2018-08-14T00:00:00Z,"Publication date of the HAM10000 data descriptor (the same 10,015 images), Crossref record of doi 10.1038/sdata.2018.161: https://api.crossref.org/works/10.1038/sdata.2018.161 (published-online 2018-08-14; day precision, midnight UTC by convention)"
+isic_archive_snapshot,ISIC Archive snapshot,2026-12-10T03:59:16Z,"S3 Last-Modified of snapshots/ISIC_images.zip in the public isic-archive bucket (HEAD before the transfer, recorded in the transfer manifest; second precision, UTC)"

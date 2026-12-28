@@ -14,20 +14,27 @@ write records its source tables and snapshot ids as Iceberg snapshot summary pro
 anything is written; a mismatch stops the job (exit 1).
 
 Usage (job image): spark-submit silver.py [--reference /opt/dataplatform/reference] [--reports /reports]
+
+Full set (docs/gke-design.md §3.2): spark-submit silver.py --bronze-namespace lakegcs.bronze --silver-namespace
+lakegcs.silver --full. The same code with the full parameter set: diagnosis_1 and the mapped classes may be NULL
+(20,057 snapshot images have no diagnosis_1, 488,443 no diagnosis_3), and an image whose diagnoses have no row in
+the map keeps NULL classes and is counted (unmapped_diagnosis_rows) instead of stopping the job.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
 from batch_rules import SEXES, load_diagnosis_map, reconcile
+from catalog_session import catalog_session
 from lake_merge import conform, current_snapshot, lineage, record_hash, upsert
-from lake_session import lake_session, required_env
+from lake_session import required_env
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
@@ -51,8 +58,11 @@ CONVENTION = """
 LICENCE = "Licence of ISIC-derived columns: CC-BY-NC (non-commercial, attribution in the attribution column)."
 SYNTHETIC = "Clinic columns are SYNTHETIC (clinic-db seed), not real patient data and without medical signal."
 
-DDL = {
-    IMAGES: f"""
+
+def build_ddl(full: bool = False) -> dict[str, str]:
+    """CREATE TABLE statements for the current table names; full: the diagnosis columns become nullable."""
+    ddl = {
+        IMAGES: f"""
 CREATE TABLE IF NOT EXISTS {IMAGES} (
     isic_id STRING NOT NULL COMMENT 'entity key: image',
     lesion_id STRING COMMENT 'entity key: lesion',
@@ -91,7 +101,7 @@ CREATE TABLE IF NOT EXISTS {IMAGES} (
 ) USING iceberg PARTITIONED BY (dataset_id)
 COMMENT 'Silver: one row per unique ISIC image, cleaned and deduplicated by sha256. {LICENCE}'
 {PROPS}""",
-    DUPLICATES: f"""
+        DUPLICATES: f"""
 CREATE TABLE IF NOT EXISTS {DUPLICATES} (
     isic_id STRING NOT NULL COMMENT 'entity key: the dropped image',
     lesion_id STRING,
@@ -106,7 +116,7 @@ CREATE TABLE IF NOT EXISTS {DUPLICATES} (
 ) USING iceberg
 COMMENT 'Silver: images dropped by the dedup (same content as a kept image). {LICENCE}'
 {PROPS}""",
-    CLINIC: f"""
+        CLINIC: f"""
 CREATE TABLE IF NOT EXISTS {CLINIC} (
     observation_id BIGINT NOT NULL COMMENT 'clinic-db key',
     isic_id STRING NOT NULL COMMENT 'entity key: image (real ISIC id)',
@@ -130,7 +140,7 @@ CREATE TABLE IF NOT EXISTS {CLINIC} (
 ) USING iceberg PARTITIONED BY (years(observed_at))
 COMMENT 'Silver: clinic-db observations with visit, lesion and patient (JDBC). {SYNTHETIC}'
 {PROPS}""",
-    JOINED: f"""
+        JOINED: f"""
 CREATE TABLE IF NOT EXISTS {JOINED} (
     isic_id STRING NOT NULL COMMENT 'entity key: image',
     lesion_id STRING COMMENT 'entity key: lesion',
@@ -164,7 +174,28 @@ CREATE TABLE IF NOT EXISTS {JOINED} (
 ) USING iceberg PARTITIONED BY (dataset_id)
 COMMENT 'Silver: every unique image LEFT JOIN its clinic observation. {LICENCE} {SYNTHETIC}'
 {PROPS}""",
-}
+    }
+    if full:
+        for table in (IMAGES, JOINED):
+            for column in ("diagnosis_1", "diagnosis_ham7", "diagnosis_milk11", "diagnosis_map_version"):
+                ddl[table] = re.sub(rf"(\n    {column} [A-Z]+) NOT NULL", r"\1", ddl[table])
+    return ddl
+
+
+DDL = build_ddl()
+
+
+def configure(silver_namespace: str, bronze_namespace: str, full: bool) -> None:
+    """Point the job at other namespaces (the full-set warehouse, or a test namespace)."""
+    global NAMESPACE, IMAGES, DUPLICATES, CLINIC, JOINED, BRONZE_METADATA, BRONZE_IMAGES, DDL
+    for name in (silver_namespace, bronze_namespace):
+        if not re.fullmatch(r"(lake|lakegcs)\.[a-z][a-z0-9_]*", name):
+            raise SystemExit(f"namespace must look like lake.<name> or lakegcs.<name>, got {name!r}")
+    NAMESPACE = silver_namespace
+    IMAGES, DUPLICATES = f"{NAMESPACE}.isic_images", f"{NAMESPACE}.isic_image_duplicates"
+    CLINIC, JOINED = f"{NAMESPACE}.clinic_observations", f"{NAMESPACE}.image_clinical"
+    BRONZE_METADATA, BRONZE_IMAGES = f"{bronze_namespace}.isic_metadata", f"{bronze_namespace}.isic_image_objects"
+    DDL = build_ddl(full)
 
 
 def with_lineage(frame: DataFrame, run_id: str, run_at: datetime) -> DataFrame:
@@ -194,7 +225,9 @@ def diagnosis_map_frame(spark: SparkSession, path: Path) -> DataFrame:
     )
 
 
-def build_images(spark: SparkSession, diagnosis_map: DataFrame) -> tuple[DataFrame, DataFrame, dict]:
+def build_images(
+    spark: SparkSession, diagnosis_map: DataFrame, full: bool = False
+) -> tuple[DataFrame, DataFrame, dict]:
     """Bronze -> cleaned images, split into kept and dropped (same sha256). Returns frames and dedup stats."""
     meta = spark.table(BRONZE_METADATA)
     objects = spark.table(BRONZE_IMAGES)
@@ -217,6 +250,10 @@ def build_images(spark: SparkSession, diagnosis_map: DataFrame) -> tuple[DataFra
     )
     m = meta.drop("patient_id", "ingested_at", "ingest_run_id", "record_hash", "source_file", "source_file_sha256")
     m = m.drop("source_package_sha256")
+    # only the columns silver keeps: the full set's metadata has 17 more, and its fitzpatrick_skin_type would clash
+    # with the clinic column of that name (no-op on the sample, whose metadata columns are all in the table)
+    kept_columns = set(re.findall(r"^    ([a-z_0-9]+) [A-Z]", DDL[IMAGES], flags=re.MULTILINE))
+    m = m.select([c for c in m.columns if c in kept_columns])
     joined = m.join(o, on=KEYS, how="inner")
     stats["metadata_image_join_rows"] = joined.count()
     stats["lesion_id_disagreements_bronze"] = joined.filter(
@@ -243,7 +280,8 @@ def build_images(spark: SparkSession, diagnosis_map: DataFrame) -> tuple[DataFra
         how="left",
     ).drop("m_d1", "m_d2", "m_d3")
     unmapped = mapped.filter(F.col("diagnosis_ham7").isNull())
-    if unmapped.count():
+    stats["unmapped_diagnosis_rows"] = unmapped.count()
+    if stats["unmapped_diagnosis_rows"] and not full:
         combos = [tuple(r) for r in unmapped.select("diagnosis_1", "diagnosis_2", "diagnosis_3").distinct().collect()]
         raise SystemExit(f"diagnosis_map.csv has no row for {combos}")
     mapped = mapped.withColumn(
@@ -434,17 +472,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--reference", type=Path, default=Path("/opt/dataplatform/reference"))
     parser.add_argument("--reports", type=Path, default=Path("/reports"))
+    parser.add_argument("--silver-namespace", default=NAMESPACE)
+    parser.add_argument("--bronze-namespace", default=BRONZE_IMAGES.rsplit(".", 1)[0])
+    parser.add_argument("--full", action="store_true", help="the full set's parameters (nullable diagnoses)")
     args = parser.parse_args()
+    configure(args.silver_namespace, args.bronze_namespace, args.full)
 
     run_id = str(uuid.uuid4())
     run_at = datetime.now(UTC).replace(microsecond=0)
-    spark = lake_session("silver")
+    spark = catalog_session("silver", [NAMESPACE, BRONZE_IMAGES])
     try:
         spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {NAMESPACE}")
         for ddl in DDL.values():
             spark.sql(ddl)
 
-        images, dropped, dedup = build_images(spark, diagnosis_map_frame(spark, args.reference / "diagnosis_map.csv"))
+        diagnosis_map = diagnosis_map_frame(spark, args.reference / "diagnosis_map.csv")
+        images, dropped, dedup = build_images(spark, diagnosis_map, args.full)
         clinic, clinic_stats, clinic_source = build_clinic(spark)
         bronze_ids = spark.table(BRONZE_IMAGES).select("isic_id")
         joined, join_stats = build_joined(images, dropped, clinic, bronze_ids)
@@ -464,7 +507,9 @@ def main() -> int:
             return 1
 
         bronze_lineage = lineage(spark, [BRONZE_METADATA, BRONZE_IMAGES])
-        diagnosis_map = f"reference/diagnosis_map.csv v{images.select('diagnosis_map_version').first()[0]}"
+        diagnosis_map = (
+            f"reference/diagnosis_map.csv v{load_diagnosis_map(args.reference / 'diagnosis_map.csv')[0].map_version}"
+        )
 
         def props(source: str) -> dict[str, str]:
             return {"job": "silver", "ingest-run-id": run_id, "source-tables": source}
@@ -494,8 +539,10 @@ def main() -> int:
                     "dup_sha256_groups",
                     "dup_sha256_rows_dropped",
                     "silver_images",
+                    "unmapped_diagnosis_rows",
                 )
             },
+            "full": args.full,
             "reconciliation": counts,
             "tables": results,
             "current_snapshots": {t: current_snapshot(spark, t) for t in DDL},

@@ -648,6 +648,10 @@ cloud-build: cloud-build-check ## Build and push IMAGES (spark flink feast airfl
 			--gcs-source-staging-dir=gs://$(CLOUD_PROJECT)-dp-landing/cloud-build-source . || exit 1; \
 	done
 
+.PHONY: gke-lake-size
+gke-lake-size: ## Full-set lake size: gcloud storage du of raw/ and warehouse/ in the lake bucket (bytes, GB, GiB)
+	python3 deploy/scripts/lake_size.py
+
 .PHONY: gke-leftover-check
 gke-leftover-check: ## List every billable resource type in the gcloud project; exit 1 on anything but the kept resources
 	python3 deploy/scripts/leftover_check.py --region $(CLOUD_REGION)

@@ -124,6 +124,7 @@ def test_render_fills_in_the_project_only_into_a_pipe(monkeypatch, capsys, tmp_p
 
 
 MANIFESTS = sorted(p for p in K8S.rglob("*.yaml") if p.name != "kustomization.yaml")
+SPOT_TOLERATION = {"key": "batch", "operator": "Equal", "value": "spot", "effect": "NoSchedule"}
 REGISTRY = "us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/"
 
 
@@ -144,7 +145,12 @@ def test_manifests_pin_images_and_follow_the_pod_rules(path):
             assert doc["spec"]["driver"]["nodeSelector"] == {"pool": "core"}
             assert doc["spec"]["executor"]["nodeSelector"] == {"pool": "batch"}
         for pod_annotations, pod in _pod_templates(doc):
-            assert pod.get("nodeSelector") == {"pool": "core"}, path.name
+            if pod.get("nodeSelector") == {"pool": "batch"}:  # Spot: tolerate the taint, survive a preemption
+                assert SPOT_TOLERATION in pod.get("tolerations", []), path.name
+                rules = doc["spec"].get("podFailurePolicy", {}).get("rules", [])
+                assert {"action": "Ignore", "onPodConditions": [{"type": "DisruptionTarget"}]} in rules, path.name
+            else:
+                assert pod.get("nodeSelector") == {"pool": "core"}, path.name
             assert pod.get("automountServiceAccountToken") is False, path.name
             if pod_annotations.get("gke-gcsfuse/volumes") == "true":
                 assert pod["serviceAccountName"] == "lake-jobs"
@@ -162,16 +168,48 @@ def test_every_manifest_is_in_a_kustomization_or_applied_on_its_own():
     assert all(p.parent.name in ("batch", "lake") or p.name == "namespaces.yaml" for p in on_its_own)
 
 
-def test_cluster_mode_spark_apps_repeat_the_image_spark_defaults():
-    """The driver of a SparkApplication does not read the image's spark-defaults.conf (cluster mode)."""
+def _spark_defaults() -> dict[str, str]:
     conf = {}
     for line in (ROOT / "spark" / "conf" / "spark-defaults.conf").read_text().splitlines():
         if line.strip() and not line.lstrip().startswith("#"):
             key, value = line.split(None, 1)
             conf[key] = value.strip()
-    expected = {k: v for k, v in conf.items() if k not in ("spark.master", "spark.driver.memory")}
-    app = yaml.safe_load((K8S / "batch" / "silver-sample.yaml").read_text())
-    assert {k: str(v) for k, v in app["spec"]["sparkConf"].items()} == expected
+    return {k: v for k, v in conf.items() if k not in ("spark.master", "spark.driver.memory")}
+
+
+SPARK_APPS = sorted(  # the SparkApplications of our jobs (spark-version-check runs Spark's own example)
+    p for p in (K8S / "batch").glob("*.yaml") if "mainApplicationFile: local:///opt/dataplatform/jobs/" in p.read_text()
+)
+
+
+@pytest.mark.parametrize("path", SPARK_APPS, ids=lambda p: p.name)
+def test_cluster_mode_spark_apps_repeat_the_image_spark_defaults(path):
+    """The driver of a SparkApplication does not read the image's spark-defaults.conf (cluster mode). The sample
+    apps repeat it; the full-set apps use catalog lakegcs instead: the same JDBC catalog, the warehouse on GCS."""
+    conf = {k: str(v) for k, v in yaml.safe_load(path.read_text())["spec"]["sparkConf"].items()}
+    lake = _spark_defaults()
+    if lake["spark.sql.defaultCatalog"] == conf["spark.sql.defaultCatalog"]:
+        assert conf == lake
+        return
+    expected = {k: v for k, v in lake.items() if not k.startswith("spark.sql.catalog.lake")}
+    expected["spark.sql.defaultCatalog"] = "lakegcs"
+    for key in ("", ".type", ".uri", ".jdbc.schema-version"):
+        expected[f"spark.sql.catalog.lakegcs{key}"] = lake[f"spark.sql.catalog.lake{key}"]
+    expected["spark.sql.catalog.lakegcs.warehouse"] = "gs://GKE_PROJECT-dp-lake/warehouse"
+    expected["spark.sql.catalog.lakegcs.io-impl"] = "org.apache.iceberg.gcp.gcs.GCSFileIO"
+    assert {k: v for k, v in conf.items() if not k.startswith(("spark.hadoop.fs.", "spark.sql.shuffle"))} == expected
+    assert conf["spark.hadoop.fs.gs.auth.type"] == "APPLICATION_DEFAULT"
+    spec = yaml.safe_load(path.read_text())["spec"]
+    assert spec["driver"]["serviceAccount"] == spec["executor"]["serviceAccount"] == "lake-jobs"
+
+
+def test_full_set_executors_fit_one_spot_node():
+    """node_plan full: one e2-standard-4 Spot node, about 3.92 vCPU and 13 GiB allocatable."""
+    for name in ("full-bronze.yaml", "full-silver.yaml"):
+        executor = yaml.safe_load((K8S / "batch" / name).read_text())["spec"]["executor"]
+        gib = lambda v: float(v[:-1]) / (1024 if v.endswith("m") else 1)  # noqa: E731
+        assert executor["instances"] * executor["cores"] <= 3
+        assert executor["instances"] * (gib(executor["memory"]) + gib(executor["memoryOverhead"])) <= 12
 
 
 def test_airflow_passwords_file_is_on_a_writable_volume():
