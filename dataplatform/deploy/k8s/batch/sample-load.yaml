@@ -21,7 +21,7 @@ spec:
         pool: core
       containers:
         - name: load
-          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-c1deaa1
           command: ["sh", "-c"]
           args:
             - >-
