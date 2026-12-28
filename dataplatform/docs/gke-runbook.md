@@ -368,7 +368,7 @@ The session shell is the one of step 13; `R=deploy/scripts/k8s_render.py`.
 | 1-11 | cluster and services | steps 1-11 of session 2, in that order (cluster, credentials, dry run, Secrets and ConfigMaps, lake services, MinIO init, clinic-db, Spark Operator, batch objects, FUSE check, clinic seed). Leave out steps 12-19 | 12 min *measured* (apply start to the seed) | as in step 13 |
 | 12 | **unpack** | `python3 $R deploy/k8s/batch/full-unpack.yaml \| kubectl apply -f -`; then `kubectl wait --for=condition=complete job/full-unpack -n batch --timeout=75m` and, in a second shell, the same with `condition=failed` | Spot node about 2 min, then 30-45 min for 114 GB and 581,007 objects (no full-size run yet); allowed: 60 min | exit 0; the last log line is the summary: `check` `passed`, 581,007 members, 581,002 image objects of 113,871,989,515 bytes; 291 markers under `unpack-state/isic_archive/members/` |
 | 13 | **bronze** | `python3 $R deploy/k8s/batch/full-bronze.yaml \| kubectl apply -f -`; watch `kubectl get sparkapplication full-bronze -n batch` | 10 min | COMPLETED; driver log: every count under `checks` that names a problem is 0; `isic_image_objects` and `isic_metadata` 581,002 rows each |
-| 14 | **silver** | the same with `full-silver.yaml` | 15 min | COMPLETED; driver log: `silver_images`, `dup_sha256_rows_dropped` and `unmapped_diagnosis_rows` (counted, not a failure); `clinic_observations` 9,877 (clinic-db holds only the sample's lesions) |
+| 14 | **silver** | the same with `full-silver.yaml` | 15 min | COMPLETED; driver log: `silver_images`, `dup_sha256_rows_dropped` and `unmapped_diagnosis_rows` (counted, not a failure); `clinic_observations` 9,812, the seed's observations (clinic-db holds only the sample's lesions; 9,877 locally, where the stream writer has added rows) |
 | 15 | **lake size** | `make -C dataplatform gke-lake-size` (on the laptop; no cluster needed) | 5 min | exit 0: `raw/` plus `warehouse/` of the lake bucket at least 100 GB, in bytes, GB (10^9) and GiB (2^30); `unpack-state/`, `backups/` and `reports/` listed, not counted. Write the three numbers in the cost log |
 | 16 | evidence | `kubectl get pods -n batch -o wide` (the executors on the Spot node), the logs of steps 12-15 through the redaction filter into `DP_REPORTS_DIR/gke/session-3/` | 10 min | files written, scanned for ids |
 | 17 | catalog dump | as step 21 of session 2 | 21 s *measured* | three files under `backups/catalog/`; the dump now holds the `lakegcs` tables too |
@@ -382,6 +382,7 @@ The session shell is the one of step 13; `R=deploy/scripts/k8s_render.py`.
 **Stop and resume.** The session can stop after any step from 12 on; everything it needs persists in the buckets and on `dp-catalog`.
 
 - **Unpack too slow.** If step 12 is not complete 2 h after the apply, run `kubectl delete job full-unpack -n batch`. The pod gets SIGTERM, finishes the members in flight and leaves the unfinished batch unmarked. Then go to step 17. The next session runs steps 0-11, then step 12 again with the same manifest: batches with a marker are skipped, and progress is the count of markers out of 291 (`gcloud storage ls "gs://$GKE_PROJECT-dp-lake/unpack-state/isic_archive/members/" | wc -l`).
+- **Unpack stalls.** If no new `batch` line appears in the log for 3 min while the job runs, delete the pod (`kubectl delete pod -n batch -l job-name=full-unpack`). The threads wait in the kernel on a FUSE request that does not return, so the job cannot exit by itself; deleting the pod takes the FUSE sidecar down with it. The Job starts a new pod, which resumes from the markers. This happened once in session 3.
 - **Spot preemption.** The Job ignores a pod lost to a disruption (`podFailurePolicy`), and the next pod resumes from the markers. Spark retries a lost executor's tasks.
 - **A member fails its CRC-32** (exit 1, `unpack-state/isic_archive/failed/`). The Job fails at once, without retries. Run step 12 once more: a failure that repeats on the same member means the copy in the landing bucket is damaged. Then stop the session after step 17; the zip is not deleted, and the next session first copies it again (step 10, the same STS job at no transfer charge).
 - **Bronze or silver fails.** Delete the SparkApplication and apply it again. Both jobs merge, so a re-run writes only what is missing. If the session has to stop, the next one resumes at step 13.
@@ -397,6 +398,35 @@ The session shell is the one of step 13; `R=deploy/scripts/k8s_render.py`.
   - `dp-catalog`: $0.40.
   - Artifact Registry: about $0.45 [verify].
 - *Until step 21:* the zip adds about $2.3 a month. The buckets have no soft delete (`retention_duration_seconds = 0` in the base root), so the charge stops when the object is deleted.
+
+### What session 3 measured
+
+Session 3 ran steps 0-12 and 17-20, then step 15 on the laptop. All 581,007 members were written and each passed its size and CRC-32 check, and all 291 markers were written. The final check of step 12 was still running at the stop rule (2 h after the apply), so the Job was stopped. `summary.json` was not written, and bronze and silver (steps 13-14) did not run. Step 15 ran afterwards on the laptop. The next session (3b in gke-design.md §6.3) resumes at step 12: every batch has a marker, so the job goes straight to the check.
+
+| Step | Expected | Measured | Result |
+|---:|---|---|---|
+| 0 | 1 min | 37 s | leftover check exit 0; snapshot objects present (114,077,787,431 and 8,085,391 bytes) |
+| 1 | 6-7 min | 7 min 8 s | plan 4 to add; apply 4 added |
+| 2-11 | 6 min | 5 min 19 s (apply start to the end of the seed: 12 min 27 s) | 14 Secrets, 6 ConfigMaps; seed 4,986 patients, 9,812 observations; FUSE check OK |
+| 12 | 30-45 min (60 allowed) | 100 min 28 s to the last batch (17:35:31 to 19:15:59 UTC), then 26 min of the final check before the stop | 291 of 291 markers, no failed member, 0 failure lists; check not finished |
+| 15 | 5 min | 10 min 2 s, from the laptop after the teardown | `raw/` 113,999,998,423 bytes = 114.00 GB = 106.17 GiB; `warehouse/` empty; exit 0 (a first run exited 2 on the empty `warehouse/`, fixed in 050aa57) |
+| 17 | 21 s | 28 s | three dump files under `backups/catalog/` |
+| 18 | 1 min | 50 s | only `dp-catalog` (Released); no `pvc-` disk |
+| 19 | 9 min 38 s | 11 min, from the first destroy to the end of Google's delete operation (two interrupted runs, see below) | cluster and node pools gone; state empty |
+| 20 | 1 min | 1 min | exit 0; kubeconfig removed |
+
+**Unpack throughput.** The first pod read the zip through one shared file handle: 2.3 MB/s and 427 objects a minute. With one handle per thread and one ranged read per small member, it was 1.37 GB a minute and 7,018 objects a minute (579,007 members and 113.4 GB in 82.5 min of batch time; 64 threads). The large-image batches ran at 70-95 MB/s; the small TBP tiles were limited by the object count (2,000 in about 15 s). Over the whole step, including the rebuild and one stall, it was 1.13 GB a minute.
+
+**What session 3 changed**
+
+| Step | Problem | Fix |
+|---:|---|---|
+| 12 | 427 objects a minute: Cloud Storage FUSE serves the reads of one file handle one at a time, and the job shared one handle on the zip across 32 threads. Measured in the pod: 3.6 reads/s from 16 threads on one handle, 73 reads/s with a handle per thread | one handle per worker thread, and the local header and data of a small member in one ranged read; Spark image rebuilt (`spark:4.1.4-iceberg1.12.0-py3.12-c1deaa1`, 1 min 57 s) and the Job restarted with 64 threads; the markers made the restart cost about a minute |
+| 12 | after 28 batches, every thread waited on FUSE for 6 min and the sidecar logged no error | the pod was deleted and the new pod resumed at batch 29; the stall rule above |
+| 12 | the final check took one `stat` per object through FUSE, one request each: over 25 min for 581,002 objects | the check reads the sizes with a pool of threads and also compares the listed names with the index (in the code since a4c62c0; the Spark image is rebuilt before session 3b) |
+| 19 | `terraform destroy` was cut off twice by a restart of the tool that ran it; Google's delete operation went on | waited for the operation to finish, then ran `terraform destroy` again: 0 left to destroy, state empty, leftover check clean |
+
+**Requests.** Cloud Monitoring counted 581,320 `WriteObject` and 646,689 `ListObjects` calls on the lake bucket during the session. Both are Class A operations. The lists come from the `implicit-dirs` mount option, which makes Cloud Storage FUSE list a prefix on each lookup of a new name, so Class A came to about 1.23 million operations (about $6.1), not the 581,007 of the estimate. A later write-heavy run should mount the lake bucket without `implicit-dirs`; the folders already exist as objects.
 
 ## End of the block
 
