@@ -9,14 +9,17 @@ Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
 | Screenshot | File |
 |---|---|
 | Billing, Budgets & caps: `milk10k-dp-usd100` scoped to the project, its alert thresholds and spend | [gke-budget.png](images/gke-budget.png) |
+| Billing, Reports: this project's cost by service for the current month, no savings | [gke-billing-2026-12.png](images/gke-billing-2026-12.png) |
 
 | Date | Session | Created or changed | Leftover check | Cloud Build | Cost |
 |---|---|---|---|---|---|
-| 2026-12-25 | base, images, snapshot transfer (no cluster) | base root: 26 resources (below); the transfer agent's bucket roles changed (2 added, 1 removed); 4 images; transfer job `isic-snapshot` | clean after the base apply, after the builds and at the end of the session | 4 builds, about 8 build-minutes (free tier: 2,500 a month); 2 failed Airflow attempts, about 1 more minute | to be read from Billing after 24 h |
-| 2026-12-25 | session 1: first cluster, 14:09 to 14:37 UTC, about 0.45 cluster-hours, node plan `full` | cluster root: 4 resources (below), destroyed at the end; in the cluster: Spark Operator, Airflow, MinIO, airflow-db, two volumes of 20 and 5 GiB (deleted before the destroy) | clean before the apply and after the destroy | none | to be read from Billing after 24 h |
-| 2026-12-25 | preparation for session 2 (no cluster) | sample package in the landing bucket (10,018 objects); Airflow image `3.4.1-py3.12-6954a79` | clean at the end | 1 build, 36 s | to be read from Billing after 24 h |
-| 2026-12-25 | session 2, stopped after the apply: 16:11 to 16:28 UTC, about 0.27 cluster-hours, Spot 0 h, node plan `full` | cluster root: 4 resources, destroyed; nothing deployed in the cluster | clean before the apply and after the destroy | none | to be read from Billing after 24 h |
+| 2026-12-25 | base, images, snapshot transfer (no cluster) | base root: 26 resources (below); the transfer agent's bucket roles changed (2 added, 1 removed); 4 images; transfer job `isic-snapshot` | clean after the base apply, after the builds and at the end of the session | 4 builds, about 8 build-minutes (free tier: 2,500 a month); 2 failed Airflow attempts, about 1 more minute | in the 2026-12-25 total below |
+| 2026-12-25 | session 1: first cluster, 14:09 to 14:37 UTC, about 0.45 cluster-hours, node plan `full` | cluster root: 4 resources (below), destroyed at the end; in the cluster: Spark Operator, Airflow, MinIO, airflow-db, two volumes of 20 and 5 GiB (deleted before the destroy) | clean before the apply and after the destroy | none | in the 2026-12-25 total below |
+| 2026-12-25 | preparation for session 2 (no cluster) | sample package in the landing bucket (10,018 objects); Airflow image `3.4.1-py3.12-6954a79` | clean at the end | 1 build, 36 s | in the 2026-12-25 total below |
+| 2026-12-25 | session 2, stopped after the apply: 16:11 to 16:28 UTC, about 0.27 cluster-hours, Spot 0 h, node plan `full` | cluster root: 4 resources, destroyed; nothing deployed in the cluster | clean before the apply and after the destroy | none | in the 2026-12-25 total below |
 | 2026-12-28 | session 2: 13:56 to 16:02 UTC, about 2.11 cluster-hours, Spot 0.25 h, node plan `full` | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, Airflow, MinIO, catalog-db on `dp-catalog`, Valkey, clinic-db, airflow-db, volumes of 20, 5 and 5 GiB (deleted before the destroy); in the lake bucket: the run's reports and the first catalog dump (3 files, 31,230 bytes) | clean before the apply and after the destroy | none | to be read from Billing after 24 h |
+
+**Billing actuals so far.** Billing does not split the cost by session, so the four rows of 2026-12-25 have one total: ₫5,755, about USD 0.22 at ₫25,850 to the dollar (Compute Engine ₫2,498, Kubernetes Engine ₫1,858, Cloud Storage ₫1,249, Networking ₫150, Artifact Registry ₫0; no savings). It covers 2026-12-25 and part of 2026-12-26, so part of the storage and nothing of the 2026-12-28 session.
 
 ## Session details
 
