@@ -181,3 +181,19 @@ def test_sigterm_stops_without_marking_the_batch_then_a_restart_finishes(tmp_pat
 @pytest.mark.parametrize("missing", ["zip"])
 def test_a_missing_zip_is_a_usage_error(tmp_path, missing):
     assert run(tmp_path) == 2
+
+
+def test_members_larger_than_one_read_come_out_whole(tmp_path, monkeypatch):
+    """The first read carries the local header and the start of the data; the rest follows in further reads."""
+    monkeypatch.setattr(unpack_snapshot, "CHUNK", 1000)
+    monkeypatch.setattr(unpack_snapshot, "HEADER_SLACK", 7)  # shorter than the name: the first read holds no data
+    content = make_zip(tmp_path / "a.zip", images=6, size=4321)
+    assert run(tmp_path) == 0
+    for name, data in content.items():
+        folder = "files" if name.endswith(".txt") else "images"
+        assert (tmp_path / "raw" / folder / Path(name).name).read_bytes() == data
+    monkeypatch.setattr(unpack_snapshot, "HEADER_SLACK", 1024)
+    corrupt(tmp_path / "a.zip", "pkg/ISIC_0000001.jpg")  # stored, 4,321 bytes: five reads
+    for path in (tmp_path / "raw", tmp_path / "state"):
+        subprocess.run(["rm", "-rf", str(path)], check=True)
+    assert run(tmp_path) == 1

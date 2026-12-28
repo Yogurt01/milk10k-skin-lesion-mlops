@@ -42,6 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 CHUNK = 8 * 1024 * 1024
+HEADER_SLACK = 1024  # room for the local header's name and extra field in the first read of a member
 LOCAL_HEADER = struct.Struct("<4sHHHHHIIIHH")
 LOCAL_SIGNATURE = b"PK\x03\x04"
 IMAGE_TYPES = {
@@ -103,19 +104,25 @@ def members_of(zip_path: Path) -> tuple[list[Member], int]:
     return members, directories
 
 
-def data_offset(fd: int, member: Member) -> int:
-    """Start of the member's data: after its local header, whose name and extra lengths may differ from the index."""
-    header = os.pread(fd, LOCAL_HEADER.size, member.header_offset)
-    fields = LOCAL_HEADER.unpack(header)
+def member_chunks(fd: int, member: Member):
+    """The member's uncompressed bytes, chunk by chunk, read by range.
+
+    The first read takes the local header (its name and extra lengths may differ from the index) together with the
+    start of the data, so a member under one chunk costs one ranged read: through Cloud Storage FUSE every read of
+    the zip is a request to the bucket, and the snapshot's 581,007 members average about 196 KB."""
+    first = os.pread(fd, min(CHUNK, LOCAL_HEADER.size + HEADER_SLACK + member.compress_size), member.header_offset)
+    if len(first) < LOCAL_HEADER.size:
+        raise ValueError("the zip ends inside a local file header")
+    fields = LOCAL_HEADER.unpack(first[: LOCAL_HEADER.size])
     if fields[0] != LOCAL_SIGNATURE:
         raise ValueError("no local file header at the offset of the central directory")
-    return member.header_offset + LOCAL_HEADER.size + fields[9] + fields[10]
-
-
-def member_chunks(fd: int, member: Member):
-    """The member's uncompressed bytes, chunk by chunk, read by range."""
-    position, left = data_offset(fd, member), member.compress_size
+    start = LOCAL_HEADER.size + fields[9] + fields[10]
+    position, left = member.header_offset + start, member.compress_size
     inflater = zlib.decompressobj(-15) if member.compress_type == zipfile.ZIP_DEFLATED else None
+    head = first[start : start + left]
+    if head:
+        position, left = position + len(head), left - len(head)
+        yield inflater.decompress(head) if inflater else head
     while left:
         raw = os.pread(fd, min(CHUNK, left), position)
         if not raw:
@@ -224,7 +231,17 @@ def unpack(zip_path: Path, out: Path, state: Path, members: list[Member], plan: 
     done = {number for number in range(len(batches)) if (state / "members" / batch_name(number)).is_file()}
     print(json.dumps({"batches": len(batches), "already_done": len(done), "workers": workers}), flush=True)
     failed_batches = 0
-    fd = os.open(zip_path, os.O_RDONLY)
+    # One handle on the zip per worker thread: Cloud Storage FUSE serves the reads of one handle one at a time
+    # (measured in the pod: 3.6 reads/s from 16 threads on one handle, 73 reads/s with a handle per thread).
+    handles, local, lock = [], threading.local(), threading.Lock()
+
+    def thread_fd() -> int:
+        if not hasattr(local, "fd"):
+            local.fd = os.open(zip_path, os.O_RDONLY)
+            with lock:
+                handles.append(local.fd)
+        return local.fd
+
     try:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for number, batch in enumerate(batches):
@@ -234,7 +251,7 @@ def unpack(zip_path: Path, out: Path, state: Path, members: list[Member], plan: 
                     print(json.dumps({"stopped_before_batch": number}), flush=True)
                     return 3
                 started = time.monotonic()
-                results = list(pool.map(lambda m: unpack_member(fd, m, out), batch))
+                results = list(pool.map(lambda m: unpack_member(thread_fd(), m, out), batch))
                 if STOP.is_set():
                     print(json.dumps({"stopped_in_batch": number, "marker": "not written"}), flush=True)
                     return 3
@@ -268,7 +285,8 @@ def unpack(zip_path: Path, out: Path, state: Path, members: list[Member], plan: 
                 for failure in failures:
                     print(json.dumps({"failed_member": failure}), flush=True)
     finally:
-        os.close(fd)
+        for handle in handles:
+            os.close(handle)
     return 1 if failed_batches else 0
 
 
