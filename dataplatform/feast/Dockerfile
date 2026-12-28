@@ -6,7 +6,8 @@
 # feast/requirements.txt (exported from ../uv.lock: the project's packages, group feast and pytest, every package
 # hash-checked; the PyPI pyspark left out: Feast's Spark offline store uses the Spark install). Used by feast apply,
 # the materialise task, the point-in-time tests and the freshen consumer (which never starts a JVM). It no longer
-# builds on the Spark job image, so it carries neither the job code nor the system packages of that image.
+# builds on the Spark job image, so it carries neither the job code nor the system packages of that image, except the
+# Spark job modules that feature_repo/jobs imports (lake_session.py for push_table.py; tests/test_feast_image.py checks).
 # Build context: the dataplatform folder, filtered by feast/Dockerfile.dockerignore. Versions: ../docs/versions.md.
 FROM ghcr.io/astral-sh/uv@sha256:e85be844203885286c60ffad8a858d48afb6c5a5c237ca0e67f12e74b8f174b1 AS uv
 FROM spark@sha256:79ad1cae2e24519eed7409eb40bf7e2ef67dcde5a2fd14bf15ea076ed1f3c597 AS spark
@@ -49,6 +50,7 @@ ENV PATH=/opt/venv/bin:/opt/spark/bin:${PATH} \
     PYICEBERG_DOWNCAST_NS_TIMESTAMP_TO_US_ON_WRITE=true \
     GX_ANALYTICS_ENABLED=False
 
+COPY spark/jobs/lake_session.py /opt/dataplatform/jobs/
 COPY feature_repo /opt/dataplatform/feature_repo
 ARG GIT_SHA=unknown
 LABEL org.opencontainers.image.revision=${GIT_SHA}

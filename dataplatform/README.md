@@ -395,7 +395,7 @@ Screenshots (commands in "Screenshot commands" above):
 
 ## Feature store: Feast
 
-Feast 0.69.0 serves the gold features. The offline store is the lake: the Spark offline store reads the gold Iceberg tables in place. The online store is the Feast redis online store, served by Valkey (Redis-compatible, BSD-3). The registry is a SQL registry in its own database on `catalog-db`. Entities are `image`, `lesion` and `patient`; there are three gold feature views and one stream view, `lesion_activity`. A small consumer pushes each window of `stream.lesion-activity` to both stores; Airflow's `feast_materialize` task refreshes the online store from gold. Everything runs in one Feast image, built from the Spark job image. Design, decisions and measurements: [docs/feature-store-design.md](docs/feature-store-design.md).
+Feast 0.69.0 serves the gold features. The offline store is the lake: the Spark offline store reads the gold Iceberg tables in place. The online store is the Feast redis online store, served by Valkey (Redis-compatible, BSD-3). The registry is a SQL registry in its own database on `catalog-db`. Entities are `image`, `lesion` and `patient`; there are three gold feature views and one stream view, `lesion_activity`. A small consumer pushes each window of `stream.lesion-activity` to both stores; Airflow's `feast_materialize` task refreshes the online store from gold. Everything runs in one Feast image: a Java 17 runtime with the Spark install, the lake jars and the Feast packages. Design, decisions and measurements: [docs/feature-store-design.md](docs/feature-store-design.md).
 
 ### Run it
 

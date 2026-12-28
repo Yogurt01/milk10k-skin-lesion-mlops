@@ -3,6 +3,7 @@
 !feast/requirements.txt
 !spark/conf/spark-defaults.conf
 !spark/conf/log4j2.properties
+!spark/jobs/lake_session.py
 !feature_repo/
 **/__pycache__
 **/*.pyc

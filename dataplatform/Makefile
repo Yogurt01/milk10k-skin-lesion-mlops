@@ -37,9 +37,10 @@ CODE_DIRS := spark quality ingest reference .dockerignore
 GIT_SHA := $(or $(shell git log -1 --format=%h --abbrev=7 -- $(CODE_DIRS) 2>/dev/null),unknown)$(shell git status --porcelain -- $(CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
 export GIT_SHA
 # Feast image (feast/Dockerfile: a Java 17 runtime, the Spark install and the lake jars, its own venv): tagged the same
-# way, with the sha of the last commit that changed the Spark settings, the Feast requirements or the feature repository.
+# way, with the sha of the last commit that changed the Spark settings, the Spark session helper it copies, the Feast
+# requirements or the feature repository.
 FEAST_IMAGE := milk10k-data/feast:0.69.0-py3.12
-FEAST_CODE_DIRS := spark/conf feast feature_repo
+FEAST_CODE_DIRS := spark/conf spark/jobs/lake_session.py feast feature_repo
 FEAST_GIT_SHA := $(or $(shell git log -1 --format=%h --abbrev=7 -- $(FEAST_CODE_DIRS) 2>/dev/null),unknown)$(shell git status --porcelain -- $(FEAST_CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
 export FEAST_GIT_SHA
 # Group of the Docker socket, for the Docker API proxy of the orchestration profile (like phase 1's ci-up).
@@ -447,7 +448,7 @@ jenkins-phase2-status: ## Result of the last milk10k-phase2 build
 
 # ---------------------------------------------------------------- feature store (docs/feature-store-design.md)
 .PHONY: feast-secrets feast-image feast-registry-setup feast-apply feast-plan feast-objects feast-materialize \
-	feast-online feast-training-set test-feast feast-compact feast-snapshots freshen-start freshen-stop freshen-logs \
+	feast-online feast-training-set test-feast test-feast-imports feast-compact feast-snapshots freshen-start freshen-stop freshen-logs \
 	freshen-latency freshen-verify freshen-restart-check freshen-replay-check
 FEAST_RUN = $(COMPOSE) --profile features-jobs run --rm --no-deps feast-tools
 FEAST_JOBS := /opt/dataplatform/feature_repo/jobs
@@ -514,6 +515,10 @@ mlflow-fingerprint: ## Row count and sha256 of the main project's MLflow experim
 test-feast: ## Point-in-time tests in the Feast image against the lake (fixture tables in lake.feast_test, dropped after)
 	$(COMPOSE) --profile features-jobs run --rm --no-deps -e PYTHONDONTWRITEBYTECODE=1 feast-tools \
 		-m pytest -q -p no:cacheprovider -s tests
+
+test-feast-imports: ## Every feature_repo/jobs script imports in the Feast image (no service needed)
+	$(COMPOSE) --profile features-jobs run --rm --no-deps -e PYTHONDONTWRITEBYTECODE=1 feast-tools \
+		-m pytest -q -p no:cacheprovider tests/test_job_imports.py
 
 EXPIRE_MINUTES ?= 60
 KEEP_SNAPSHOTS ?= 5
