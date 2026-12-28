@@ -16,6 +16,7 @@ Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
 | 2026-12-25 | session 1: first cluster, 14:09 to 14:37 UTC, about 0.45 cluster-hours, node plan `full` | cluster root: 4 resources (below), destroyed at the end; in the cluster: Spark Operator, Airflow, MinIO, airflow-db, two volumes of 20 and 5 GiB (deleted before the destroy) | clean before the apply and after the destroy | none | to be read from Billing after 24 h |
 | 2026-12-25 | preparation for session 2 (no cluster) | sample package in the landing bucket (10,018 objects); Airflow image `3.4.1-py3.12-6954a79` | clean at the end | 1 build, 36 s | to be read from Billing after 24 h |
 | 2026-12-25 | session 2, stopped after the apply: 16:11 to 16:28 UTC, about 0.27 cluster-hours, Spot 0 h, node plan `full` | cluster root: 4 resources, destroyed; nothing deployed in the cluster | clean before the apply and after the destroy | none | to be read from Billing after 24 h |
+| 2026-12-28 | session 2: 13:56 to 16:02 UTC, about 2.11 cluster-hours, Spot 0.25 h, node plan `full` | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, Airflow, MinIO, catalog-db on `dp-catalog`, Valkey, clinic-db, airflow-db, volumes of 20, 5 and 5 GiB (deleted before the destroy); in the lake bucket: the run's reports and the first catalog dump (3 files, 31,230 bytes) | clean before the apply and after the destroy | none | to be read from Billing after 24 h |
 
 ## Session details
 
@@ -74,9 +75,29 @@ Nothing in this session ran on a VM, and no cluster existed.
 - **Sample package:** `gcloud storage rsync` of the local package without the zip into `sample/isic2018_task3_train/` of the landing bucket: 10,018 objects, 2,774,931,299 bytes (10,015 images and the three sidecar files), equal to the local files. 14 min at about 3.3 MB/s from the laptop. Storage about $0.06 a month.
 - **Airflow image:** rebuilt with Cloud Build because the DAGs are baked in and the Kubernetes runner changed: `airflow:3.4.1-py3.12-6954a79`, SUCCESS in 36 s. The earlier tag stays (tags are immutable).
 
-### Session 2: stopped after the apply
+### Session 2, first attempt: stopped after the apply
 
 - **Pre-flight:** the four checks passed, `admin_cidrs` unchanged, leftover check clean.
 - **Cluster root:** plan 4 to add, 0 to change or destroy, no warning; apply 4 added in 6 min 33 s; two `core` nodes Ready on GKE 1.36.6-gke.1146000.
 - **Stopped:** the session was ended right after the apply, before any workload was deployed. No volume, Helm release or namespace of ours was created, so there was no catalog database to dump and no volume to delete. Destroy 4 destroyed in 9 min 28 s; leftover check clean; kubeconfig deleted.
 - **Moves to the next session:** all of runbook step 13 from step 3 on: `silver-sample` with its output tables, the `lake_batch` run with `feast_materialize`, the first catalog dump, and the three screenshots.
+
+### Session 2
+
+- **Pre-flight:** the four checks passed, `admin_cidrs` unchanged, leftover check clean. The sample package (2,774,931,299 bytes) and the three image tags were in place.
+- **Cluster root:** plan 4 to add, 0 to change or destroy, no warning; apply 6 min 34 s; destroy 9 min 38 s.
+- **Lake services:** MinIO, catalog-db and Valkey Ready in 48 s. The catalog database's PersistentVolume bound the kept `dp-catalog` disk, which was empty, so the init scripts made `iceberg_catalog` and `feast_registry` on it. `minio-init`, clinic-db, the Spark Operator, the `batch` objects and the FUSE check took under a minute each.
+- **Clinic seed and sample load:** the seed wrote 4,986 patients, 7,470 lesions, 8,128 visits and 9,812 observations. `sample-load` read the package through FUSE and uploaded 10,018 objects (2,774,931,299 bytes, 0 failed) to MinIO, then wrote bronze: `isic_image_objects` and `isic_metadata`, 10,015 rows each. It took 4 min 11 s, against 15-25 min expected.
+- **silver-sample:** the first run failed at its first SQL statement, because a cluster-mode driver does not read the image's `spark-defaults.conf` ([gke-runbook.md](gke-runbook.md#what-session-2-changed)). With the lake settings in `sparkConf`, the second run reached COMPLETED in 2 min 40 s. The driver ran on `core`, both executors on the Spot node. Output: `silver.isic_images` 10,013 rows, `isic_image_duplicates` 2, `clinic_observations` 9,812, `image_clinical` 10,013, the same as locally; `table-counts` exited 0.
+- **Feast:** `feast apply` failed twice before it worked: the Feast image lacked the Spark jobs' `lake_session`, and gold did not exist yet. After the ConfigMap `spark-helpers` and the new `gold-sample` job (`image_features` 10,013 rows, `lesion_features` 7,470, `patient_features` 4,952, `image_labels` 10,013), it registered the 4 feature views in 1 min 6 s.
+- **Airflow:** the first install timed out after 15 min because the API server could not open its passwords file on a read-only Secret mount. With the file copied into an `emptyDir`, `helm upgrade` finished in 1 min 9 s.
+- **lake_batch on GKE:** the run of the last daily interval succeeded in 11 min 6 s. 8 tasks ran as pods in `batch` through the Kubernetes runner, `choose_gate_input` ran in the scheduler, and `prepare_faults` and `drop_faults` were skipped. The data-quality gate passed 43 of 43 expectations in 4 suites, and `feast_materialize` succeeded. Reports went to the lake bucket's `reports/` prefix.
+- **Catalog dump:** 21 s; `globals.sql`, `iceberg_catalog.dump` and `feast_registry.dump` under `backups/catalog/` in the lake bucket, 31,230 bytes in total.
+- **Teardown:** both Helm releases uninstalled, the workloads and the 4 volume claims deleted; `dp-catalog` Released (Retain) and not attached, no `pvc-` disk left. Leftover check clean; kubeconfig deleted.
+- **Not done:** nothing of the session plan is left over. The full set (session 3) and the stream (session 4) are next.
+
+| What it shows | File |
+|---|---|
+| Airflow UI: the `lake_batch` run graph on GKE, every task green, the two fault tasks skipped | [gke-airflow-dag-run.png](images/gke-airflow-dag-run.png) |
+| Terminal: `silver-sample` COMPLETED and the output of `table-counts` | [gke-spark-silver.png](images/gke-spark-silver.png) |
+| Terminal: the pods of MinIO, catalog-db, Valkey, the Spark Operator, Airflow and clinic-db, all Running | [gke-pods.png](images/gke-pods.png) |

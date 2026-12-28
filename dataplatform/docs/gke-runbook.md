@@ -291,41 +291,52 @@ Goal: `silver-sample` COMPLETED with its output tables, and a `lake_batch` run w
 
 ### Start order
 
-Each step waits for the one before it. The reasons: the Secrets and ConfigMaps exist before any pod that reads them; MinIO, catalog-db and Valkey before any job; `minio-init` before a job uses the `lake` user; clinic-db before its seed, and the seed before silver (silver reads clinic-db over JDBC); the operator (it makes Role `spark-driver`) before any SparkApplication; bronze (`sample-load`) before `silver-sample`; `feast apply` before the DAG's `feast_materialize`; `airflow-db` before the Airflow chart.
+Each step waits for the one before it. The reasons: the Secrets and ConfigMaps exist before any pod that reads them; MinIO, catalog-db and Valkey before any job; `minio-init` before a job uses the `lake` user; clinic-db before its seed, and the seed before silver (silver reads clinic-db over JDBC); the operator (it makes Role `spark-driver`) before any SparkApplication; bronze (`sample-load`) before `silver-sample`; gold (`gold-sample`) before `feast apply`, which reads every data source to validate it; `feast apply` before the DAG's `feast_materialize`; `airflow-db` before the Airflow chart.
 
 All commands run from `dataplatform/` with the session shell set up: `CLOUDSDK_ACTIVE_CONFIG_NAME=milk10k-data`, `GKE_PROJECT` from `.env`, `KUBECONFIG="$DP_DATA_DIR/gke/kubeconfig"`, `CLOUDSDK_CORE_DISABLE_PROMPTS=1`. `R=deploy/scripts/k8s_render.py` fills in the project id and pipes it to kubectl; it never prints it.
 
 | # | Step | Command | Expected | Check |
 |---:|---|---|---|---|
-| 0 | pre-flight | step 12; `make gke-leftover-check` | 5 min | four checks pass; exit 0 |
-| 1 | plan and apply the cluster | `terraform plan -out=session.plan`, then `terraform apply session.plan` in `deploy/terraform/cluster` | apply 6 min 26 s *measured* | plan: 4 to add, 0 to change or destroy; apply: 4 added |
+| 0 | pre-flight | step 12; `make gke-leftover-check` | 1 min *measured* | four checks pass; exit 0 |
+| 1 | plan and apply the cluster | `terraform plan -out=session.plan`, then `terraform apply session.plan` in `deploy/terraform/cluster` | apply 6 min 26 s and 6 min 34 s *measured* | plan: 4 to add, 0 to change or destroy; apply: 4 added |
 | 2 | credentials | `gcloud container clusters get-credentials milk10k-data --zone us-central1-a` | 1 min | `kubectl get nodes`: 2 `core` Ready |
 | 3 | dry run on the server | `python3 $R deploy/k8s/namespaces.yaml deploy/k8s/lake deploy/k8s/stream \| kubectl apply --dry-run=server -f -` (after `kubectl apply -f deploy/k8s/namespaces.yaml`) | 1 min | no error |
-| 4 | Secrets and ConfigMaps | `python3 deploy/scripts/k8s_secrets.py` | 1 min | 14 Secrets, 6 ConfigMaps (names only) |
-| 5 | lake services | `python3 $R deploy/k8s/lake \| kubectl apply -f -`; `kubectl rollout status` for `statefulset/minio`, `deployment/catalog-db`, `deployment/valkey` in `lake` | 3 min (MinIO 41 s *measured*) | all Ready; `kubectl get pv dp-catalog`: Bound |
+| 4 | Secrets and ConfigMaps | `python3 deploy/scripts/k8s_secrets.py` | 1 min | 14 Secrets, 7 ConfigMaps (names only) |
+| 5 | lake services | `python3 $R deploy/k8s/lake \| kubectl apply -f -`; `kubectl rollout status` for `statefulset/minio`, `deployment/catalog-db`, `deployment/valkey` in `lake` | 1 min *measured* | all Ready; `kubectl get pv dp-catalog`: Bound |
 | 6 | MinIO buckets and user | `kubectl apply -f deploy/k8s/lake/minio-init.yaml`; `kubectl wait --for=condition=complete job/minio-init -n lake` | 1 min *measured* | log ends `buckets raw lakehouse ready` |
-| 7 | clinic-db | `kubectl apply -k deploy/k8s/stream`; `kubectl rollout status statefulset/clinic-db -n stream` | 2 min | Ready |
+| 7 | clinic-db | `kubectl apply -k deploy/k8s/stream`; `kubectl rollout status statefulset/clinic-db -n stream` | 1 min *measured* | Ready |
 | 8 | Spark Operator | `helm install spark-operator spark-operator --repo https://kubeflow.github.io/spark-operator --version 2.6.1 -n spark-operator --create-namespace -f deploy/helm/spark-operator.yaml --wait` | 1 min *measured* | controller and webhook Running |
 | 9 | batch objects | `python3 $R deploy/k8s/batch \| kubectl apply -f -` | 1 min | Services `minio`, `catalog-db`, `valkey`, `clinic-db` (ExternalName); RoleBindings `lake-jobs-spark-driver`, `airflow-task-pods` |
 | 10 | landing bucket in the cluster | `python3 $R deploy/k8s/batch/fuse-check.yaml \| kubectl apply -f -` | 1 min | log ends `fuse-check: OK (read-only)` |
-| 11 | clinic seed | `python3 $R deploy/k8s/batch/clinic-seed.yaml \| kubectl apply -f -`; `kubectl wait --for=condition=complete job/clinic-seed -n batch --timeout=10m` | 3 min | log: row counts of the seed |
-| 12 | sample into MinIO and bronze | `python3 $R deploy/k8s/batch/sample-load.yaml \| kubectl apply -f -`; wait with `--timeout=30m` | 15-25 min (10,015 images read through FUSE) | log: images uploaded, bronze rows; `mc du` on `raw` about 2.77 GB |
-| 13 | **silver-sample** | `python3 $R deploy/k8s/batch/silver-sample.yaml \| kubectl apply -f -`; watch `kubectl get sparkapplication silver-sample -n batch` | 5 min (the spark-version-check took 2 min 20 s *measured*) | state COMPLETED; executors on `batch` (Spot) |
+| 11 | clinic seed | `python3 $R deploy/k8s/batch/clinic-seed.yaml \| kubectl apply -f -`; `kubectl wait --for=condition=complete job/clinic-seed -n batch --timeout=10m` | 1 min *measured* | log: row counts of the seed |
+| 12 | sample into MinIO and bronze | `python3 $R deploy/k8s/batch/sample-load.yaml \| kubectl apply -f -`; wait with `--timeout=30m` | 4 min 11 s *measured* (10,015 images read through FUSE) | log: images uploaded, bronze rows; `mc du` on `raw` about 2.77 GB |
+| 13 | **silver-sample** | `python3 $R deploy/k8s/batch/silver-sample.yaml \| kubectl apply -f -`; watch `kubectl get sparkapplication silver-sample -n batch` | 2 min 40 s *measured*, including the Spot node's scale-up | state COMPLETED; executors on `batch` (Spot) |
 | 14 | output tables | `python3 $R deploy/k8s/batch/table-counts.yaml \| kubectl apply -f -`; wait | 3 min | exit 0; bronze 10,015 rows each; `silver.isic_images` and `silver.image_clinical` 10,013 rows, as locally (batch design) |
-| 15 | Feast registry and push table | `python3 $R deploy/k8s/batch/feast-apply.yaml \| kubectl apply -f -`; wait `--timeout=15m` | 5 min | log lists the registered feature views |
-| 16 | airflow-db | `kubectl apply -k deploy/k8s/airflow`; `kubectl rollout status statefulset/airflow-db -n airflow` | 1 min | Ready |
-| 17 | Airflow | `helm install airflow airflow --repo https://airflow.apache.org --version 1.22.0 -n airflow -f deploy/helm/airflow-values.yaml --set defaultAirflowRepository="us-central1-docker.pkg.dev/$GKE_PROJECT/milk10k-data/airflow" --set defaultAirflowTag=3.4.1-py3.12-6954a79 --wait --timeout 15m` | 2 min *measured* | migration job Completed, every pod Ready |
-| 18 | pool and DAG | `kubectl exec -n airflow deploy/airflow-scheduler -c scheduler -- airflow pools set spark 1 "one Spark job at a time"`; then `airflow dags unpause lake_batch`, which starts the run of the last daily interval, as locally (pause it again after the run) | 1 min | `airflow dags list-import-errors`: none |
-| 19 | **DAG run** | watch `airflow dags list-runs lake_batch` and `kubectl get pods -n batch -w` | 20-30 min (10 task pods; locally 2 min 41 s with warm containers) | run `success`; `prepare_faults` and `drop_faults` skipped; `feast_materialize` success |
+| 15 | gold, then the Feast registry and push table | `python3 $R deploy/k8s/batch/gold-sample.yaml \| kubectl apply -f -`; wait; then the same with `feast-apply.yaml`, wait `--timeout=15m` | gold 4 min 52 s, Feast 1 min 6 s *measured* | gold log: `image_features` 10,013, `lesion_features` 7,470 rows; Feast log: `Deploying infrastructure for` each of the 4 feature views |
+| 16 | airflow-db | `kubectl apply -k deploy/k8s/airflow`; `kubectl rollout status statefulset/airflow-db -n airflow` | 1 min *measured* | Ready |
+| 17 | Airflow | `helm install airflow airflow --repo https://airflow.apache.org --version 1.22.0 -n airflow -f deploy/helm/airflow-values.yaml --set defaultAirflowRepository="us-central1-docker.pkg.dev/$GKE_PROJECT/milk10k-data/airflow" --set defaultAirflowTag=3.4.1-py3.12-6954a79 --wait --timeout 15m` | 1 min 9 s *measured* (2 min in session 1) | migration job Completed, every pod Ready |
+| 18 | pool and DAG | `kubectl exec -n airflow deploy/airflow-scheduler -c scheduler -- airflow pools set spark 1 "one Spark job at a time"`; then `airflow dags unpause lake_batch`, which starts the run of the last daily interval, as locally; pause it again only after the run, because a paused DAG's run starts no further task | 1 min | `airflow dags list-import-errors`: none |
+| 19 | **DAG run** | watch `airflow dags list-runs lake_batch` and `kubectl get pods -n batch -w` | 11 min 6 s *measured* (8 task pods; locally 2 min 41 s with warm containers) | run `success`; `prepare_faults` and `drop_faults` skipped; `feast_materialize` success |
 | 20 | evidence | `kubectl get pods,pvc,svc -n lake`, `mc ls`/`mc du` on `raw` and `lakehouse` (step 6's job image), the logs of steps 13-15 and 19, through the redaction filter into `DP_REPORTS_DIR/gke/session-2/`; UI screenshots through `kubectl port-forward` (Airflow 8080, login `admin` with `AIRFLOW_ADMIN_PASSWORD`) | 15 min | files written, scanned for ids |
-| 21 | catalog dump | `python3 $R deploy/k8s/batch/catalog-dump.yaml \| kubectl apply -f -`; wait | 2 min | three files under `backups/catalog/` in the lake bucket |
-| 22 | volumes off | `helm uninstall airflow -n airflow`; `helm uninstall spark-operator -n spark-operator`; delete the StatefulSets and Deployments in `lake`, `stream` and `airflow`, then `kubectl delete pvc --all -n <namespace>` for each of the three | 3 min | `kubectl get pv`: only `dp-catalog` (Released, Retain); `gcloud compute disks list`: no `pvc-` disk |
-| 23 | destroy | `terraform destroy` in `deploy/terraform/cluster` only (never `base`) | 9 min 38 s *measured* | 4 destroyed |
-| 24 | leftover check | `make gke-leftover-check`; remove the kubeconfig | 5 min | exit 0; `dp-catalog` kept, not attached |
+| 21 | catalog dump | `python3 $R deploy/k8s/batch/catalog-dump.yaml \| kubectl apply -f -`; wait | 21 s *measured* | three files under `backups/catalog/` in the lake bucket |
+| 22 | volumes off | `helm uninstall airflow -n airflow`; `helm uninstall spark-operator -n spark-operator`; delete the StatefulSets and Deployments in `lake`, `stream` and `airflow`, then `kubectl delete pvc --all -n <namespace>` for each of the three | 1 min *measured* | `kubectl get pv`: only `dp-catalog` (Released, Retain); `gcloud compute disks list`: no `pvc-` disk |
+| 23 | destroy | `terraform destroy` in `deploy/terraform/cluster` only (never `base`) | 9 min 28 s to 9 min 38 s *measured* | 4 destroyed |
+| 24 | leftover check | `make gke-leftover-check`; remove the kubeconfig | 1 min *measured* | exit 0; `dp-catalog` kept, not attached |
 
-Expected total: about 2 h 30 min of cluster time, inside the 4 h box. If step 12 or 19 runs past its window, keep the order and move what is left to the next session; never skip the teardown (steps 21-24).
+Expected total: about 2 h 30 min of cluster time, inside the 4 h box. Measured: 2 h 6 min, of which about 36 min was waiting for screenshots and about 36 min went to the four failures below. If step 12 or 19 runs past its window, keep the order and move what is left to the next session; never skip the teardown (steps 21-24).
 
-**If something fails:** a failed job is re-applied after `kubectl delete job <name> -n batch` (every job is idempotent: uploads skip existing objects, bronze and silver merge, the seed writes nothing when unchanged). A failed SparkApplication is deleted and applied again. The DAG run is triggered again; tasks retry twice on their own.
+**If something fails:** wait for `condition=failed` as well as `condition=complete` (`kubectl wait` on `complete` alone sits out its whole timeout when a job fails). A failed job is re-applied after `kubectl delete job <name> -n batch` (every job is idempotent: uploads skip existing objects, bronze and silver merge, the seed writes nothing when unchanged). A failed SparkApplication is deleted and applied again. The DAG run is triggered again; tasks retry twice on their own, except the data-quality gate, which does not retry on GKE.
+
+### What session 2 changed
+
+Steps 13 and 17 failed once, step 15 twice with different errors; each passed after a fix, and no step failed twice with the same error.
+
+| Step | Error | Fix |
+|---:|---|---|
+| 13 | `REQUIRES_SINGLE_PART_NAMESPACE`: in cluster mode the driver reads the properties the operator's `spark-submit` hands it, not the image's `spark-defaults.conf`, so the `lake` catalog was missing | `silver-sample.yaml` repeats the lake settings in `sparkConf`; a test keeps them equal to `spark/conf/spark-defaults.conf` |
+| 15 | `ModuleNotFoundError: lake_session`: `push_table.py` imports the Spark jobs' session helper, which the Feast image does not contain | the file is mounted from ConfigMap `spark-helpers` at `/opt/dataplatform/jobs` |
+| 15 | `TABLE_OR_VIEW_NOT_FOUND lake.gold.image_features`: `feast apply` reads every data source, and gold did not exist yet | new job `gold-sample.yaml` (`image_stats`, then `gold`) runs first |
+| 17 | API server restarted until the install timed out: `PermissionError` on `passwords.json`, which the simple auth manager opens in append mode, and a Secret mount is always read-only | an init container copies the Secret into a writable `emptyDir`; the failed release was upgraded in place (`helm upgrade`, same flags) |
 
 ## End of the block
 
