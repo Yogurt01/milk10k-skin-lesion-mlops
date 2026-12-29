@@ -10,6 +10,7 @@ redaction filter (redact.py); no -o wide, no addresses, no consumer hosts.
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 import sys
@@ -48,16 +49,28 @@ def flink() -> str:
 
 
 def windows() -> str:
-    lines = kubectl("logs", "job/stream-check", "-n", "stream").splitlines()
-    return "\n".join(line for line in lines if line.startswith(("==", "stream.", "p", "    {"))) + "\n"
+    """The records stream-check printed, one line each: key, window bounds and the first counts."""
+    out, topic = [], ""
+    for line in kubectl("logs", "job/stream-check", "-n", "stream").splitlines():
+        if line.startswith("stream.") and "records" in line:
+            topic = line.split(":")[0]
+            out += ["", line, f"{'KEY':<12} {'WINDOW_START':<26} {'WINDOW_END':<26} COUNTS"]
+        elif line.startswith("    {") and topic:
+            rec = json.loads(line)
+            key = rec.get("lesion_id") or rec.get("patient_id")
+            counts = ", ".join(f"{k}={v}" for k, v in rec.items() if k.startswith("n_"))
+            out.append(f"{key:<12} {rec['window_start']:<26} {rec['window_end']:<26} {counts}")
+    return "\n".join(out[1:]) + "\n"
 
 
 def lag() -> str:
-    topics = [
-        re.sub(r"\s+", "  ", re.sub(r"TopicId: \S+\s+", "", line)).strip()
-        for line in kafka("kafka-topics.sh", "--describe", "--exclude-internal").splitlines()
-        if line.startswith("Topic:")
-    ]
+    topics = [f"{'TOPIC':<32} {'PARTITIONS':>10}  RETENTION"]
+    for line in sorted(kafka("kafka-topics.sh", "--describe", "--exclude-internal").splitlines()):
+        found = re.match(r"Topic:\s+(\S+).*PartitionCount:\s+(\d+).*retention\.ms=(-?\d+)", line)
+        if found:
+            name, parts, ms = found.groups()
+            keep = "unlimited" if ms == "-1" else f"{int(ms) // 86_400_000} days"
+            topics.append(f"{name:<32} {parts:>10}  {keep}")
     rows = [f"{'GROUP':<24} {'TOPIC':<32} {'PARTITION':>9} {'COMMITTED':>10} {'LOG-END':>8} {'LAG':>5}"]
     for group in GROUPS:
         for line in kafka("kafka-consumer-groups.sh", "--describe", "--group", group).splitlines():
