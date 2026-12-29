@@ -25,6 +25,7 @@ make -C dataplatform airflow-unpause                          # the DAG is creat
 make -C dataplatform airflow-wait                             # until no run is queued or running
 make -C dataplatform airflow-fault-demo                       # a run that the GX gate stops; real silver is not touched
 make -C dataplatform airflow-wait
+make -C dataplatform airflow-fault-check                      # fails unless that run stopped at gx_gate
 make -C dataplatform airflow-pause                            # the daily schedule off again
 make -C dataplatform airflow-runs                             # runs and their states
 ```
@@ -66,7 +67,7 @@ Use a clean shell prompt (no user, host or folder name in it), e.g. `PS1='$ '` i
 | Airflow services, pinned | `airflow/Dockerfile` (slim image by digest, official constraints file with its sha256 checked by `check-lock`), `compose/compose.yaml`; all services healthy, UI answers 200, the admin login works and the default `admin:admin` gets 401 |
 | DAG import test | `make test-dags`: 15 passed with `--network none` |
 | Run on live clinic data | silver: 9,867 clinic observations (seed 9,812), 10,013 images = 9,865 matched + 148 without observation (seed 9,810 + 203); GX gate 43 of 43 passed; gold appended 1,573 image, 1,538 lesion and 1,118 patient feature versions |
-| Run stopped by GX | `gx_gate` exit 1, failed after its first attempt (no retry): 6 of 21 `silver_isic_images` expectations failed on the fault copy; `gold` and `snapshot_report` upstream_failed; `drop_faults` dropped the copy |
+| Run stopped by GX | `gx_gate` exit 1, failed after its first attempt (no retry): 6 of 21 `silver_isic_images` expectations failed on the fault copy; `gold`, `feast_materialize` and `snapshot_report` upstream_failed; `drop_faults` dropped the copy. `make airflow-fault-check` checks these states on the newest fault run and fails on any other outcome; `demo-orchestration` runs it |
 | Idempotency | the next run on the same input: 0 new images, no silver snapshot, 0 gold versions; the snapshot report of both runs shows the same nine snapshot ids and digest, and so does a run after the fault demo |
 | Memory | one whole run sampled every 5 s: peak 2.7 GiB in total; Spark silver 1.6 GiB, gold 1.3 GiB, GX gate 1.2 GiB; Airflow 0.9 GiB (scheduler 533 MiB, api-server 175 MiB, dag-processor 134 MiB, database 37 MiB) |
 | Docker API limited | `make docker-api-check`: 5 allowed, 4 refused with HTTP 403 |

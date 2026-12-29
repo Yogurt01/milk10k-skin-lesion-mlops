@@ -50,7 +50,7 @@ With the stream stack up:
 | `kafka-topics` | topics with partitions, retention and cleanup policy |
 | `kafka-tail TOPIC= N= OP=` | the last N records of a topic, decoded through the registry (partition, offset, schema id, key, value); `OP=c`, `u` or `d` keeps only CDC events of that kind |
 | `registry-subjects`, `registry-reject-demo`, `registry-restart-check` | subjects, versions and the rule / an incompatible schema is refused with HTTP 409 / restart the registry and decode old records again |
-| `flink-metrics` | running jobs: records in and out per vertex, late records dropped by the Table API job's window |
+| `flink-metrics` | running jobs: records in and out per vertex, late records dropped by the Table API job's window. The JobManager collects metrics only when asked, so the first call after the jobs start can find none: the command asks again for up to 30 s and prints "no metrics yet" rather than a zero it did not read |
 | `stream-replay-test` | the out-of-order replay through both jobs (bounded, on the session cluster), compared with the reference model; exit 0 = pass |
 | `test-flink` | PyFlink unit tests in the Flink test image (no services needed) |
 | `stream-stats DURATION=120` | `docker stats` sample: peak memory per service and in total |

@@ -61,9 +61,11 @@ How each stage behaves from a fresh clone: the branch was cloned into a folder o
 | Lake | `demo-lake` | 80 s | 2,056 MiB | job image of the commit built, bronze written, saved query answered |
 | Batch and GX | `demo-batch` | 292 s | 2,846 MiB | 10,013 silver images; `gx` passed; `gx-fail` failed as expected (exit 1) |
 | Stream | `demo-stream` | 180 s | 2,888 MiB | connector RUNNING; both jobs RUNNING; first new windows 95 s after the jobs started |
-| Orchestration | `demo-orchestration` | 563 s | 3,377 MiB | two normal `lake_batch` runs succeeded (the triggered one and the daily one); the fault-demo run failed, as it should |
+| Orchestration | `demo-orchestration` | 563 s | 3,377 MiB | two normal `lake_batch` runs succeeded (the triggered one and the daily one); the fault-demo run failed |
 | Feature store | `demo-features` | 75 s | 776 MiB | registry, `feast apply`, materialise, three online lookups |
 | Freshen | `demo-freshen` | 441 s | 3,720 MiB | commit to online 102.7, 120.5 and 128.6 s; offline checks 3 of 3 |
+
+A later re-run of `demo-orchestration` in a new clone (589 s, after `demo-batch`) includes `airflow-fault-check`, which fails the demo unless the fault run stopped at the gate. It printed: the six tasks before the gate success, `gx_gate` failed, `gold`, `feast_materialize` and `snapshot_report` upstream_failed, `drop_faults` (the clean-up of the faulty copy) success. Given the normal run's states, the check fails. In the same clone `flink-metrics` showed real counts while `demo-stream` was up (for example 223 records in and 216 out at the source of the Table API job).
 
 Each `stop-<stage>` took 1 to 34 s and left no container of the project behind. The lake's peak memory is from a second `demo-lake` on the same volumes (59 s), because the first sample file was overwritten.
 
