@@ -1,4 +1,4 @@
-%%{init: {"theme": "base", "htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 260, "curve": "basis", "nodeSpacing": 40, "rankSpacing": 55}, "themeVariables": {"fontFamily": "Nunito, sans-serif", "fontSize": "16px", "primaryColor": "#ffffff", "primaryBorderColor": "#495057", "lineColor": "#495057", "textColor": "#212529"}}}%%
+%%{init: {"theme": "base", "fontFamily": "Nunito, sans-serif", "htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 260, "curve": "basis", "nodeSpacing": 40, "rankSpacing": 55}, "themeVariables": {"fontFamily": "Nunito, sans-serif", "fontSize": "16px", "primaryColor": "#ffffff", "primaryBorderColor": "#495057", "lineColor": "#495057", "textColor": "#212529"}}}%%
 %% Batch path as the Airflow DAG lake_batch runs it: one Spark (or Feast) container per task.
 flowchart TB
   t1["1 upload_images<br/>sample to MinIO raw"] --> t2["2 bronze<br/>MERGE from the manifest"]
@@ -12,19 +12,19 @@ flowchart TB
   t8 --> t9["9 feast_materialize<br/>gold to Valkey"]
   t9 --> t10["10 snapshot_report<br/>snapshot ids, digest"]
   t7 -->|"exit 1: expectation failed, no retry"| e1["run failed<br/>gold and later tasks upstream_failed"]
-  t7 -->|"other exit: infrastructure, retried"| t7
-  t6 -.-> t11["11 drop_faults<br/>fault demo only"]
-  t7 -.-> t11
+  t7 -->|"other exit: retried locally, not on GKE"| t7
+  t6 -->|fault demo only| t11["11 drop_faults<br/>fault demo only"]
+  t7 -->|"fault demo, even after exit 1"| t11
   subgraph KEY["Key"]
     direction LR
     k1["task"]
     k2["error branch"]
-    k3["dashed line: fault demo only"]
+    k1 ~~~ k2
   end
+  t10 ~~~ KEY
+  e1 ~~~ KEY
   classDef task fill:#e7f5ff,stroke:#1971c2,color:#212529
   classDef fail fill:#fff5f5,stroke:#c92a2a,color:#212529
   class t1,t2,t3,t4,t5,t6,t7,t8,t9,t10,t11,k1 task
   class e1,k2 fail
-  class k3 note
-  classDef note fill:#ffffff,stroke:#ffffff,color:#212529
   style KEY fill:#ffffff,stroke:#adb5bd

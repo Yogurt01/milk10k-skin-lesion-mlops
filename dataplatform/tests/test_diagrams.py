@@ -35,3 +35,23 @@ def test_mermaid_cli_is_pinned_and_offline():
     assert re.search(r"^MERMAID_IMAGE := minlag/mermaid-cli:[0-9.]+@sha256:[0-9a-f]{64}$", makefile, re.M)
     recipe = makefile.split("\ndiagrams:", 1)[1].split("\n\n", 1)[0]
     assert "--network none" in recipe and "$(MERMAID_IMAGE)" in recipe
+
+
+def dashed_edges(name: str) -> set[tuple[str, str]]:
+    text = (DIAGRAMS / f"{name}.mmd").read_text()
+    return set(re.findall(r"^\s*(\w+)\s*-\.->(?:\|[^|]*\|)?\s*(\w+)", text, re.M))
+
+
+def test_dashed_lines_follow_one_rule_per_diagram():
+    assert dashed_edges("overview") == {("api", "kafka"), ("flink", "grafana"), ("feast", "mlflow")}  # extensions
+    assert dashed_edges("batch-path") == set() and dashed_edges("gke-deployment") == set()
+    stream = dashed_edges("stream-path")
+    assert stream and all("reg" in edge for edge in stream)  # schema registry only
+    assert "dashed line: optional extension" in (DIAGRAMS / "overview.mmd").read_text()
+    assert "dashed line: schema registry" in (DIAGRAMS / "stream-path.mmd").read_text()
+
+
+def test_font_has_a_generic_fallback_in_the_rendered_svg():
+    for src in DIAGRAMS.glob("*.mmd"):
+        assert '"fontFamily": "Nunito, sans-serif"' in src.read_text().splitlines()[0], src.name
+        assert "font-family:Nunito,sans-serif" in src.with_suffix(".svg").read_text(), src.name

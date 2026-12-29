@@ -1,4 +1,4 @@
-%%{init: {"theme": "base", "htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 260, "curve": "basis", "nodeSpacing": 40, "rankSpacing": 55}, "themeVariables": {"fontFamily": "Nunito, sans-serif", "fontSize": "16px", "primaryColor": "#ffffff", "primaryBorderColor": "#495057", "lineColor": "#495057", "textColor": "#212529"}}}%%
+%%{init: {"theme": "base", "fontFamily": "Nunito, sans-serif", "htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 260, "curve": "basis", "nodeSpacing": 40, "rankSpacing": 55}, "themeVariables": {"fontFamily": "Nunito, sans-serif", "fontSize": "16px", "primaryColor": "#ffffff", "primaryBorderColor": "#495057", "lineColor": "#495057", "textColor": "#212529"}}}%%
 %% Stream path: a clinic change becomes windowed features in the online and the offline store.
 flowchart TB
   w["1 writer<br/>synthetic visits"] --> db["2 clinic-db<br/>wal_level=logical"]
@@ -6,6 +6,9 @@ flowchart TB
   dbz -->|Avro| cdc["5 Kafka<br/>cdc.clinic.*"]
   dbz -.->|schema| reg["Apicurio registry<br/>rule BACKWARD"]
   reg -.->|incompatible: HTTP 409| e1["schema refused"]
+  j1 -.->|schema lookup| reg
+  j2 -.->|schema lookup| reg
+  fr -.->|schema lookup| reg
   cdc --> j1["6a Table API job<br/>event-time windows"]
   cdc --> j2["6b DataStream job<br/>event-time windows"]
   j1 --> o1["stream.lesion-activity"]
@@ -19,12 +22,14 @@ flowchart TB
     direction LR
     k1["step or topic"]
     k2["error branch"]
-    k3["dashed line: schema check"]
+    k3["dashed line: schema registry"]
+    k1 ~~~ k2 ~~~ k3
   end
+  e1 ~~~ KEY
   classDef step fill:#e7f5ff,stroke:#1971c2,color:#212529
   classDef fail fill:#fff5f5,stroke:#c92a2a,color:#212529
   class w,db,dbz,cdc,reg,j1,j2,o1,o2,o3,fr,val,push,k1 step
   class e1,e2,k2 fail
-  class k3 note
   classDef note fill:#ffffff,stroke:#ffffff,color:#212529
+  class k3 note
   style KEY fill:#ffffff,stroke:#adb5bd

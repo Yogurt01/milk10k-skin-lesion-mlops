@@ -1,11 +1,11 @@
-%%{init: {"theme": "base", "htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 260, "curve": "basis", "nodeSpacing": 40, "rankSpacing": 55}, "themeVariables": {"fontFamily": "Nunito, sans-serif", "fontSize": "16px", "primaryColor": "#ffffff", "primaryBorderColor": "#495057", "lineColor": "#495057", "textColor": "#212529"}}}%%
+%%{init: {"theme": "base", "fontFamily": "Nunito, sans-serif", "htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 200, "curve": "basis", "nodeSpacing": 25, "rankSpacing": 50}, "themeVariables": {"fontFamily": "Nunito, sans-serif", "fontSize": "16px", "primaryColor": "#ffffff", "primaryBorderColor": "#495057", "lineColor": "#495057", "textColor": "#212529"}}}%%
 %% GKE deployment: what the two Terraform roots create, what runs in the cluster, where the full set lives.
 flowchart TB
-  operator(["operator<br/>runbook, one session"])
-  isic["ISIC Archive<br/>image URLs"]
+  operator(["operator<br/>runbook, leftover check"])
+  isic["ISIC Archive snapshot zip<br/>public S3 bucket"]
   subgraph GCP["Google Cloud project"]
     subgraph BASE["Terraform root base: kept between sessions"]
-      land["bucket *-dp-landing<br/>zip, sample, catalog dumps"]
+      land["bucket *-dp-landing<br/>snapshot metadata, sample, catalog dumps<br/>(zip removed after the unpack check)"]
       lakeb["bucket *-dp-lake<br/>full-set images, warehouse"]
       ar["Artifact Registry<br/>images from Cloud Build"]
       disk["disk dp-catalog<br/>catalog-db data"]
@@ -13,16 +13,22 @@ flowchart TB
     subgraph GKE["GKE cluster: Terraform root cluster, destroyed after each session"]
       nslake["ns lake<br/>MinIO, catalog-db, Valkey"]
       nsbatch["ns batch<br/>SparkApplications, Feast and clinic jobs"]
+      unpack["unpack Job in ns batch<br/>zip members to image objects"]
       nsstream["ns stream<br/>Kafka, registry, Connect, clinic-db,<br/>two FlinkDeployments"]
       nsair["ns airflow<br/>Airflow chart, airflow-db"]
       ops["Spark Operator, Flink Kubernetes Operator"]
       pools["pools: core 2 x e2-standard-4<br/>batch 0-1 x e2-standard-4 Spot"]
     end
   end
-  isic -->|Storage Transfer, URL list| land
-  operator -->|"apply, destroy, leftover check"| GKE
-  land -->|FUSE, read-only| nsbatch
-  nsbatch -->|Workload Identity| lakeb
+  isic -->|"Storage Transfer, URL list"| land
+  operator -->|"base root: applied once, kept"| BASE
+  operator -->|"cluster root: apply, destroy each session"| GKE
+  land -->|"FUSE: zip"| unpack
+  unpack -->|images| lakeb
+  land -->|"FUSE: sample"| nsbatch
+  nsbatch -->|"bronze, silver"| lakeb
+  nsbatch -->|"sample lake: catalog-db, MinIO"| nslake
+  nsstream -->|"Flink checkpoints in MinIO"| nslake
   disk -->|static PV| nslake
   ar -->|images| GKE
   ops --> nsbatch
@@ -33,11 +39,13 @@ flowchart TB
     k1["Kubernetes"]
     k2["Google Cloud"]
     k3["outside"]
+    k1 ~~~ k2 ~~~ k3
   end
+  GCP ~~~ KEY
   classDef k8s fill:#e3fafc,stroke:#0c8599,color:#212529
   classDef cloud fill:#ebfbee,stroke:#2f9e44,color:#212529
   classDef outside fill:#f8f9fa,stroke:#495057,color:#212529
-  class nslake,nsbatch,nsstream,nsair,ops,pools,k1 k8s
+  class unpack,nslake,nsbatch,nsstream,nsair,ops,pools,k1 k8s
   class land,lakeb,ar,disk,k2 cloud
   class isic,operator,k3 outside
   style KEY fill:#ffffff,stroke:#adb5bd
