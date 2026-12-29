@@ -25,6 +25,12 @@ On an earlier run, `ingest` took about 1 minute on the sample (upload 44 s, bron
 
 Memory on the sample (`docker stats --no-stream`): about 0.9 GiB idle (Trino 761 MiB, MinIO 125 MiB, catalog 19 MiB); peak 2.5 GiB during the bronze job (Spark 1.1 GiB, Trino 0.9 GiB, MinIO 0.4 GiB).
 
+## Sample download
+
+`make -C dataplatform fetch-sample` installs the ISIC Archive's official CLI, `isic-cli` 12.8.0, as an isolated uv tool, with `retryable-requests` 0.1.2 pinned, because the CLI does not pin it and the newest release breaks it. Per-image licence and attribution come from the ISIC Archive API through that CLI.
+
+The download resumes when interrupted, skips files whose sha256 already matches, and rewrites the manifest. Under `$DP_DATA_DIR/isic2018_task3_train/` it writes the zip, `images/`, `manifest.csv` (object_key, bytes, sha256, source_dataset, source_package_url, licence, licence_level, attribution, isic_id, patient_id, lesion_id) and `manifest.meta.json` (package URL and sha256, metadata source).
+
 ## Tables
 
 | Table | Rows (sample) | Partitioned by | Source |

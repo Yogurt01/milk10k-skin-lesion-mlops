@@ -12,6 +12,14 @@ Design: [extensions-design.md](extensions-design.md). These are add-ons, not sta
 make -C dataplatform scan-images    # no stack needed; report only, SCAN_FAIL_ON=critical to enforce
 ```
 
+## Changes in the main project
+
+Everything else of the data platform lives in `dataplatform/`. Outside it, only these changed:
+
+- the API's opt-in prediction-event publisher behind the flag `PREDICTION_EVENTS` (off by default): `events.py`, a few lines in `settings.py` and `api.py`, an optional `events` extra in `serving/pyproject.toml`, the flag's variables (empty) in `.env.example`, one paragraph in `serving/README.md`, and its test;
+- one Prometheus scrape job and one Grafana dashboard for the drift view;
+- the repository check, which now also covers `dataplatform/docs/diagrams/`, and one line in `.gitignore`.
+
 ## Evidence
 
 | Item | Evidence |

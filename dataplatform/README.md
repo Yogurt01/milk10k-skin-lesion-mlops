@@ -1,6 +1,6 @@
 # Data platform
 
-A skin-lesion data platform that feeds the MILK10k model: object storage and lakehouse tables, batch and stream processing, data validation, orchestration and a feature store. It runs as a local Compose stack on a laptop, one stage at a time, on a 10,015-image ISIC sample. Four parts were also deployed on GKE, where Spark processed the full ISIC set (114 GB). Everything of the data platform lives in this folder. Outside it, only a few main-project files changed: an opt-in prediction-event flag in the API (off by default) with its test, a Prometheus job and a Grafana dashboard, and the repository check, which now also covers this folder's diagrams. This is a course project: research and teaching use only, not a medical device, and the clinic data are synthetic.
+A skin-lesion data platform that feeds the MILK10k model: object storage and lakehouse tables, batch and stream processing, data validation, orchestration and a feature store. It runs as a local Compose stack on a laptop, one stage at a time, on a 10,015-image ISIC sample. Four parts were also deployed on GKE, where Spark processed the full ISIC set (114 GB). Everything lives in this folder, apart from a few small main-project changes listed in [docs/extensions.md](docs/extensions.md#changes-in-the-main-project). This is a course project: research and teaching use only, not a medical device, and the clinic data are synthetic.
 
 ![Overview: the services of the local stack and how they connect to the main project](docs/diagrams/overview.svg)
 
@@ -18,7 +18,7 @@ A skin-lesion data platform that feeds the MILK10k model: object storage and lak
 
 ## Quick start
 
-Needs Docker with Compose v2, GNU make, Python 3.12 or newer, [uv](https://docs.astral.sh/uv/) and `setfacl` (Ubuntu package `acl`). The largest stage, the freshen demo, peaked at 3,927 MiB of container memory on an earlier run. Run everything from the repository root.
+Needs Docker with Compose v2, GNU make, Python 3.12 or newer, [uv](https://docs.astral.sh/uv/) and `setfacl` (Ubuntu package `acl`). The largest stage, the freshen demo, peaked at 3,720 MiB of container memory from a fresh clone. Run everything from the repository root.
 
 ```bash
 make -C dataplatform env             # create dataplatform/.env and fill every empty credential (prints names only)
@@ -41,7 +41,7 @@ The time and memory of each stage on a fresh clone are in [docs/README.md](docs/
 
 ## Evidence
 
-| Requirement | Where it is shown |
+| What | Where it is shown |
 |---|---|
 | Object storage: MinIO | [lake.md, Screenshots](docs/lake.md#screenshots): buckets, console, Iceberg folders |
 | SQL engine: Trino | [lake.md, Screenshots](docs/lake.md#screenshots): three saved queries; [batch.md](docs/batch.md#screenshots): a gold query |
@@ -62,7 +62,7 @@ The feature store's evidence is in [feature-store.md](docs/feature-store.md#evid
 
 ## On GKE
 
-One zonal GKE cluster ran MinIO, the Spark Operator, the Flink Kubernetes Operator and the Airflow chart. The full ISIC set reached a GCS bucket through Storage Transfer, and Spark wrote its bronze and silver tables there. Terraform has two roots: `base` (buckets, registry, catalog disk) is kept, and `cluster` is created and destroyed in each session. Seven sessions used about 9.5 cluster-hours, each ended with `terraform destroy` and a clean leftover check, and Billing shows about USD 9.35 so far against a USD 100 budget; the last session day is not complete in Billing yet.
+One zonal GKE cluster ran MinIO, the Spark Operator, the Flink Kubernetes Operator and the Airflow chart. The full ISIC set reached a GCS bucket through Storage Transfer, and Spark wrote its bronze and silver tables there. Terraform has two roots: `base` (buckets, registry, catalog disk) is kept, and `cluster` is created and destroyed in each session. Seven sessions used about 9.5 cluster-hours, each ended with `terraform destroy` and a clean leftover check. The cost was about USD 11 against a USD 100 budget: USD 9.35 billed plus about USD 1.8 estimated for the last three sessions ([cost log](docs/gke-sessions.md)).
 
 ![GKE deployment: the two Terraform roots, the cluster's namespaces and the buckets](docs/diagrams/gke-deployment.svg)
 
@@ -98,19 +98,17 @@ With a stage running: `stream-replay-test` (stream), `bronze-change-test` (batch
 - One stage at a time on a laptop; the stack is not sized for concurrent stages.
 - The clinic database and its change stream are synthetic, generated around real image and lesion ids.
 - On GKE, Spark processed the full set through bronze and silver; image statistics and gold run on the sample only.
-- The image scan is report-only, and its Jenkins stage has not run yet.
+- The image scan is report-only, and its Jenkins stage has not been run.
 
 Everything that is not done, with its reason: [docs/postponed.md](docs/postponed.md).
 
 ## Data, licence and attribution
 
-The data are ISIC Archive images. They are never stored in or redistributed from this repository: `fetch-sample` writes them to `DP_DATA_DIR`, a folder outside it. The local sample is the ISIC 2018 Task 3 training package (10,015 dermoscopic images, about 2.8 GB; <https://challenge.isic-archive.com/data/>).
+The data are ISIC Archive images. They are never stored in or redistributed from this repository: `fetch-sample` writes them to `DP_DATA_DIR`, a folder outside it, and on GKE they stay in the project's own bucket. How the sample is fetched and what its manifest holds: [docs/lake.md](docs/lake.md#sample-download).
 
-- Licence per image: CC-BY-NC, **non-commercial use only**.
+- Local sample: the ISIC 2018 Task 3 training package (10,015 dermoscopic images, about 2.8 GB; <https://challenge.isic-archive.com/data/>), CC-BY-NC, **non-commercial use only**.
+- Full set on GKE: the whole ISIC Archive snapshot (581,002 images). Each image keeps its own licence (CC-0, CC-BY or CC-BY-NC) in the metadata; because part of it is CC-BY-NC, the whole set is used non-commercially.
 - Cite the data as the challenge page requires: HAM10000 Dataset: (c) ViDIR Group, Department of Dermatology, Medical University of Vienna; MSK Dataset: (c) Anonymous. Full text and references: [docs/isic2018-citation.md](docs/isic2018-citation.md).
-- Per-image licence and attribution come from the ISIC Archive API through its official CLI, `isic-cli` 12.8.0, installed by `fetch-sample` as an isolated tool (with `retryable-requests` 0.1.2 pinned, because the CLI does not pin it and the newest release breaks it).
-
-`fetch-sample` resumes an interrupted download, skips files whose sha256 already matches, and rewrites the manifest. Under `$DP_DATA_DIR/isic2018_task3_train/` it writes the zip, `images/`, `manifest.csv` (object_key, bytes, sha256, source_dataset, source_package_url, licence, licence_level, attribution, isic_id, patient_id, lesion_id) and `manifest.meta.json` (package URL and sha256, metadata source).
 
 ## Configuration
 
