@@ -112,8 +112,10 @@ fetch-sample: ## Install isic-cli (isolated uv tool) and download the ISIC 2018 
 
 # One command per local stage: demo-<stage> starts the stage's stack and runs its demo on the sample, stop-<stage>
 # stops it (volumes are kept). One stage at a time; the order lake, batch, stream, orchestration, features, freshen
-# builds what the later stages read (see docs/README.md).
+# builds what the later stages read (see docs/README.md). Each demo first builds the images of the current commit that
+# are missing.
 demo-lake: ## Lake demo: start MinIO, catalog and Trino, upload the sample, write bronze, run a saved query
+	@docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || $(MAKE) spark-image
 	@$(MAKE) up PROFILE=lake
 	@$(MAKE) ingest
 	@$(MAKE) query Q=01_images_per_dataset
@@ -122,6 +124,8 @@ stop-lake: ## Stop the lake demo
 	@$(MAKE) down PROFILE=lake
 
 demo-batch: ## Batch demo: bronze (no change if done), clinic seed, silver, image statistics, gold, GX pass and GX fail
+	@docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || $(MAKE) spark-image
+	@$(MAKE) reports-dir
 	@$(MAKE) up PROFILE=batch
 	@$(MAKE) ingest
 	@$(MAKE) clinic-seed
