@@ -46,7 +46,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: connect
-          image: quay.io/debezium/connect@sha256:fc78a4c351028b987eb7e64b52d402433b465a7fbb6612cc41564d6db30d4f54
+          image: quay.io/debezium/connect:3.7.1.Final@sha256:fc78a4c351028b987eb7e64b52d402433b465a7fbb6612cc41564d6db30d4f54
           env:
             - {name: BOOTSTRAP_SERVERS, value: "kafka:19092"}
             - {name: GROUP_ID, value: connect-cluster}

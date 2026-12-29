@@ -1,13 +1,18 @@
 """Scan the platform's images with Trivy (make scan-images; the Image scan stage of ci/Jenkinsfile runs the same).
 
 Trivy runs as a sibling container on the host Docker daemon, pinned by digest, with a 1 GiB memory limit and its
-databases in the named volume trivy-cache. The databases are refreshed once per run, then every image is scanned
-with the updates skipped, one image at a time. Local images are read from the daemon; the MinIO image is
-pinned by digest (--remote): read from the daemon when it is there, else pulled from its registry.
+databases in the named volume trivy-cache. It uses the host's network (--network host, the default): on the default
+bridge network, lookups from the container timed out on this laptop and the database registry was reached over IPv6,
+which has no route here; the host's resolver and routes work. The databases are refreshed once per run, then every
+image is scanned with the updates skipped, one image at a time. Local images are read from the daemon; the third-party
+images we only pin (--remote: MinIO, Debezium Connect) are read from the daemon when they are there, else pulled from
+their registry.
 Reports: <out>/<name>.json and <name>.txt per image, and summary.txt.
 
-Policy (docs/extensions-design.md §4.2): --fail-on none reports only; --fail-on critical fails on a CRITICAL
-finding that has a fixed version and is not accepted in the ignore file. Each accepted finding names the CVE, the
+Policy (docs/image-scan.md, Policy): --fail-on none reports only; --fail-on critical fails on a CRITICAL
+finding that has a fixed version and is not accepted in the ignore file. Images we build must fix such a finding;
+for third-party images we only pin, each one is accepted in the ignore file with its reason (the fix has to come
+from upstream), so they stay report-only. Each accepted finding names the CVE, the
 image, the reason, the date it was added and an expiry at most 90 days later; an expired entry fails under
 --fail-on critical and is a warning otherwise.
 
@@ -115,7 +120,8 @@ def summary(results: list[Result]) -> str:
 
 def trivy(args: argparse.Namespace, *cmd: str) -> subprocess.CompletedProcess:
     return subprocess.run(
-        ["docker", "run", "--rm", "--memory", args.memory, "-v", f"{args.cache_volume}:/root/.cache/trivy",
+        ["docker", "run", "--rm", "--network", args.network, "--memory", args.memory,
+         "-v", f"{args.cache_volume}:/root/.cache/trivy",
          "-v", "/var/run/docker.sock:/var/run/docker.sock:ro", args.trivy, *cmd],
         capture_output=True, text=True,
     )  # fmt: skip
@@ -131,6 +137,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--fail-on", choices=("none", "critical"), default="none")
     parser.add_argument("--memory", default="1g")
     parser.add_argument("--cache-volume", default="trivy-cache")
+    parser.add_argument("--network", default="host", help="docker network of the Trivy containers")
     args = parser.parse_args(argv)
     if "@sha256:" not in args.trivy:
         print("the Trivy image must be pinned by digest", file=sys.stderr)
@@ -145,7 +152,7 @@ def main(argv: list[str] | None = None) -> int:
     started = time.time()
     for flag in ("--download-db-only", "--download-java-db-only"):
         done = trivy(args, "image", flag, "--quiet")
-        if done.returncode:  # one retry: a registry or DNS lookup can time out once
+        if done.returncode:  # one retry: a registry lookup can still time out once
             time.sleep(10)
             done = trivy(args, "image", flag, "--quiet")
         if done.returncode:

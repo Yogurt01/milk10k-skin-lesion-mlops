@@ -415,6 +415,8 @@ docker run --rm --memory 1g -v trivy-cache:/root/.cache/trivy -v /var/run/docker
 
 An expired entry fails the stage.
 
+*As built:* the policy splits by image. Images we build fail on a CRITICAL finding with a fix; third-party images we only pin (MinIO, Debezium Connect) stay report-only, with an ignore entry and a reason for each such finding. The enforcing mode is not enabled yet. Details: [image-scan.md, Policy](image-scan.md#policy).
+
 **Reports:**
 
 - one JSON file per image and a text table per image;

@@ -620,15 +620,17 @@ drift-down: ## Stop the drift demo: this project's drift services, then the main
 # that are not accepted in ci/trivyignore.yaml. Exit 3 = an image is not built (UNSTABLE in Jenkins).
 TRIVY_IMAGE := aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 MINIO_IMAGE := $(shell sed -n 's/^x-minio-image: &minio-image //p' compose/compose.yaml)
+DEBEZIUM_IMAGE := $(shell grep -om1 'quay.io/debezium/connect:[^ ]*' compose/compose.yaml)
 SCAN_DIR ?= reports/trivy
 SCAN_FAIL_ON ?= none
 
 .PHONY: scan-images
-scan-images: ## Trivy scan of the Spark, Flink, Feast, Airflow and MinIO images (reports in SCAN_DIR)
+scan-images: ## Trivy scan of the Spark, Flink, Feast, Airflow, MinIO and Debezium Connect images (reports in SCAN_DIR)
 	@test -n "$(MINIO_IMAGE)" || { echo "MinIO image not found in compose/compose.yaml" >&2; exit 2; }
+	@test -n "$(DEBEZIUM_IMAGE)" || { echo "Debezium image not found in compose/compose.yaml" >&2; exit 2; }
 	uv run --project . python tools/scan_images.py --trivy $(TRIVY_IMAGE) --out $(SCAN_DIR) --fail-on $(SCAN_FAIL_ON) \
 		--image spark=$(JOB_IMAGE) --image flink=$(FLINK_IMAGE) --image feast=$(FEAST_IMAGE) \
-		--image airflow=$(AIRFLOW_IMAGE) --remote minio=$(MINIO_IMAGE)
+		--image airflow=$(AIRFLOW_IMAGE) --remote minio=$(MINIO_IMAGE) --remote debezium=$(DEBEZIUM_IMAGE)
 
 cloud-build-check: ## Check the Cloud Build configs offline (pinned builder, targets, tags, substitutions)
 	uv run --project . python tools/check_cloudbuild.py

@@ -131,3 +131,32 @@ def test_the_catalog_reset_deletes_only_the_sample_lake():
     deletes = [line for line in sql.splitlines() if line.startswith("DELETE")]
     assert len(deletes) == 2 and all("WHERE catalog_name = 'lake'" in line for line in deletes)
     assert "lakegcs" not in " ".join(deletes) and "BEGIN;" in sql and "COMMIT;" in sql
+
+
+def images_of(node) -> list[str]:
+    """Every `image:` value in a manifest, in pod specs, init containers and podTemplates alike."""
+    if isinstance(node, dict):
+        found = [node["image"]] if isinstance(node.get("image"), str) else []
+        return found + [i for v in node.values() for i in images_of(v)]
+    if isinstance(node, list):
+        return [i for v in node for i in images_of(v)]
+    return []
+
+
+def test_third_party_images_on_gke_are_the_ones_compose_runs():
+    """A third-party image (pinned by digest, not built here) is the same reference on GKE as in Compose, so a re-pin
+    (a registry that drops a digest, as quay.io did for Debezium) changes both or the test fails."""
+    compose = yaml.safe_load((ROOT / "compose" / "compose.yaml").read_text())
+    pinned = {s["image"] for s in compose["services"].values() if "@sha256:" in s.get("image", "")}
+    on_gke = {}
+    for path in sorted(K8S.rglob("*.yaml")):
+        for doc in yaml.safe_load_all(path.read_text()):
+            for image in images_of(doc or {}):
+                if "GKE_PROJECT" not in image:  # images built here come from the project's registry
+                    on_gke.setdefault(image, path.relative_to(K8S).as_posix())
+    assert on_gke, "no third-party image found in deploy/k8s"
+    for image, where in on_gke.items():
+        assert "@sha256:" in image, f"{where}: {image} is not pinned by digest"
+        assert image in pinned, f"{where}: {image} is not the reference compose/compose.yaml uses"
+    debezium = {i for i in on_gke if i.startswith("quay.io/debezium/connect:")}
+    assert len(debezium) == 1 and re.search(r":\d+\.\d+\.\d+\.Final@sha256:[0-9a-f]{64}$", debezium.pop())
