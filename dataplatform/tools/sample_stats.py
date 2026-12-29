@@ -2,6 +2,8 @@
 
     python3 tools/sample_stats.py --project milk10k-data --seconds 180 [--every 5]
 
+SIGTERM ends the sampling early and still prints the report (a caller can sample exactly one command).
+
 The total peak is the largest sum within one sample (not the sum of the per-service peaks); both are printed.
 Job containers that Airflow starts (label dp.stage, not Compose services) are counted too, as "job-<task>".
 Memory as docker reports it (cgroup usage without the page cache), in MiB.
@@ -12,6 +14,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -67,7 +70,9 @@ def main() -> int:
     peaks: dict[str, float] = {}
     limits: dict[str, float] = {}
     total_peak, samples, start = 0.0, 0, time.monotonic()
-    while time.monotonic() - start < args.seconds:
+    stopped = []
+    signal.signal(signal.SIGTERM, lambda *_: stopped.append(True))
+    while time.monotonic() - start < args.seconds and not stopped:
         current = sample(args.project)
         if current:
             samples += 1
@@ -75,11 +80,14 @@ def main() -> int:
                 peaks[service] = max(peaks.get(service, 0.0), used)
                 limits[service] = max(limits.get(service, 0.0), limit)
             total_peak = max(total_peak, sum(used for used, _ in current.values()))
-        time.sleep(args.every)
+        end = time.monotonic() + args.every
+        while not stopped and time.monotonic() < end:
+            time.sleep(0.5)
     if not samples:
         print(f"no running containers in project {args.project}", file=sys.stderr)
         return 1
-    print(f"{samples} samples over {args.seconds} s (every {args.every} s), project {args.project}")
+    elapsed = round(time.monotonic() - start)
+    print(f"{samples} samples over {elapsed} s (every {args.every} s), project {args.project}")
     print(f"{'service':<22} {'peak MiB':>9} {'limit MiB':>10} {'peak/limit':>10}")
     for service in sorted(peaks, key=peaks.get, reverse=True):
         print(

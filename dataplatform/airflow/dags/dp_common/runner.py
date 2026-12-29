@@ -35,7 +35,8 @@ INGEST = "/opt/dataplatform/ingest"
 FEATURE_JOBS = "/opt/dataplatform/feature_repo/jobs"
 
 DOCKER_URL = "tcp://docker-api-proxy:2375"
-JOB_NETWORK = "milk10k-data_default"
+# The Compose project's default network (compose.yaml sets DP_JOB_NETWORK from the Makefile's PROJECT).
+JOB_NETWORK = os.environ.get("DP_JOB_NETWORK", "milk10k-data_default")
 JOB_MEMORY = "3g"  # the Compose spark service's limit
 # Not secret: the same values as the Compose spark service.
 PLAIN_ENV = {"AWS_REGION": "us-east-1", "S3_ENDPOINT": "http://minio:9000"}
