@@ -1,0 +1,30 @@
+%%{init: {"theme": "base", "htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 260, "curve": "basis", "nodeSpacing": 40, "rankSpacing": 55}, "themeVariables": {"fontFamily": "Nunito, sans-serif", "fontSize": "16px", "primaryColor": "#ffffff", "primaryBorderColor": "#495057", "lineColor": "#495057", "textColor": "#212529"}}}%%
+%% Stream path: a clinic change becomes windowed features in the online and the offline store.
+flowchart TB
+  w["1 writer<br/>synthetic visits"] --> db["2 clinic-db<br/>wal_level=logical"]
+  db -->|3 logical replication| dbz["4 Debezium Connect<br/>flattened rows"]
+  dbz -->|Avro| cdc["5 Kafka<br/>cdc.clinic.*"]
+  dbz -.->|schema| reg["Apicurio registry<br/>rule BACKWARD"]
+  reg -.->|incompatible: HTTP 409| e1["schema refused"]
+  cdc --> j1["6a Table API job<br/>event-time windows"]
+  cdc --> j2["6b DataStream job<br/>event-time windows"]
+  j1 --> o1["stream.lesion-activity"]
+  j1 -->|late: window closed| e2["dropped, counted"]
+  j2 --> o2["stream.patient-visits"]
+  j2 -->|late: window fired| o3["stream.late-events"]
+  o1 --> fr["7 freshen consumer"]
+  fr -->|8 push| val["Valkey<br/>online"]
+  fr -->|8 push| push["push table<br/>Iceberg, offline"]
+  subgraph KEY["Key"]
+    direction LR
+    k1["step or topic"]
+    k2["error branch"]
+    k3["dashed line: schema check"]
+  end
+  classDef step fill:#e7f5ff,stroke:#1971c2,color:#212529
+  classDef fail fill:#fff5f5,stroke:#c92a2a,color:#212529
+  class w,db,dbz,cdc,reg,j1,j2,o1,o2,o3,fr,val,push,k1 step
+  class e1,e2,k2 fail
+  class k3 note
+  classDef note fill:#ffffff,stroke:#ffffff,color:#212529
+  style KEY fill:#ffffff,stroke:#adb5bd

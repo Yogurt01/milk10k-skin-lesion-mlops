@@ -1,0 +1,59 @@
+%%{init: {"theme": "base", "htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 260, "curve": "basis", "nodeSpacing": 40, "rankSpacing": 55}, "themeVariables": {"fontFamily": "Nunito, sans-serif", "fontSize": "16px", "primaryColor": "#ffffff", "primaryBorderColor": "#495057", "lineColor": "#495057", "textColor": "#212529"}}}%%
+%% Overview: what runs in the local stack and how it connects to the main project.
+flowchart TB
+  isic["ISIC 2018 sample<br/>folder outside the repo"]
+  clinic["clinic-db<br/>PostgreSQL, synthetic"]
+  api["MILK10k API<br/>main project"]
+  airflow["Airflow<br/>DAG lake_batch"]
+  jenkins["Jenkins phase 2 job<br/>lint, tests, locks"]
+  spark["Spark jobs<br/>bronze, silver, gold"]
+  gx["Great Expectations<br/>checkpoints on silver"]
+  connect["Debezium Connect<br/>CDC"]
+  kafka["Kafka<br/>+ Apicurio registry"]
+  flink["Flink<br/>two PyFlink jobs"]
+  feast["Feast<br/>offline store = lake"]
+  valkey["Valkey<br/>online store"]
+  minio["MinIO<br/>raw images, Iceberg files"]
+  catalog["Iceberg JDBC catalog<br/>PostgreSQL"]
+  trino["Trino<br/>SQL"]
+  grafana["Prometheus + Grafana<br/>main project"]
+  mlflow["MLflow store<br/>main project"]
+  isic -->|ingest| spark
+  clinic -->|JDBC, read-only| spark
+  clinic -->|logical replication| connect
+  airflow -->|runs each task| spark
+  airflow -->|gate| gx
+  airflow -->|materialise| feast
+  jenkins -.->|DAG tests| airflow
+  connect --> kafka
+  api -.->|prediction events| kafka
+  kafka <-->|windows| flink
+  kafka -->|freshen consumer| feast
+  flink -.->|drift metrics| grafana
+  spark -->|Iceberg tables| minio
+  gx -->|reads silver| minio
+  feast -->|reads gold| minio
+  feast --> valkey
+  feast -.->|training-set lineage| mlflow
+  trino -->|queries| minio
+  spark --- catalog
+  trino --- catalog
+  subgraph KEY["Key"]
+    direction LR
+    k1["local Compose stack"]
+    k2["outside the stack"]
+    k3["observability"]
+    k4["CI"]
+    k5["dashed line: optional extension"]
+  end
+  classDef zone fill:#e7f5ff,stroke:#1971c2,color:#212529
+  classDef outside fill:#f8f9fa,stroke:#495057,color:#212529
+  classDef obs fill:#fff4e6,stroke:#e8590c,color:#212529
+  classDef ci fill:#f3f0ff,stroke:#7048e8,color:#212529
+  classDef note fill:#ffffff,stroke:#ffffff,color:#212529
+  class clinic,airflow,spark,gx,connect,kafka,flink,feast,valkey,minio,catalog,trino,k1 zone
+  class isic,api,mlflow,k2 outside
+  class grafana,k3 obs
+  class jenkins,k4 ci
+  class k5 note
+  style KEY fill:#ffffff,stroke:#adb5bd
