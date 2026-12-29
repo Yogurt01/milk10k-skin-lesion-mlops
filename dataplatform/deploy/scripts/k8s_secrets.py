@@ -86,6 +86,10 @@ CONFIGMAPS: dict[tuple[str, str], list[Path]] = {
     ("stream", "registry-init"): [ROOT / "registry" / "init.sh"],
     ("stream", "connect-cdc"): [ROOT / "connect" / "clinic-cdc.json"],
     ("stream", "stream-tools"): [ROOT / "flink" / "tools" / "tail.py", ROOT / "flink" / "tools" / "avro_wire.py"],
+    ("stream", "stream-replay"): [
+        ROOT / "flink" / "tests" / "replay_produce.py",
+        ROOT / "flink" / "tests" / "replay_events.json",
+    ],
     ("batch", "clinic-writer"): [ROOT / "clinic" / "writer.py", ROOT / "clinic" / "seed.py"],
 }
 AIRFLOW_DB_HOST = "airflow-db.airflow.svc.cluster.local:5432"

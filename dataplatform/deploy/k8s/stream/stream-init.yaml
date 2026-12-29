@@ -1,8 +1,8 @@
-# One-shot setup of the stream on GKE, as the Compose services kafka-init and registry-init and `make cdc-register`
-# (runbook step 15). Each job is idempotent and runs the repository script from a ConfigMap (k8s_secrets.py):
+# One-shot setup of the stream on GKE, as the Compose services kafka-init and registry-init (runbook steps 15a and
+# 15b). Each job is idempotent and runs the repository script from a ConfigMap (k8s_secrets.py):
 # - kafka-init: the topics of the Flink jobs and the late-event topic (kafka/init.sh; CDC topics come from Connect);
-# - registry-init: global compatibility BACKWARD (registry/init.sh);
-# - cdc-register: PUT of connect/clinic-cdc.json to Connect once its REST API answers (HTTP 200 or 201).
+# - registry-init: global compatibility BACKWARD (registry/init.sh).
+# The connector is registered by connect-register.yaml, only where Connect runs (session 4b).
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -72,43 +72,3 @@ spec:
         - name: init
           configMap:
             name: registry-init
----
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: cdc-register
-  namespace: stream
-spec:
-  backoffLimit: 3
-  ttlSecondsAfterFinished: 7200
-  template:
-    spec:
-      restartPolicy: Never
-      automountServiceAccountToken: false
-      enableServiceLinks: false
-      nodeSelector:
-        pool: core
-      securityContext:
-        seccompProfile:
-          type: RuntimeDefault
-      containers:
-        - name: register
-          image: quay.io/debezium/connect@sha256:254bbc0b38130a78f825f751eaf383b9446cdccde8071468b82d865d7a2279ff
-          command: ["bash", "-c"]
-          args:
-            - >-
-              set -euo pipefail; url=http://connect:8083/connectors/clinic-cdc;
-              for i in $(seq 1 60); do curl -fsS -o /dev/null http://connect:8083/connectors && break; sleep 5; done;
-              code=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json'
-              --data-binary @/cdc/clinic-cdc.json "$url/config");
-              echo "connector clinic-cdc: HTTP $code"; test "$code" = 200 -o "$code" = 201;
-              sleep 10; curl -fsS "$url/status"; echo
-          resources:
-            requests: {cpu: 50m, memory: 64Mi}
-            limits: {memory: 128Mi}
-          volumeMounts:
-            - {name: cdc, mountPath: /cdc, readOnly: true}
-      volumes:
-        - name: cdc
-          configMap:
-            name: connect-cdc
