@@ -52,7 +52,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: unpack
-          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-d14950e
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d
           command:
             - python3
             - /opt/dataplatform/jobs/unpack_snapshot.py

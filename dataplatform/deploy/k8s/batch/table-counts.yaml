@@ -18,7 +18,7 @@ spec:
         pool: core
       containers:
         - name: counts
-          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-d14950e
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d
           command: ["/opt/spark/bin/spark-submit", "/opt/dataplatform/checks/table_counts.py"]
           env:
             - {name: AWS_REGION, value: us-east-1}

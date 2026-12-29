@@ -29,7 +29,7 @@ from dp_common.runner import FEAST_SECRET_ENV, K8S_SECRETS, SECRET_ENV  # noqa: 
 REGISTRY = "us-central1-docker.pkg.dev/{project}/milk10k-data"
 # The job images of the session: the tags pushed by Cloud Build (docs/gke-sessions.md). The manifests use the same.
 IMAGES = {
-    "DP_JOB_IMAGE": "spark:4.1.4-iceberg1.12.0-py3.12-d14950e",
+    "DP_JOB_IMAGE": "spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d",
     "DP_FEAST_IMAGE": "feast:0.69.0-py3.12-38f5fcb",
 }
 
