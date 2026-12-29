@@ -21,7 +21,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: register
-          image: quay.io/debezium/connect@sha256:254bbc0b38130a78f825f751eaf383b9446cdccde8071468b82d865d7a2279ff
+          image: quay.io/debezium/connect@sha256:fc78a4c351028b987eb7e64b52d402433b465a7fbb6612cc41564d6db30d4f54
           command: ["bash", "-c"]
           args:
             - >-

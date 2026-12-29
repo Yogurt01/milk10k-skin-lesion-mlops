@@ -75,20 +75,20 @@ def cdc() -> str:
             topic = line.split(":")[0]
             out += ["", line]
             if "visits" in topic:
-                out.append(f"{'OP':<3} {'VISIT':>7} {'PATIENT':<10} {'VISIT_AT':<26} {'TYPE':<14} SOURCE_TS")
+                out.append(f"{'OP':<3} {'VISIT':>7} {'PATIENT':<10} {'VISIT_AT':<28} {'TYPE':<14} SOURCE_TS")
             else:
-                out.append(f"{'OP':<3} {'OBS':>7} {'LESION':<11} {'OBSERVED_AT':<26} {'DIAM_MM':>7} SOURCE_TS")
+                out.append(f"{'OP':<3} {'OBS':>7} {'LESION':<11} {'OBSERVED_AT':<28} {'DIAM_MM':>7} SOURCE_TS")
         elif line.startswith("    {") and topic:
             r = json.loads(line)
             ts = r.get("__source_ts_ms")
             src = "" if ts is None else datetime.fromtimestamp(ts / 1000, UTC).strftime("%H:%M:%S.%f")[:-3] + "Z"
             if "visits" in topic:
-                row = f"{r['__op']:<3} {r['visit_id']:>7} {r['patient_id']:<10} {r['visit_at']:<26} "
+                row = f"{r['__op']:<3} {r['visit_id']:>7} {r['patient_id']:<10} {r['visit_at']:<28} "
                 row += f"{r['visit_type']:<14} "
             else:
                 diam = r.get("diameter_mm")
                 d = "" if diam is None else f"{diam:.1f}"
-                row = f"{r['__op']:<3} {r['observation_id']:>7} {r['lesion_id']:<11} {r['observed_at']:<26} {d:>7} "
+                row = f"{r['__op']:<3} {r['observation_id']:>7} {r['lesion_id']:<11} {r['observed_at']:<28} {d:>7} "
             out.append(row + src)
     return "\n".join(out[1:]) + "\n\n" + windows()
 
@@ -105,7 +105,7 @@ def group_rows(groups: tuple[str, ...]) -> list[str]:
 
 def feast() -> str:
     """feast-apply's view lines, the freshen consumer's start and last pushes, and its group lag."""
-    keep = ("Created", "Deploying", "Applying", "push table", "No changes")
+    keep = ("ready:", "Created", "Deploying", "Applying", "No changes")
     apply_lines = [
         line for line in kubectl("logs", "job/feast-apply", "-n", "batch").splitlines() if any(k in line for k in keep)
     ]
