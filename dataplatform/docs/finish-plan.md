@@ -107,16 +107,16 @@ No scene needs a new GKE session. A live cluster in the video (for example `kube
 
 | Item | Status | Link it will point to |
 |---|---|---|
-| Every requirement row has evidence and one README line pointing to it | evidence complete; README lines missing for the five GKE rows and the cost | README evidence table (section 2) |
-| Each local stage starts with one documented command on the sample from a fresh clone and stops cleanly | not met: multi-command blocks, no fresh-clone run | README quick start; run guides; the fresh-clone run record |
+| Every requirement row has evidence and one README line pointing to it | met in the first pass: one README line per row, the GKE rows and the cost included | [README evidence table](../README.md#evidence) |
+| Each local stage starts with one documented command on the sample from a fresh clone and stops cleanly | met in the first pass: `demo-<stage>` and `stop-<stage>`, run from a fresh clone | [README quick start](../README.md#quick-start), [fresh-clone run](README.md#fresh-clone-run) |
 | Flink uses event-time windows with watermarks; the output shows window bounds | met | `docs/stream.md` (window and watermark shots), `gke-window-output.png` |
 | A GX failure stops the Airflow DAG; one passing and one failing run | met | `orch-airflow-success.png`, `orch-airflow-gx-stopped.png` |
 | Four GKE deployments evidenced; every session ended with destroy; spend logged and under USD 100 | met; the last day's billing is completed later (USD 9.35 billed so far) | [gke-sessions.md](gke-sessions.md) |
 | At least 100 GB in the lake, measured, and processed by Spark on GKE | met: 114.16 GB; `full-bronze` and `full-silver` on 581,002 images | `gke-lake-size.png`, `gke-spark-full.png` |
 | Main project CI green and its parity test passing on the final commit | to check on the final commit (the last recorded build was UNSTABLE only because the local Kubernetes cluster was stopped) | the Jenkins build of the final commit |
 | No data, secrets, ids or personal paths in git; ISIC licences and attribution in the README | met so far (`make hygiene`, scans of every diff); final scan at the end | README licence section, [isic2018-citation.md](isic2018-citation.md) |
-| README explains install and run in detail; the video shows the technologies and the full flow | not met | README; video link |
-| Every extension is done with evidence or marked postponed with a reason | in part: three done, the rest open (section 6) | postponed list in the README |
+| README explains install and run in detail; the video shows the technologies and the full flow | README: met in the first pass; video: recorded after the multi-source work | [README](../README.md); video link to come |
+| Every extension is done with evidence or marked postponed with a reason | in part: three done, the rest listed with reasons; the multi-source rows follow that work | [postponed.md](postponed.md) |
 
 ## 6. Postponed list (draft; now in postponed.md)
 
