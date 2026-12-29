@@ -87,6 +87,8 @@ The last step of each session writes a `pg_dump` of the catalog database (Iceber
 
 ## 4. Deployments
 
+![GKE deployment: the two Terraform roots, the cluster's namespaces and the buckets](diagrams/gke-deployment.svg)
+
 ### 4.1 Layout
 
 ```

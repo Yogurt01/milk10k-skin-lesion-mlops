@@ -1,6 +1,6 @@
 # Orchestration design: Airflow
 
-Airflow runs the batch path of the lake as one DAG, `lake_batch`, and a second Jenkins job checks this folder on every push of the `phase2` branch. Versions and sources: [versions.md](versions.md), section "Orchestration stage". Ports: [ports.md](ports.md). Earlier stages: [batch-design.md](batch-design.md) (jobs, GX gate exit codes), [stream-design.md](stream-design.md) §12 (clinic-db writer rows). How to run it: [README](../README.md#orchestration-airflow).
+Airflow runs the batch path of the lake as one DAG, `lake_batch`, and a second Jenkins job checks this folder on every push of the `phase2` branch. Versions and sources: [versions.md](versions.md), section "Orchestration stage". Ports: [ports.md](ports.md). Earlier stages: [batch-design.md](batch-design.md) (jobs, GX gate exit codes), [stream-design.md](stream-design.md) §12 (clinic-db writer rows). How to run it: [orchestration.md](orchestration.md).
 
 Memory budget: about 6 GB, with Trino, Kafka and Flink off. The DAG does not need them.
 

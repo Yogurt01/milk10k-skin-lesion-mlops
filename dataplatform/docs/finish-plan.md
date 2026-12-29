@@ -1,8 +1,19 @@
 # Finish plan (working file)
 
-Plan for the last documentation pass of the data platform: the README, the architecture diagrams, the demo video, the done-check and the list of what is left. It is a working file: it is removed, or reduced to the postponed list, when the pass is finished. Nothing in it is built yet.
+Plan for the last documentation pass of the data platform: the README, the architecture diagrams, the demo video, the done-check and the list of what is left. It is a working file: it is removed when the pass is finished. Sections 1 to 7 are the plan as reviewed; what the first pass changed is below.
 
-Order of work: a first pass now (README, diagrams, video draft), then the multi-source extension, then the final pass (README and evidence updated for the extension, final video, done-check). The repository's top-level README gets its data-platform section only after the main project is submitted; until then all of this stays in `dataplatform/`.
+Order of work: a first pass (README, guides, diagrams, one-command demos), then the multi-source extension, then the final pass (README and evidence updated for the extension, the video, the done-check). The video is recorded once, after the extension: local scenes live, GKE scenes from the saved screenshots with narration.
+
+## Done in the first pass
+
+| Plan item | Done |
+|---|---|
+| One command per stage | `make env`, `make fetch-sample`, `demo-<stage>` and `stop-<stage>` for lake, batch, stream, orchestration, features and freshen; `PROJECT=<name>` gives a separate set of containers and volumes. `down PROFILE=stream` (and `freshen`) left the background writer running and the project network in use; `down` now stops the stage's background jobs too |
+| Fresh-clone check | run from a clone outside the repository with `PROJECT=milk10k-fresh`, one stage at a time, every kept command re-run: [README.md](README.md#fresh-clone-run) |
+| README | a front page with the overview diagram, the quick start, an evidence table and the known limitations; the stage text moved, tightened, into six run guides indexed in [README.md](README.md) |
+| Diagrams | `overview`, `batch-path`, `stream-path`, `gke-deployment` as Mermaid sources with SVGs from `make diagrams` (Mermaid CLI pinned by digest, no network); the repository check covers the folder |
+| Postponed list | [postponed.md](postponed.md); the multi-source rows are filled in after that work |
+| Video | scene order as in section 4; recorded after the extension | The repository's top-level README gets its data-platform section only after the main project is submitted; until then all of this stays in `dataplatform/`.
 
 ## 1. README gaps: one command per local stage
 
@@ -107,7 +118,7 @@ No scene needs a new GKE session. A live cluster in the video (for example `kube
 | README explains install and run in detail; the video shows the technologies and the full flow | not met | README; video link |
 | Every extension is done with evidence or marked postponed with a reason | in part: three done, the rest open (section 6) | postponed list in the README |
 
-## 6. Postponed list (draft)
+## 6. Postponed list (draft; now in postponed.md)
 
 | Item | State | Reason |
 |---|---|---|
