@@ -658,8 +658,13 @@ gke-leftover-check: ## List every billable resource type in the gcloud project; 
 
 .PHONY: gke-helm-check
 AIRFLOW_CHART_VERSION := 1.22.0
-gke-helm-check: ## Render the Airflow chart with deploy/helm/airflow-values.yaml (downloads the chart; installs nothing)
+FLINK_OPERATOR_VERSION := 1.16.1
+FLINK_OPERATOR_REPO := https://downloads.apache.org/flink/flink-kubernetes-operator-$(FLINK_OPERATOR_VERSION)/
+gke-helm-check: ## Render the Airflow and Flink operator charts with their values in deploy/helm (downloads the charts; installs nothing)
 	@helm template airflow airflow --repo https://airflow.apache.org --version $(AIRFLOW_CHART_VERSION) \
 		-f deploy/helm/airflow-values.yaml > /dev/null && echo "airflow chart $(AIRFLOW_CHART_VERSION): renders"
 	@helm template airflow airflow --repo https://airflow.apache.org --version $(AIRFLOW_CHART_VERSION) \
 		-f deploy/helm/airflow-values.yaml | awk '/^kind: (Deployment|StatefulSet|Job)/{k=$$2} /^  name: /{if(k){print "  " k, $$2; k=""}}'
+	@helm template flink-kubernetes-operator flink-kubernetes-operator --repo $(FLINK_OPERATOR_REPO) \
+		--version $(FLINK_OPERATOR_VERSION) -n flink-operator -f deploy/helm/flink-operator.yaml > /dev/null \
+		&& echo "flink-kubernetes-operator chart $(FLINK_OPERATOR_VERSION): renders"

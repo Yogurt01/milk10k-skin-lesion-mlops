@@ -1,0 +1,42 @@
+# Window-output check on GKE (runbook step 15), as `make kafka-tail` locally: flink/tools/tail.py (ConfigMap
+# stream-tools) decodes the last records of the two Flink output topics with the registry, in PyFlink local mode on
+# the Flink image (its own mini cluster, no slot of the running jobs). Each line shows the window bounds
+# (window_start, window_end) and the counts of one key. Applied again for a later look (delete the job first).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: stream-check
+  namespace: stream
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 7200
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: tail
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/flink:2.3.1-py3.12-f1b62b8
+          command: ["bash", "-c"]
+          args:
+            - >-
+              set -e; for topic in stream.lesion-activity stream.patient-visits; do
+              echo "== $topic"; python /opt/dataplatform/flink/tools/tail.py --topic "$topic" --last 5; done
+          env:
+            - {name: KAFKA_BOOTSTRAP, value: "kafka:19092"}
+            - {name: REGISTRY_URL, value: "http://schema-registry:8080/apis/ccompat/v7"}
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: tools, mountPath: /opt/dataplatform/flink/tools, readOnly: true}
+      volumes:
+        - name: tools
+          configMap:
+            name: stream-tools

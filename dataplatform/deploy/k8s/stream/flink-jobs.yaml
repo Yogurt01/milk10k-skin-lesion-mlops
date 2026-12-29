@@ -1,0 +1,123 @@
+# The two PyFlink jobs on GKE as FlinkDeployments of the Flink Kubernetes Operator 1.16.1 (docs/gke-design.md §4.4),
+# in application mode from the Flink image (jobs baked in at /opt/dataplatform/flink/jobs), unchanged and with the
+# local defaults (5 min tumbling windows, 1 min watermark), as `make flink-submit-table` and
+# `make flink-submit-datastream` run them in Compose:
+# - flink-lesion-activity (Table API): cdc.clinic.lesion_observations -> stream.lesion-activity;
+# - flink-patient-visits (DataStream API): cdc.clinic.visits -> stream.patient-visits, late events to
+#   stream.late-events.
+# Both read the in-cluster Kafka (kafka:19092) and registry (schema-registry:8080) by their default names. Checkpoints
+# every 10 s and savepoints go to MinIO (s3://lakehouse/flink/<job>/, the lake user, Secret flink-s3) through the
+# Flink S3 plugin that ships in the image under opt/ (ENABLE_BUILT_IN_PLUGINS). Upgrade mode stateless: a restart
+# resumes from the Kafka offsets the jobs commit on each checkpoint. One TaskManager with one slot per job, on core.
+# GKE_PROJECT is replaced when applied.
+apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: flink-lesion-activity
+  namespace: stream
+spec:
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/flink:2.3.1-py3.12-f1b62b8
+  flinkVersion: v2_3
+  serviceAccount: flink
+  flinkConfiguration:
+    taskmanager.numberOfTaskSlots: "1"
+    state.backend.type: hashmap
+    execution.checkpointing.interval: 10s
+    execution.checkpointing.dir: s3://lakehouse/flink/lesion-activity/checkpoints
+    execution.checkpointing.savepoint-dir: s3://lakehouse/flink/lesion-activity/savepoints
+    s3.endpoint: http://minio.lake.svc.cluster.local:9000
+    s3.path.style.access: "true"
+    python.executable: /opt/venv/bin/python
+    python.client.executable: /opt/venv/bin/python
+  podTemplate:
+    spec:
+      enableServiceLinks: false
+      nodeSelector:
+        pool: core
+      containers:
+        - name: flink-main-container
+          env:
+            - {name: ENABLE_BUILT_IN_PLUGINS, value: flink-s3-fs-hadoop-2.3.1.jar}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: flink-s3, key: AWS_ACCESS_KEY_ID}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: flink-s3, key: AWS_SECRET_ACCESS_KEY}
+  jobManager:
+    resource: {memory: "1024m", cpu: 0.5}
+  taskManager:
+    resource: {memory: "1536m", cpu: 1}
+  job:
+    jarURI: local:///opt/flink/opt/flink-python-2.3.1.jar
+    entryClass: org.apache.flink.client.python.PythonDriver
+    args:
+      - -pyclientexec
+      - /opt/venv/bin/python
+      - -pyfs
+      - /opt/dataplatform/flink/jobs
+      - -py
+      - /opt/dataplatform/flink/jobs/lesion_activity.py
+      - --window
+      - 5m
+      - --watermark
+      - 1m
+    parallelism: 1
+    upgradeMode: stateless
+    state: running
+---
+apiVersion: flink.apache.org/v1beta1
+kind: FlinkDeployment
+metadata:
+  name: flink-patient-visits
+  namespace: stream
+spec:
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/flink:2.3.1-py3.12-f1b62b8
+  flinkVersion: v2_3
+  serviceAccount: flink
+  flinkConfiguration:
+    taskmanager.numberOfTaskSlots: "1"
+    state.backend.type: hashmap
+    execution.checkpointing.interval: 10s
+    execution.checkpointing.dir: s3://lakehouse/flink/patient-visits/checkpoints
+    execution.checkpointing.savepoint-dir: s3://lakehouse/flink/patient-visits/savepoints
+    s3.endpoint: http://minio.lake.svc.cluster.local:9000
+    s3.path.style.access: "true"
+    python.executable: /opt/venv/bin/python
+    python.client.executable: /opt/venv/bin/python
+  podTemplate:
+    spec:
+      enableServiceLinks: false
+      nodeSelector:
+        pool: core
+      containers:
+        - name: flink-main-container
+          env:
+            - {name: ENABLE_BUILT_IN_PLUGINS, value: flink-s3-fs-hadoop-2.3.1.jar}
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef: {name: flink-s3, key: AWS_ACCESS_KEY_ID}
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: flink-s3, key: AWS_SECRET_ACCESS_KEY}
+  jobManager:
+    resource: {memory: "1024m", cpu: 0.5}
+  taskManager:
+    resource: {memory: "1536m", cpu: 1}
+  job:
+    jarURI: local:///opt/flink/opt/flink-python-2.3.1.jar
+    entryClass: org.apache.flink.client.python.PythonDriver
+    args:
+      - -pyclientexec
+      - /opt/venv/bin/python
+      - -pyfs
+      - /opt/dataplatform/flink/jobs
+      - -py
+      - /opt/dataplatform/flink/jobs/patient_visits.py
+      - --window
+      - 5m
+      - --watermark
+      - 1m
+    parallelism: 1
+    upgradeMode: stateless
+    state: running

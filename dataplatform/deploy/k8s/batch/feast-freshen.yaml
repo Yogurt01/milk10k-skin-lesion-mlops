@@ -1,0 +1,41 @@
+# The freshen consumer on GKE (runbook step 15), as `make freshen-start` locally: feature_repo/jobs/freshen.py in the
+# Feast image reads stream.lesion-activity (group feast-freshen) and pushes each batch to the online store (Valkey)
+# and the offline push table lake.stream.lesion_activity (PyIceberg on MinIO). Needs feast-apply first (registry and
+# push table). Plain Python, no JVM. Secret feast-job-credentials as the other Feast jobs; Kafka and the registry
+# through the ExternalNames of services.yaml. GKE_PROJECT is replaced when applied.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: feast-freshen
+  namespace: batch
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: feast-freshen
+  template:
+    metadata:
+      labels:
+        app: feast-freshen
+    spec:
+      serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        pool: core
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: freshen
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/feast:0.69.0-py3.12-38f5fcb
+          command: ["python", "-u", "/opt/dataplatform/feature_repo/jobs/freshen.py"]
+          env:
+            - {name: AWS_REGION, value: us-east-1}
+            - {name: S3_ENDPOINT, value: "http://minio:9000"}
+            - {name: KAFKA_BOOTSTRAP, value: "kafka:19092"}
+            - {name: REGISTRY_URL, value: "http://schema-registry:8080/apis/ccompat/v7"}
+          envFrom:
+            - secretRef:
+                name: feast-job-credentials
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {memory: 512Mi}

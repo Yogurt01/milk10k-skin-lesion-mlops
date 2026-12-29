@@ -32,6 +32,8 @@ IMAGES = {
     "DP_JOB_IMAGE": "spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d",
     "DP_FEAST_IMAGE": "feast:0.69.0-py3.12-38f5fcb",
 }
+# The Flink image of the stream on GKE (FlinkDeployments, stream-check); not a scheduler setting, so not in IMAGES.
+FLINK_IMAGE = "flink:2.3.1-py3.12-f1b62b8"
 
 # (namespace, Secret) -> {key in the Secret: variable in .env}
 SECRETS: dict[tuple[str, str], dict[str, str]] = {
@@ -58,6 +60,8 @@ SECRETS: dict[tuple[str, str], dict[str, str]] = {
     },
     ("batch", K8S_SECRETS["lake"]): dict(SECRET_ENV),
     ("batch", K8S_SECRETS["feast"]): dict(FEAST_SECRET_ENV),
+    # the Flink jobs' checkpoints in MinIO (bucket lakehouse, the lake user; Hadoop S3A reads these two variables)
+    ("stream", "flink-s3"): {"AWS_ACCESS_KEY_ID": "LAKE_S3_ACCESS_KEY", "AWS_SECRET_ACCESS_KEY": "LAKE_S3_SECRET_KEY"},
     ("batch", "clinic-owner"): {"CLINIC_DB_USER": "CLINIC_DB_USER", "CLINIC_DB_PASSWORD": "CLINIC_DB_PASSWORD"},
     ("batch", "catalog-dump"): {"POSTGRES_USER": "CATALOG_DB_USER", "POSTGRES_PASSWORD": "CATALOG_DB_PASSWORD"},
     ("airflow", "airflow-db"): {"POSTGRES_USER": "AIRFLOW_DB_USER", "POSTGRES_PASSWORD": "AIRFLOW_DB_PASSWORD"},
@@ -73,7 +77,16 @@ CONFIGMAPS: dict[tuple[str, str], list[Path]] = {
     ("lake", "catalog-db-initdb"): sorted((ROOT / "catalog-db" / "initdb").iterdir()),
     ("stream", "clinic-db-initdb"): sorted((ROOT / "clinic-db" / "initdb").iterdir()),
     ("batch", "clinic-seed"): [ROOT / "clinic" / "seed.py"],
-    ("batch", "lake-checks"): [ROOT / "deploy" / "k8s" / "batch" / "checks" / "table_counts.py"],
+    ("batch", "lake-checks"): [
+        ROOT / "deploy" / "k8s" / "batch" / "checks" / "table_counts.py",
+        ROOT / "deploy" / "k8s" / "batch" / "checks" / "lake_catalog_reset.sql",
+    ],
+    # session 4: the stream (docs/gke-runbook.md step 15)
+    ("stream", "kafka-init"): [ROOT / "kafka" / "init.sh"],
+    ("stream", "registry-init"): [ROOT / "registry" / "init.sh"],
+    ("stream", "connect-cdc"): [ROOT / "connect" / "clinic-cdc.json"],
+    ("stream", "stream-tools"): [ROOT / "flink" / "tools" / "tail.py", ROOT / "flink" / "tools" / "avro_wire.py"],
+    ("batch", "clinic-writer"): [ROOT / "clinic" / "writer.py", ROOT / "clinic" / "seed.py"],
 }
 AIRFLOW_DB_HOST = "airflow-db.airflow.svc.cluster.local:5432"
 

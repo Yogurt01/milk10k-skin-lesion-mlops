@@ -1,0 +1,84 @@
+# Kafka Connect with Debezium and the Apicurio Avro converter, as the Compose service connect. The connector config
+# (connect/clinic-cdc.json, ConfigMap connect-cdc, registered by the job cdc-register) reads the CDC account from
+# this container's environment through EnvVarConfigProvider, limited to the two CLINIC_CDC_* variables; they come
+# from the Secret clinic-db (the same keys clinic-db's init script reads). REST API on connect:8083, in the cluster
+# only.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: connect
+  namespace: stream
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: connect
+  namespace: stream
+spec:
+  selector:
+    app: connect
+  ports:
+    - {name: rest, port: 8083}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: connect
+  namespace: stream
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: connect
+  template:
+    metadata:
+      labels:
+        app: connect
+    spec:
+      serviceAccountName: connect
+      automountServiceAccountToken: false
+      enableServiceLinks: false # else Kubernetes sets CONNECT_PORT and friends, which the image reads as settings
+      nodeSelector:
+        pool: core
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: connect
+          image: quay.io/debezium/connect@sha256:254bbc0b38130a78f825f751eaf383b9446cdccde8071468b82d865d7a2279ff
+          env:
+            - {name: BOOTSTRAP_SERVERS, value: "kafka:19092"}
+            - {name: GROUP_ID, value: connect-cluster}
+            - {name: CONFIG_STORAGE_TOPIC, value: _connect-configs}
+            - {name: OFFSET_STORAGE_TOPIC, value: _connect-offsets}
+            - {name: STATUS_STORAGE_TOPIC, value: _connect-status}
+            - {name: CONFIG_STORAGE_REPLICATION_FACTOR, value: "1"}
+            - {name: OFFSET_STORAGE_REPLICATION_FACTOR, value: "1"}
+            - {name: STATUS_STORAGE_REPLICATION_FACTOR, value: "1"}
+            - {name: ENABLE_APICURIO_CONVERTERS, value: "true"}
+            - {name: HEAP_OPTS, value: "-Xms256m -Xmx512m"}
+            - {name: CONNECT_CONFIG_PROVIDERS, value: env}
+            - {name: CONNECT_CONFIG_PROVIDERS_ENV_CLASS, value: org.apache.kafka.common.config.provider.EnvVarConfigProvider}
+            - {name: CONNECT_CONFIG_PROVIDERS_ENV_PARAM_ALLOWLIST_PATTERN, value: "^CLINIC_CDC_(USER|PASSWORD)$"}
+            - name: CLINIC_CDC_USER
+              valueFrom:
+                secretKeyRef: {name: clinic-db, key: CLINIC_CDC_USER}
+            - name: CLINIC_CDC_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: clinic-db, key: CLINIC_CDC_PASSWORD}
+          ports:
+            - {name: rest, containerPort: 8083}
+          readinessProbe:
+            httpGet:
+              path: /connectors
+              port: 8083
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 250m, memory: 1280Mi}
+            limits: {memory: 1280Mi} # heap 512m + ~400m off-heap + page cache, as measured in Compose
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
