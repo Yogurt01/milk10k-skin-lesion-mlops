@@ -594,6 +594,42 @@ The session shell is the one of step 13, with `r` from step 12; `R=deploy/script
 
 **Cost.** About 1.5-2.0 cluster-hours at $0.40 plus about 0.3 Spot hours at $0.06: about $0.6-0.8. The sample jobs read the 10,018 sample objects once through FUSE (Class B, well under $0.01). Kafka's 10 GiB volume for 2 h costs under $0.01.
 
+### What session 4b measured
+
+Session 4b ran steps 0-28 in 1 h 29 min, from the pre-flight to the leftover check. The teardown started 1 h 15 min after the apply, inside the 2 h 15 min limit. Two steps lost time: step 6 was skipped and noticed only after a 5 min wait, and step 15 hit a missing Connect image (below).
+
+| Step | Expected | Measured | Result |
+|---:|---|---|---|
+| 0 | 1 min | 37 s | leftover check exit 0; `admin_cidrs` unchanged |
+| 1 | 6 min 27 s | 6 min 29 s | plan 4 to add; apply 4 added |
+| 2-11 | 12 min (apply start to the seed) | 10 min 1 s, 5 min of it lost on step 6 (apply start to the seed: 16 min 51 s) | 15 Secrets, 12 ConfigMaps; `dp-catalog` Bound; FUSE check OK; seed 4,986 patients, 7,470 lesions, 8,128 visits, 9,812 observations |
+| 12 | 1 min | 47 s (list 16 s, reset 16 s) | list: the 12 `lake` tables in MinIO and their 8 namespace rows `remove`, the 6 `lakegcs` tables `keep`; reset: `DELETE 12`, `DELETE 8`, `lakegcs` 6 left, 0 in `lake` |
+| 13 | 12 min | 14 min 45 s (4 min 9 s, 3 min 34 s, 6 min 35 s) | 10,018 objects uploaded, 0 failed; bronze 10,015 + 10,015; silver 10,013; gold `lesion_features` 7,470, `patient_features` 4,952, `image_labels` 10,013 |
+| 14 | 1 min 6 s | 2 min 17 s | first GKE run of `feast:…-38f5fcb`: push table `lake.stream.lesion_activity` ready, `Deploying infrastructure` for the 4 feature views; exit 0 |
+| 15 | 3 min | 11 min 40 s | Kafka Ready in 35 s, then Apicurio, both with 0 restarts; Connect `ImagePullBackOff` until its digest was changed, then Ready |
+| 16 | 2 min | 1 min 11 s | 5 topics; `BACKWARD`; `cdc-register`: HTTP 201, connector and task `RUNNING` (Debezium 3.7.1.Final) |
+| 17 | 2 min | 1 min 15 s | writer at 1 visit a second; `cdc.clinic.lesion_observations` and `cdc.clinic.visits` created by Connect |
+| 18 | 2 min | 42 s | operator deployed |
+| 19 | 3 min | 3 min 21 s to `RUNNING` / `STABLE` | both jobs RUNNING / STABLE, 0 restarts; by step 23, 44 and 41 checkpoints, median 173 and 204 ms, at most 2.3 s |
+| 20 | 8 min | 1 min 58 s | `cdc-check`: 358 and 385 change events (`u` re-examinations, `c` visits, source time within 3 s of the event); `stream-check`: 240 and 252 window records, 15:10-15:15, the first full window after the writer's start |
+| 21-22 | 5 min | 3 min 27 s | freshen: 240 windows pushed in 3.60 s (the backlog), then 296 in 0.43 s, 77 s after the window end; lag of `feast-freshen` 0; Flink groups 0-3 (they commit at each checkpoint) |
+| 23 | 20 min | 14 min 51 s | 25 evidence files, 0 ids; two screenshots; by then 4 pushes, 1,122 windows, 61-77 s after the window end |
+| 24 | 2 min | 48 s | writer, freshen, both FlinkDeployments and both operators gone; writer at 700 visits |
+| 25 | 28 s | 28 s | three dump files |
+| 26 | 1 min | 38 s | only `dp-catalog` (Released); no `pvc-` disk |
+| 27 | 9 min 30 s | 9 min 33 s, run detached | 4 destroyed |
+| 28 | 1 min | 31 s | exit 0; kubeconfig removed |
+
+**Cluster-hours.** The cluster existed from the apply at 14:22:19 to the end of the destroy at 15:48:42 UTC: 1 h 26 min, about 1.44 cluster-hours. The Spot node ran the executors of `silver-sample` and `gold-sample`; its lifetime was not recorded (about 0.3 h, by session 2).
+
+**What session 4b changed**
+
+| Step | Problem | Fix |
+|---:|---|---|
+| 2-11 | step 6 (`minio-init`) was left out; the wait for the job ran its full 5 min on a job that did not exist | ran it; `minio-init.yaml` is not part of `deploy/k8s/lake`, so step 6 stays its own apply |
+| 15 | `quay.io/debezium/connect@sha256:254bbc0b…` returned NotFound: the tag `3.7.1.Final` was pushed again the same day (`fc78a4c3…`, built that day, same Debezium and Kafka versions) and quay.io removed the old manifest | `connect.yaml` and `connect-register.yaml` pin the new digest. Trivy (report-only) finds the same 75 findings in both digests: 8 CRITICAL and 40 HIGH, all with a fixed version (netty-handler, kafka-clients) |
+| 20 | `stream-check` shows windows, not the change events behind them | `cdc-check.yaml` prints the last change events of both CDC topics, decoded through the registry |
+
 ## End of the block
 
 ```bash
