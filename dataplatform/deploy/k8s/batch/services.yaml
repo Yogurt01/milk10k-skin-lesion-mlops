@@ -35,3 +35,22 @@ metadata:
 spec:
   type: ExternalName
   externalName: clinic-db.stream.svc.cluster.local
+---
+# session 4: the freshen consumer reads stream.lesion-activity (the broker advertises its full service name)
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: batch
+spec:
+  type: ExternalName
+  externalName: kafka.stream.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: schema-registry
+  namespace: batch
+spec:
+  type: ExternalName
+  externalName: schema-registry.stream.svc.cluster.local

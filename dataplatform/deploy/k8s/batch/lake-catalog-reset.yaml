@@ -1,0 +1,49 @@
+# Start of a session that rebuilds the sample lake (runbook step 15): remove the catalog entries of `lake` (tables in
+# MinIO under s3://lakehouse), because MinIO's volume was deleted at the end of the last session while the catalog
+# database lives on the kept disk dp-catalog. checks/lake_catalog_reset.sql (ConfigMap lake-checks) runs in one
+# transaction: it lists the rows, then deletes only if they are exactly the 12 tables of the sample lake (session 2's
+# bronze 2, silver 5, gold 4, stream 1), all in MinIO; `lakegcs` (Cloud Storage) is never touched. Run
+# lake-catalog-list.yaml first and read its list. Run it only after minio-init of the same session, before
+# sample-load. The previous session's catalog dump under
+# backups/catalog/ keeps the removed rows. Catalog owner account (Secret catalog-dump).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: lake-catalog-reset
+  namespace: batch
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 7200
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reset
+          image: postgres@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+          command: ["sh", "-c"]
+          args:
+            - >-
+              PGPASSWORD="$POSTGRES_PASSWORD" psql -h catalog-db -U "$POSTGRES_USER" -d iceberg_catalog -X
+              -v confirm=1 -v expected=12 -f /checks/lake_catalog_reset.sql
+          envFrom:
+            - secretRef:
+                name: catalog-dump
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: checks, mountPath: /checks, readOnly: true}
+      volumes:
+        - name: checks
+          configMap:
+            name: lake-checks

@@ -1,0 +1,42 @@
+# Registration of the Debezium connector, as `make cdc-register` (runbook step 15b): PUT of connect/clinic-cdc.json
+# (ConfigMap connect-cdc) to Connect once its REST API answers; HTTP 201 when created, 200 when updated; then the
+# connector status. Idempotent.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cdc-register
+  namespace: stream
+spec:
+  backoffLimit: 3
+  ttlSecondsAfterFinished: 7200
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: register
+          image: quay.io/debezium/connect@sha256:fc78a4c351028b987eb7e64b52d402433b465a7fbb6612cc41564d6db30d4f54
+          command: ["bash", "-c"]
+          args:
+            - >-
+              set -euo pipefail; url=http://connect:8083/connectors/clinic-cdc;
+              for i in $(seq 1 60); do curl -fsS -o /dev/null http://connect:8083/connectors && break; sleep 5; done;
+              code=$(curl -sS -o /dev/null -w '%{http_code}' -X PUT -H 'Content-Type: application/json'
+              --data-binary @/cdc/clinic-cdc.json "$url/config");
+              echo "connector clinic-cdc: HTTP $code"; test "$code" = 200 -o "$code" = 201;
+              sleep 10; curl -fsS "$url/status"; echo
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: cdc, mountPath: /cdc, readOnly: true}
+      volumes:
+        - name: cdc
+          configMap:
+            name: connect-cdc

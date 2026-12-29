@@ -1,0 +1,20 @@
+# Values of the Flink Kubernetes Operator 1.16.1 Helm chart on GKE (docs/gke-design.md §4.4; runbook step 15).
+# Installed with:
+#   helm install flink-kubernetes-operator flink-kubernetes-operator \
+#     --repo https://downloads.apache.org/flink/flink-kubernetes-operator-1.16.1/ --version 1.16.1 \
+#     -n flink-operator --create-namespace -f deploy/helm/flink-operator.yaml --wait
+# The webhook is off, so cert-manager is not needed (it only validates and defaults the custom resources). The
+# operator watches the namespace stream only; the chart makes the job account `flink` and its Role there.
+watchNamespaces: [stream]
+image:
+  # the chart's image (tag 1c895a3), pinned by its digest
+  repository: ghcr.io/apache/flink-kubernetes-operator
+  digest: sha256:ccdd39d45fc4ffa97de08075302973aa2016bc2f4c9e65ad0b764a12555a4dfe
+webhook:
+  create: false
+operatorPod:
+  nodeSelector:
+    pool: core
+  resources:
+    requests: {cpu: 200m, memory: 768Mi}
+    limits: {memory: 1Gi}

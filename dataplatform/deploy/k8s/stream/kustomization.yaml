@@ -1,5 +1,9 @@
-# Namespace stream: clinic-db for now; Kafka, Connect, Apicurio, the writer and the FlinkDeployment come later.
+# Namespace stream: the long-running services. The one-shot jobs (stream-init.yaml, stream-check.yaml) and the
+# FlinkDeployments (flink-jobs.yaml, after the operator's CRDs) are applied as single files (runbook step 15).
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - clinic-db.yaml
+  - kafka.yaml
+  - schema-registry.yaml
+  - connect.yaml

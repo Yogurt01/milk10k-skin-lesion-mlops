@@ -1,0 +1,43 @@
+# Read-only list of the catalog rows (runbook step 15, step 12): which `lake` rows lake-catalog-reset.yaml would
+# remove and which `lakegcs` rows it keeps; the same SQL without confirm=1, rolled back. Catalog owner account.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: lake-catalog-list
+  namespace: batch
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 7200
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        runAsUser: 999
+        runAsGroup: 999
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: reset
+          image: postgres@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d
+          command: ["sh", "-c"]
+          args:
+            - >-
+              PGPASSWORD="$POSTGRES_PASSWORD" psql -h catalog-db -U "$POSTGRES_USER" -d iceberg_catalog -X
+              -f /checks/lake_catalog_reset.sql
+          envFrom:
+            - secretRef:
+                name: catalog-dump
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 128Mi}
+          volumeMounts:
+            - {name: checks, mountPath: /checks, readOnly: true}
+      volumes:
+        - name: checks
+          configMap:
+            name: lake-checks

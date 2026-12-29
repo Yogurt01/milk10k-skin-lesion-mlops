@@ -1,0 +1,67 @@
+# Apicurio Registry 3 on GKE, as the Compose service schema-registry: KafkaSQL storage (schemas in the compacted topic
+# kafkasql-journal on our broker), Confluent-compatible API under /apis/ccompat/v7 on port 8080, health on 9000. The
+# Flink jobs and the connector use http://schema-registry:8080 (an ExternalName in batch for the freshen consumer).
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: schema-registry
+  namespace: stream
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: schema-registry
+  namespace: stream
+spec:
+  selector:
+    app: schema-registry
+  ports:
+    - {name: http, port: 8080}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: schema-registry
+  namespace: stream
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: schema-registry
+  template:
+    metadata:
+      labels:
+        app: schema-registry
+    spec:
+      serviceAccountName: schema-registry
+      automountServiceAccountToken: false
+      enableServiceLinks: false # the image reads KAFKA_* (or CONNECT_*) variables as settings
+      nodeSelector:
+        pool: core
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: registry
+          image: apicurio/apicurio-registry@sha256:b60915d376d026340cb677286017e4f1df9351a3e4f95acbe63e0d43ab7dd962
+          env:
+            - {name: APICURIO_STORAGE_KIND, value: kafkasql}
+            - {name: APICURIO_KAFKASQL_BOOTSTRAP_SERVERS, value: "kafka:19092"}
+            - {name: JAVA_OPTS_APPEND, value: "-Xms64m -Xmx256m"}
+          ports:
+            - {name: http, containerPort: 8080}
+            - {name: management, containerPort: 9000}
+          readinessProbe:
+            httpGet:
+              path: /health/ready
+              port: 9000
+            initialDelaySeconds: 10
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {memory: 512Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]

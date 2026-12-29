@@ -1,0 +1,53 @@
+# Continuous writer of SYNTHETIC clinic events on GKE (runbook step 15), as `make writer` locally: clinic/writer.py
+# with its seed.py import (ConfigMap clinic-writer) on the Spark job image (psycopg, as the seed), 1 visit a second,
+# seed 2026. It reads the sample package from the landing bucket (read-only FUSE, prefix sample/) to know which images
+# have no observation yet, and writes to clinic-db with the owner account (Secret clinic-owner). A Deployment: on
+# SIGTERM it finishes the current visit and prints its summary. Namespace batch: the Workload Identity binding for the
+# bucket is on batch/lake-jobs.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: clinic-writer
+  namespace: batch
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: clinic-writer
+  template:
+    metadata:
+      labels:
+        app: clinic-writer
+      annotations:
+        gke-gcsfuse/volumes: "true"
+    spec:
+      serviceAccountName: lake-jobs
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        pool: core
+      terminationGracePeriodSeconds: 30
+      containers:
+        - name: writer
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d
+          command: ["python3", "-u", "/opt/dataplatform/clinic/writer.py", "--rate", "1", "--seed", "2026"]
+          envFrom:
+            - secretRef:
+                name: clinic-owner
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+          volumeMounts:
+            - {name: source, mountPath: /source, readOnly: true}
+            - {name: writer, mountPath: /opt/dataplatform/clinic, readOnly: true}
+      volumes:
+        - name: source
+          csi:
+            driver: gcsfuse.csi.storage.gke.io
+            readOnly: true
+            volumeAttributes:
+              bucketName: GKE_PROJECT-dp-landing
+              mountOptions: "implicit-dirs,only-dir=sample,uid=185,gid=185"
+        - name: writer
+          configMap:
+            name: clinic-writer

@@ -1,6 +1,6 @@
 # GKE runbook: the new project, the kept resources, the images and the transfer
 
-Steps before the first cluster session of the GKE block ([gke-design.md](gke-design.md)), in order, and the command order of sessions 2 and 3 (steps 13 and 14). Steps 1-11 have been run once; what each created and the measured results are in the cost log [gke-sessions.md](gke-sessions.md). Steps marked **(by hand)** are done in the console or need a decision.
+Steps before the first cluster session of the GKE block ([gke-design.md](gke-design.md)), in order, and the command order of sessions 2 to 4b (steps 13-15b). Steps 1-11 have been run once; what each created and the measured results are in the cost log [gke-sessions.md](gke-sessions.md). Steps marked **(by hand)** are done in the console or need a decision.
 
 Each step says how to check it. Values that identify the account (project id, billing account, your address) go only into `dataplatform/.env` (mode 600) and the gitignored `terraform.tfvars` files, never into the repository.
 
@@ -20,6 +20,8 @@ Each step says how to check it. Values that identify the account (project id, bi
 | 12 | session pre-flight | command, at the start of every session |
 | 13 | session 2: sample lake, Spark Operator, Airflow DAG run | commands, one session |
 | 14 | session 3: the full set on GCS (unpack, bronze, silver, lake size, the zip deleted) | commands, one session; the zip is deleted only after an explicit yes |
+| 15a | session 4a: Kafka, Apicurio, Flink Operator, both Flink jobs on a replay source | commands, one session |
+| 15b | session 4b: CDC from clinic-db, Feast, the sample lake | commands, one session |
 
 Tools on the laptop: gcloud 593.0.0, Terraform 1.17.2 (the roots accept `>= 1.17.0`), Helm and kubectl. During the cloud steps no Compose stack runs.
 
@@ -461,6 +463,172 @@ Session 3b ran steps 0-15 and 17-20 within the 2 h box. The unpack job found all
 | 14 | an executor of 3 GiB + 768 MiB was OOM-killed in the MERGE of `silver.image_clinical`; its local checkpoint blocks were lost with it | executors of 2.5 GiB + 1.5 GiB overhead (the overhead holds the Python workers of the row check), 48 shuffle partitions; the retry left the four finished tables unchanged |
 
 **Requests.** With the lake bucket mounted without `implicit-dirs` and the check reading the bucket listing, Class A came to about 1,900 operations (39 writes, 1,819 lists and 1 move on the lake bucket, 37 on the landing bucket). Most of the 180,365 metadata reads (Class B) came from the first check, before it was stopped.
+
+## 15a. Session 4a: Kafka and both Flink jobs on GKE, with a replay source
+
+Goal: both Flink jobs RUNNING as FlinkDeployments of the Flink Kubernetes Operator 1.16.1, reading the in-cluster Kafka, with checkpoints in MinIO; window records of `stream.lesion-activity` and `stream.patient-visits` read back with their window bounds; the topics and the consumer lag. The source is the fixed event list of the local replay test, written into the two CDC topics (`deploy/k8s/stream/stream-replay.yaml`), as tested on minikube. Not in this session: the catalog, the sample lake, Feast, clinic-db, Debezium and the writer (step 15b). Time box: 1.5 h from the cluster apply; teardown starts at 1 h 15 min at the latest, with or without the screenshots.
+
+### Before the session (no cluster)
+
+The images, offline checks and minikube test of step 15b's "Before the session" items 1-3 apply. The replay source is `flink/tests/replay_events.json` (12 lesion observations, 9 visits, out of order, with late events), produced by `replay_produce.py` from the ConfigMap `stream-replay`.
+
+### Steps
+
+The session shell is the one of step 13, with `r` from step 12; `R=deploy/scripts/k8s_render.py`. Every job is waited for on both `condition=complete` and `condition=failed`.
+
+| # | Step | Command | Expected | Check |
+|---:|---|---|---|---|
+| 0 | pre-flight | step 12; `r make gke-leftover-check` | 1 min *measured* | exit 0 |
+| 1 | plan and apply the cluster | as step 1 of session 2 | 6 min 27 s *measured* | plan 4 to add; apply 4 added |
+| 2 | credentials | as step 2 of session 2 | 1 min | 2 `core` Ready |
+| 3 | namespaces, dry run | `r kubectl apply -f deploy/k8s/namespaces.yaml`; `python3 $R deploy/k8s/lake/minio.yaml deploy/k8s/stream/kafka.yaml deploy/k8s/stream/schema-registry.yaml \| r kubectl apply --dry-run=server -f -` | 1 min | no error |
+| 4 | Secrets and ConfigMaps | `r python3 deploy/scripts/k8s_secrets.py` | 30 s | 15 Secrets, 12 ConfigMaps (names only) |
+| 5 | MinIO | `python3 $R deploy/k8s/lake/minio.yaml \| r kubectl apply -f -`; `r kubectl rollout status statefulset/minio -n lake`; then `minio-init` as step 6 of session 2 | 2 min | `buckets raw lakehouse ready` |
+| 6 | Kafka and Apicurio | `python3 $R deploy/k8s/stream/kafka.yaml deploy/k8s/stream/schema-registry.yaml \| r kubectl apply -f -`; `r kubectl rollout status` for `statefulset/kafka` and `deployment/schema-registry` in `stream` | 3 min | both Ready |
+| 7 | topics and registry rule | `python3 $R deploy/k8s/stream/stream-init.yaml \| r kubectl apply -f -`; wait for `kafka-init` and `registry-init` | 1 min | 5 topics; `BACKWARD` |
+| 8 | **replay source** | `python3 $R deploy/k8s/stream/stream-replay.yaml \| r kubectl apply -f -`; wait | 2 min | init log: the two CDC topics; log: `replay: 12 events -> cdc.clinic.lesion_observations`, `replay: 9 events -> cdc.clinic.visits` |
+| 9 | Flink operator | as step 18 of step 15b | 2 min (1 min on minikube) | operator pod Running; `r kubectl get sa flink -n stream` |
+| 10 | **Flink jobs** | `python3 $R deploy/k8s/stream/flink-jobs.yaml \| r kubectl apply -f -`; watch `r kubectl get flinkdeployment -n stream` | 3 min (image pull 0.64 GB) | both `RUNNING` / `STABLE`; `Completed checkpoint` every 10 s in each JobManager log |
+| 11 | **window output** | `python3 $R deploy/k8s/stream/stream-check.yaml \| r kubectl apply -f -`; wait | 3 min | records of both topics with `window_start` and `window_end` 5 min apart (5 on `stream.lesion-activity` on minikube) |
+| 12 | Kafka topics and lag | `python3 deploy/scripts/show_stream.py lag` (from `dataplatform/`) | 1 min | the topics; groups `flink-lesion-activity` and `flink-patient-visits` with lag 0 |
+| 13 | evidence | the logs of steps 5-12 and `r kubectl get flinkdeployment,pods -n stream` through `r` into `DP_REPORTS_DIR/gke/session-4a/`; the screenshots below | 15-45 min | files written, scanned for ids |
+| 14 | stop the jobs | `r kubectl delete flinkdeployment --all -n stream` (before the operator goes); `r helm uninstall flink-kubernetes-operator -n flink-operator` | 2 min | no FlinkDeployment left |
+| 15 | volumes off | delete the StatefulSets and Deployments in `lake` and `stream`, then `r kubectl delete pvc --all -n lake` and `-n stream` | 1 min | no `pvc-` disk; `dp-catalog` not attached (catalog-db does not run in 4a) |
+| 16 | destroy | as step 23 of session 2, run detached with its output in a file | 9 min 30 s *measured* | 4 destroyed |
+| 17 | leftover check | `r make gke-leftover-check`; remove the kubeconfig | 1 min *measured* | exit 0 |
+
+**Screenshots** (clean prompt; at most 15 min each), run from the repository root; each command prints through the redaction filter, with no addresses or ids. Saved under `dataplatform/docs/images/` and linked from the cost log only once they exist:
+
+- `gke-flink-running.png`: `clear; python3 dataplatform/deploy/scripts/show_stream.py flink`: both FlinkDeployments `RUNNING` / `STABLE`, their JobManager and TaskManager pods, and the last completed checkpoint of each job.
+- `gke-window-output.png`: `clear; python3 dataplatform/deploy/scripts/show_stream.py windows`: the window records of both topics with `window_start` / `window_end`.
+- `gke-kafka-lag.png`: `clear; python3 dataplatform/deploy/scripts/show_stream.py lag`: the topics and the lag of both Flink groups.
+
+**Cluster-hours.** Steps 1-8 about 0.3 h, steps 9-12 about 0.15 h, step 13 0.25-0.75 h, steps 14-16 about 0.2 h: about 0.9-1.4 h, inside the 1.5 h box. No Spot node: everything runs on `core`.
+
+**Cost.** About 0.9-1.4 cluster-hours at $0.40: about $0.4-0.6. MinIO's and Kafka's volumes for an hour cost well under $0.01.
+
+### What session 4a measured
+
+Session 4a ran steps 0-17 in 48 min, from the pre-flight to the leftover check. The teardown started 35 min after the apply, well before the 1 h 15 min limit. No step failed.
+
+| Step | Expected | Measured | Result |
+|---:|---|---|---|
+| 0 | 1 min | 32 s | leftover check exit 0; `admin_cidrs` unchanged |
+| 1 | 6 min 27 s | 8 min 0 s | plan 4 to add; apply 4 added |
+| 2-4 | 1 min 30 s | 54 s | 2 `core` Ready; dry run without error; 15 Secrets, 12 ConfigMaps |
+| 5 | 2 min | 41 s | `buckets raw lakehouse ready` |
+| 6 | 3 min | 1 min 3 s | Kafka and Apicurio Ready; Apicurio restarted once (below) |
+| 7 | 1 min | 43 s | 5 topics; `BACKWARD` |
+| 8 | 2 min | 1 min 15 s | 2 CDC topics of 3 partitions; 12 events to `cdc.clinic.lesion_observations`, 9 to `cdc.clinic.visits` |
+| 9 | 2 min | 46 s | chart deployed; operator pod Running; `sa/flink` in `stream` |
+| 10 | 3 min | 2 min 47 s to `RUNNING` / `STABLE` | both jobs RUNNING / STABLE, 0 restarts; checkpoints every 10 s in MinIO; the first 23 and 20 (in the evidence logs): 8,624-9,808 and 4,831-6,941 bytes, median 170 and 226 ms, at most 1.6 and 2.1 s |
+| 11 | 3 min | 49 s | `stream.lesion-activity` 7 records, `stream.patient-visits` 6, each with `window_start` and `window_end` 5 min apart |
+| 12 | 1 min | 17 s | 10 topics; lag 0 on all 6 partitions of both groups (12 of 12 and 9 of 9 read) |
+| 13 | 15-45 min | 15 min 19 s | 16 evidence files, 0 ids; three screenshots; 88 and 85 checkpoints completed by then |
+| 14 | 2 min | 24 s | no FlinkDeployment left; operator uninstalled |
+| 15 | 1 min | 50 s | Kafka's volume took about 20 s to go after its claim; no `pvc-` disk; `dp-catalog` not attached |
+| 16 | 9 min 30 s | 9 min 51 s, run detached | 4 destroyed |
+| 17 | 1 min | 40 s | exit 0; kubeconfig removed |
+
+**Cluster-hours.** The cluster existed from the apply at 09:55:54 to the end of the destroy at 10:42:09 UTC: 46 min, about 0.77 cluster-hours. The Spot pool stayed at 0 nodes.
+
+**What session 4a changed**
+
+| Step | Observation | Change |
+|---:|---|---|
+| 6 | Apicurio started with Kafka and exited once (code 1): `kafka:19092` did not resolve, since a headless Service has no DNS record until its pod is ready. It started cleanly on the restart | none needed; in step 15b apply `kafka.yaml` and wait for its rollout before the registry to avoid the restart |
+| 13 | the raw `stream-check` lines and the topic descriptions wrapped in a terminal | `show_stream.py` prints the windows (key, bounds, counts) and the topics (partitions, retention) as narrow tables |
+
+## 15b. Session 4b: CDC, Feast and the sample lake
+
+Goal: the Flink jobs of step 15a fed by Debezium from clinic-db instead of the replay, and the first GKE run of the Feast image `38f5fcb` (`feast-apply`, then the freshen consumer pushing windows to Valkey and the push table) on a rebuilt sample lake. Time box: 2.5 h from the cluster apply; stop exactly at the limit. The times below are expectations: those marked *measured* come from sessions 2-4a, the others from local runs and the minikube test.
+
+### Before the session (no cluster)
+
+1. **Images.** No new build. The Flink jobs are unchanged since `flink:2.3.1-py3.12-f1b62b8`. The writer (`clinic/writer.py` with `seed.py`) and the window check (`flink/tools/tail.py`, `avro_wire.py`) come from ConfigMaps, so their images need no change either. The Feast image `feast:0.69.0-py3.12-38f5fcb` and the Spark image `spark:…-91e6a1d` are already in the registry.
+2. **Offline checks pass:** `r make -C dataplatform gke-helm-check` (the Airflow and the Flink operator charts render with their values), `r make -C dataplatform test` (with `tests/test_gke_stream.py`: service names and ports equal the jobs' and the connector's defaults, the FlinkDeployments run job files that exist with the image's Flink version and S3 plugin, every ConfigMap and Secret is made by `k8s_secrets.py`, the catalog reset touches only `lake`), and kubeconform over the rendered manifests with the FlinkDeployment schema from the operator chart.
+3. **What was tested on a throwaway minikube cluster** (same manifests rendered with a fake project id, the local build of the same Flink image): MinIO with `minio-init`, Kafka, Apicurio, `kafka-init` (5 topics) and `registry-init` (BACKWARD), the operator chart with these values, and `flink-lesion-activity`. The job went RUNNING / STABLE once its source topic existed and completed a checkpoint every 10 s into MinIO (about 8.6 kB, 124-210 ms). After 12 replayed events (`flink/tests/replay_events.json`) in the CDC topic, `stream-check` printed 5 window records with `window_start` and `window_end`, and the consumer group `flink-lesion-activity` showed lag 0 on offset 12. Connect, clinic-db and the writer were left out for memory; they run as in Compose, and the connector config is the same file.
+4. **The sample lake is rebuilt.** MinIO's volume was deleted at the end of session 2, but the catalog database on `dp-catalog` still lists the 12 tables of catalog `lake` under `s3://lakehouse`; any job on them would fail on a missing metadata file. Step 12 removes those rows before the sample jobs run again (`deploy/k8s/batch/checks/lake_catalog_reset.sql`, one transaction). The 6 tables of `lakegcs` on Cloud Storage stay. Tested on a restore of session 3b's catalog dump: 12 tables and 8 namespace rows removed, `lakegcs` unchanged, a second run removes nothing.
+
+### Steps
+
+The session shell is the one of step 13, with `r` from step 12; `R=deploy/scripts/k8s_render.py`. Every job is waited for on both `condition=complete` and `condition=failed` (two `r kubectl wait` in parallel, or a loop on the job's status).
+
+| # | Step | Command | Expected | Check |
+|---:|---|---|---|---|
+| 0 | pre-flight | step 12; `r make gke-leftover-check` | 1 min *measured* | exit 0 |
+| 1-11 | cluster and services | steps 1-11 of session 2, in that order, except step 7: `python3 $R deploy/k8s/stream/clinic-db.yaml \| r kubectl apply -f -` (the `stream` kustomization now also holds Kafka, the registry and Connect, which start in step 15); step 4 makes 15 Secrets and 12 ConfigMaps, step 9 adds the ExternalNames `kafka` and `schema-registry` in `batch` | 12 min *measured* (apply start to the seed) | as in steps 1-11 of session 2 |
+| 12 | catalog reset | first `python3 $R deploy/k8s/batch/lake-catalog-list.yaml \| r kubectl apply -f -`; wait; read the list. Only if it shows exactly the 12 tables of the sample lake (bronze 2, silver 5, gold 4, stream 1, all `in_minio`, action `remove`) and the 6 `lakegcs` tables as `keep`: `python3 $R deploy/k8s/batch/lake-catalog-reset.yaml \| r kubectl apply -f -`; wait. Otherwise stop and ask | 1 min | reset log: `DELETE 12`, `DELETE 8`; `after`: only `lakegcs 6`; `left in lake 0`. With any other count the guard raises an error and nothing is deleted |
+| 13 | sample lake | steps 12, 13 and 15 of session 2 (`sample-load`, `silver-sample`, `gold-sample`) | 12 min *measured* (4 min 11 s, 2 min 40 s, 4 min 52 s) | as there: bronze 10,015, silver 10,013, `image_features` 10,013 and `lesion_features` 7,470 rows |
+| 14 | **Feast on GKE** | `python3 $R deploy/k8s/batch/feast-apply.yaml \| r kubectl apply -f -`; wait `--timeout=15m` | 1 min 6 s *measured* in session 2, with the earlier image; this is the first run of `38f5fcb` | log: the push table created, `Deploying infrastructure`; exit 0 |
+| 15 | stream services | `python3 $R deploy/k8s/stream/kafka.yaml \| r kubectl apply -f -`; `r kubectl rollout status statefulset/kafka -n stream`; only then the same for `schema-registry.yaml` and `connect.yaml` and their rollouts (step 15a: the registry exits once if it starts before Kafka's name resolves) | 3 min | all Ready, 0 restarts |
+| 16 | topics, registry rule, connector | `python3 $R deploy/k8s/stream/stream-init.yaml \| r kubectl apply -f -`; wait for `kafka-init`, `registry-init`; then the same with `connect-register.yaml`, wait for `cdc-register` | 2 min | `kafka-init`: 5 topics; `registry-init`: `BACKWARD`; `cdc-register`: `HTTP 201` (200 on a re-run), connector and task `RUNNING` |
+| 17 | writer | `python3 $R deploy/k8s/batch/clinic-writer.yaml \| r kubectl apply -f -`; `r kubectl logs -n batch deploy/clinic-writer --tail=5` | 2 min | visits written at 1 a second; after about 1 min `r kubectl exec -n stream kafka-0 -- /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --list` shows `cdc.clinic.lesion_observations` and `cdc.clinic.visits`. Connect creates them on the first change (`snapshot.mode` `no_data`), so the Flink jobs start only after this check |
+| 18 | Flink operator | `r helm install flink-kubernetes-operator flink-kubernetes-operator --repo https://downloads.apache.org/flink/flink-kubernetes-operator-1.16.1/ --version 1.16.1 -n flink-operator --create-namespace -f deploy/helm/flink-operator.yaml --wait` | 2 min (1 min on minikube) | operator pod Running; `r kubectl get sa flink -n stream` |
+| 19 | **Flink jobs** | `python3 $R deploy/k8s/stream/flink-jobs.yaml \| r kubectl apply -f -`; watch `r kubectl get flinkdeployment -n stream` | 3 min (image pull 0.64 GB) | both `RUNNING` / `STABLE`; JobManager log: `Completed checkpoint` every 10 s |
+| 20 | **change events and window output** | `python3 $R deploy/k8s/stream/cdc-check.yaml \| r kubectl apply -f -`; wait (the last change events of both CDC topics, with `__op` and the source time); once the first windows have closed (5 min windows and a 1 min watermark on the writer's event time: 1-6 min after its first visit), the same with `stream-check.yaml`; `python3 deploy/scripts/show_stream.py cdc` | 8 min with the wait | records of both topics, each with `window_start` and `window_end` 5 min apart; to look again, delete the job and apply it once more |
+| 21 | Kafka topics and lag | `python3 deploy/scripts/show_stream.py lag --freshen` (from `dataplatform/`): the topics and the groups `flink-lesion-activity`, `flink-patient-visits` and `feast-freshen` | 2 min | the topics with their partitions; lag 0 or a few records on each group |
+| 22 | **freshen push** | `python3 $R deploy/k8s/batch/feast-freshen.yaml \| r kubectl apply -f -`; `r kubectl logs -n batch deploy/feast-freshen --tail=10` | 3 min | `consumer feast-freshen subscribed to stream.lesion-activity`, then a line per pushed batch (records, lesions, push time) |
+| 23 | evidence | the logs of steps 12-22, `r kubectl get flinkdeployment,pods -n stream`, `r kubectl get pods -n batch` through `r` into `DP_REPORTS_DIR/gke/session-4b/`; the screenshots below | 20 min (up to 15 min a shot) | files written, scanned for ids |
+| 24 | stop the stream | `r kubectl delete -n batch deploy/clinic-writer deploy/feast-freshen`; `r kubectl delete flinkdeployment --all -n stream` (before the operator goes, so its finalizer can finish); `r helm uninstall flink-kubernetes-operator -n flink-operator` | 2 min | no FlinkDeployment left; writer summary in its log |
+| 25 | catalog dump | as step 21 of session 2 | 28 s *measured* | three files under `backups/catalog/` |
+| 26 | volumes off | as step 22 of session 2 (no Airflow); the `stream` namespace now also holds Kafka's 10 GiB claim | 1 min *measured* | only `dp-catalog` (Released); no `pvc-` disk |
+| 27 | destroy | as step 23 of session 2, run detached (`setsid nohup … &`) with its output in a file | 9 min 30 s *measured* | 4 destroyed |
+| 28 | leftover check | `r make gke-leftover-check`; remove the kubeconfig | 1 min *measured* | exit 0 |
+
+**Screenshots** (clean prompt; at most 15 min each), run from the repository root through the redaction filter; saved under `dataplatform/docs/images/` and linked from the cost log only once they exist:
+
+- `gke-cdc-events.png`: `clear; python3 dataplatform/deploy/scripts/show_stream.py cdc`: the last change events of `cdc.clinic.lesion_observations` and `cdc.clinic.visits` (operation, ids, event time, source time), then the window records they produced.
+- `gke-feast-freshen.png`: `clear; python3 dataplatform/deploy/scripts/show_stream.py feast`: the view lines of `feast-apply`, the freshen consumer's start and last pushes, and the lag of `feast-freshen`.
+
+**Cluster-hours.** Steps 1-11 about 0.2 h, steps 12-14 about 0.25 h (the executors on Spot), steps 15-22 about 0.45 h with the first windows, step 23 0.3-0.75 h with the screenshots, steps 24-27 about 0.25 h: about 1.5-2.0 h. That fits the 2.5 h box with room for one failed step.
+
+**Memory on `core`** (two nodes, about 26 GiB allocatable): the lake services and clinic-db as in session 2, plus Kafka 768 MiB, Apicurio 512 MiB, Connect 1.25 GiB, the operator 768 MiB, two JobManagers of 1 GiB and two TaskManagers of 1.5 GiB, the writer 256 MiB and the freshen consumer 512 MiB: about 9 GiB for the stream. Spark drivers and `feast-apply` (3 GiB each) run before step 15.
+
+**If something fails.**
+
+- **A FlinkDeployment keeps restarting.** Read the JobManager log (`r kubectl logs -n stream deploy/flink-lesion-activity`). `Failed to get metadata for topics [cdc.clinic…]` means the CDC topic does not exist yet: check step 17 and wait; the job recovers by itself once the topic is there.
+- **The connector fails** (`cdc-register` exits non-zero, or its status shows `FAILED`). Read `r kubectl logs -n stream deploy/connect`. The publication and the CDC role come from clinic-db's init scripts, which run on its first start with an empty volume.
+- **`feast-apply` fails on a missing table.** Step 13 did not finish; run it again (the jobs merge), then step 14.
+- Each Job can be re-applied after `r kubectl delete job <name> -n <namespace>`; all of them are idempotent.
+
+**Cost.** About 1.5-2.0 cluster-hours at $0.40 plus about 0.3 Spot hours at $0.06: about $0.6-0.8. The sample jobs read the 10,018 sample objects once through FUSE (Class B, well under $0.01). Kafka's 10 GiB volume for 2 h costs under $0.01.
+
+### What session 4b measured
+
+Session 4b ran steps 0-28 in 1 h 29 min, from the pre-flight to the leftover check. The teardown started 1 h 15 min after the apply, inside the 2 h 15 min limit. Two steps lost time: step 6 was skipped and noticed only after a 5 min wait, and step 15 hit a missing Connect image (below).
+
+| Step | Expected | Measured | Result |
+|---:|---|---|---|
+| 0 | 1 min | 37 s | leftover check exit 0; `admin_cidrs` unchanged |
+| 1 | 6 min 27 s | 6 min 29 s | plan 4 to add; apply 4 added |
+| 2-11 | 12 min (apply start to the seed) | 10 min 1 s, 5 min of it lost on step 6 (apply start to the seed: 16 min 51 s) | 15 Secrets, 12 ConfigMaps; `dp-catalog` Bound; FUSE check OK; seed 4,986 patients, 7,470 lesions, 8,128 visits, 9,812 observations |
+| 12 | 1 min | 47 s (list 16 s, reset 16 s) | list: the 12 `lake` tables in MinIO and their 8 namespace rows `remove`, the 6 `lakegcs` tables `keep`; reset: `DELETE 12`, `DELETE 8`, `lakegcs` 6 left, 0 in `lake` |
+| 13 | 12 min | 14 min 45 s (4 min 9 s, 3 min 34 s, 6 min 35 s) | 10,018 objects uploaded, 0 failed; bronze 10,015 + 10,015; silver 10,013; gold `lesion_features` 7,470, `patient_features` 4,952, `image_labels` 10,013 |
+| 14 | 1 min 6 s | 2 min 17 s | first GKE run of `feast:…-38f5fcb`: push table `lake.stream.lesion_activity` ready, `Deploying infrastructure` for the 4 feature views; exit 0 |
+| 15 | 3 min | 11 min 40 s | Kafka Ready in 35 s, then Apicurio, both with 0 restarts; Connect `ImagePullBackOff` until its digest was changed, then Ready |
+| 16 | 2 min | 1 min 11 s | 5 topics; `BACKWARD`; `cdc-register`: HTTP 201, connector and task `RUNNING` (Debezium 3.7.1.Final) |
+| 17 | 2 min | 1 min 15 s | writer at 1 visit a second; `cdc.clinic.lesion_observations` and `cdc.clinic.visits` created by Connect |
+| 18 | 2 min | 42 s | operator deployed |
+| 19 | 3 min | 3 min 21 s to `RUNNING` / `STABLE` | both jobs RUNNING / STABLE, 0 restarts; by step 23, 44 and 41 checkpoints, median 173 and 204 ms, at most 2.3 s |
+| 20 | 8 min | 1 min 58 s | `cdc-check`: 358 and 385 change events (`u` re-examinations, `c` visits, source time within 3 s of the event); `stream-check`: 240 and 252 window records, 15:10-15:15, the first full window after the writer's start |
+| 21-22 | 5 min | 3 min 27 s | freshen: 240 windows pushed in 3.60 s (the backlog), then 296 in 0.43 s, 77 s after the window end; lag of `feast-freshen` 0; Flink groups 0-3 (they commit at each checkpoint) |
+| 23 | 20 min | 14 min 51 s | 25 evidence files, 0 ids; two screenshots; by then 4 pushes, 1,122 windows, 61-77 s after the window end |
+| 24 | 2 min | 48 s | writer, freshen, both FlinkDeployments and both operators gone; writer at 700 visits |
+| 25 | 28 s | 28 s | three dump files |
+| 26 | 1 min | 38 s | only `dp-catalog` (Released); no `pvc-` disk |
+| 27 | 9 min 30 s | 9 min 33 s, run detached | 4 destroyed |
+| 28 | 1 min | 31 s | exit 0; kubeconfig removed |
+
+**Cluster-hours.** The cluster existed from the apply at 14:22:19 to the end of the destroy at 15:48:42 UTC: 1 h 26 min, about 1.44 cluster-hours. The Spot node ran the executors of `silver-sample` and `gold-sample`; its lifetime was not recorded (about 0.3 h, by session 2).
+
+**What session 4b changed**
+
+| Step | Problem | Fix |
+|---:|---|---|
+| 2-11 | step 6 (`minio-init`) was left out; the wait for the job ran its full 5 min on a job that did not exist | ran it; `minio-init.yaml` is not part of `deploy/k8s/lake`, so step 6 stays its own apply |
+| 15 | `quay.io/debezium/connect@sha256:254bbc0b…` returned NotFound: the tag `3.7.1.Final` was pushed again the same day (`fc78a4c3…`, built that day, same Debezium and Kafka versions) and quay.io removed the old manifest | `connect.yaml` and `connect-register.yaml` pin the new digest. Trivy (report-only) finds the same 75 findings in both digests: 8 CRITICAL and 40 HIGH, all with a fixed version (netty-handler, kafka-clients) |
+| 20 | `stream-check` shows windows, not the change events behind them | `cdc-check.yaml` prints the last change events of both CDC topics, decoded through the registry |
 
 ## End of the block
 

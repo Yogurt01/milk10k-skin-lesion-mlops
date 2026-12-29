@@ -1,0 +1,68 @@
+# Source of the Flink jobs without CDC (session 4a, runbook step 15a): the fixed event list of the local replay test
+# (flink/tests/replay_events.json: 12 lesion observations, 9 visits, out of order, with late events) written once as
+# Avro through the registry into the two CDC topics the jobs read, cdc.clinic.lesion_observations and
+# cdc.clinic.visits. The init container creates those topics with the settings Connect gives them
+# (connect/clinic-cdc.json: 3 partitions, 7 days, 512 MB); the producer is replay_produce.py (ConfigMap stream-replay)
+# with its topic map pointed at them. Run it before the FlinkDeployments: a job whose topic does not exist restarts
+# until it does. In session 4b Debezium fills these topics instead.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: stream-replay
+  namespace: stream
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 7200
+  template:
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      nodeSelector:
+        pool: core
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: topics
+          image: apache/kafka@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f
+          command: ["bash", "-c"]
+          args:
+            - >-
+              set -e; for t in cdc.clinic.lesion_observations cdc.clinic.visits; do
+              /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists --topic "$t"
+              --partitions 3 --replication-factor 1 --config retention.ms=604800000
+              --config retention.bytes=536870912 --config cleanup.policy=delete > /dev/null; echo "topic $t"; done
+          env:
+            - {name: KAFKA_OPTS, value: "-Xmx128m"}
+          securityContext:
+            runAsUser: 1000
+            runAsNonRoot: true
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 384Mi}
+      containers:
+        - name: produce
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/flink:2.3.1-py3.12-f1b62b8
+          # ConfigMap files are links into a hidden folder, so the script's own parent/jobs path does not hold:
+          # the jobs folder of the image is put on the path first.
+          command:
+            - python
+            - -c
+            - >-
+              import sys; sys.path[:0] = ["/opt/dataplatform/flink/jobs", "/opt/dataplatform/flink/tests"];
+              import replay_produce as r;
+              r.TOPICS = {"observations": "cdc.clinic.lesion_observations", "visits": "cdc.clinic.visits"};
+              sys.exit(r.main())
+          env:
+            - {name: KAFKA_BOOTSTRAP, value: "kafka:19092"}
+            - {name: REGISTRY_URL, value: "http://schema-registry:8080/apis/ccompat/v7"}
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: replay, mountPath: /opt/dataplatform/flink/tests, readOnly: true}
+      volumes:
+        - name: replay
+          configMap:
+            name: stream-replay

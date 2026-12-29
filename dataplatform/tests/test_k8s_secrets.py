@@ -136,7 +136,7 @@ def _pod_templates(doc):
 
 @pytest.mark.parametrize("path", MANIFESTS, ids=lambda p: p.name)
 def test_manifests_pin_images_and_follow_the_pod_rules(path):
-    tags = set(k8s_secrets.IMAGES.values())
+    tags = set(k8s_secrets.IMAGES.values()) | {k8s_secrets.FLINK_IMAGE}
     for doc in yaml.safe_load_all(path.read_text()):
         assert doc and doc.get("kind") and doc.get("metadata", {}).get("name")
         images = []
@@ -144,6 +144,10 @@ def test_manifests_pin_images_and_follow_the_pod_rules(path):
             images.append(doc["spec"]["image"])
             assert doc["spec"]["driver"]["nodeSelector"] == {"pool": "core"}
             assert doc["spec"]["executor"]["nodeSelector"] == {"pool": "batch"}
+        if doc["kind"] == "FlinkDeployment":  # JobManager and TaskManager pods: the operator makes them, on core
+            images.append(doc["spec"]["image"])
+            assert doc["spec"]["podTemplate"]["spec"]["nodeSelector"] == {"pool": "core"}
+            assert doc["spec"]["serviceAccount"] == "flink"
         for pod_annotations, pod in _pod_templates(doc):
             if pod.get("nodeSelector") == {"pool": "batch"}:  # Spot: tolerate the taint, survive a preemption
                 assert SPOT_TOLERATION in pod.get("tolerations", []), path.name
@@ -165,7 +169,7 @@ def test_every_manifest_is_in_a_kustomization_or_applied_on_its_own():
         listed |= {kustomization.parent / r for r in yaml.safe_load(kustomization.read_text())["resources"]}
     assert all(path.exists() for path in listed)
     on_its_own = {p for p in MANIFESTS if p not in listed}
-    assert all(p.parent.name in ("batch", "lake") or p.name == "namespaces.yaml" for p in on_its_own)
+    assert all(p.parent.name in ("batch", "lake", "stream") or p.name == "namespaces.yaml" for p in on_its_own)
 
 
 def _spark_defaults() -> dict[str, str]:
