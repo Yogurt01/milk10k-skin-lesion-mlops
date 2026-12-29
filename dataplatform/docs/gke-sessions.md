@@ -130,10 +130,6 @@ Nothing in this session ran on a VM, and no cluster existed.
 - **Catalog dump:** 28 s; three files under `backups/catalog/`.
 - **Teardown:** the Spark Operator uninstalled, the workloads and the 3 volume claims deleted; `dp-catalog` Released and not attached, no `pvc-` disk. `terraform destroy` was cut off twice by restarts of the tool that ran it, while Google's delete operation went on; once that operation was done, a third run found nothing left (0 destroyed, empty state). The Workload Identity binding is gone, the leftover check is clean, and the kubeconfig is deleted.
 
-| What it shows | File |
-|---|---|
-| Terminal: `make gke-lake-size` after session 3: `raw/` 113,999,998,423 bytes = 114.00 GB = 106.17 GiB, `warehouse/` still empty | [gke-lake-size.png](images/gke-lake-size.png) |
-
 ### Session 3b
 
 - **Preparation (no cluster):** the unpack job got `--stall-seconds 180` and the full-set Spark drivers `DP_WATCHDOG_SECONDS=180` (`spark/jobs/watchdog.py`): both exit with code 4 after 3 min without progress. The lake bucket is mounted without `implicit-dirs`; every folder the job uses already exists as an object. `full-bronze` spreads the metadata over 24 partitions. Tested locally on the batch profile (bronze 10,015 + 10,015 rows, silver 10,013 images, the watchdog silent), then built as `spark:…-d14950e`.
@@ -148,3 +144,4 @@ Nothing in this session ran on a VM, and no cluster existed.
 |---|---|
 | Terminal: the in-pod unpack check after session 3b: 581,007 members and 113,999,998,423 bytes checked, 0 mismatches, 581,002 image objects | [gke-unpack-check.png](images/gke-unpack-check.png) |
 | Terminal: `kubectl get sparkapplication -n batch` with `full-bronze` and `full-silver` COMPLETED, their row counts and durations | [gke-spark-full.png](images/gke-spark-full.png) |
+| Terminal: `make gke-lake-size` after session 3b: `raw/` 113,999,998,423 bytes plus `warehouse/` 164,232,907 bytes, total 114,164,231,330 bytes = 114.16 GB = 106.32 GiB | [gke-lake-size.png](images/gke-lake-size.png) |
