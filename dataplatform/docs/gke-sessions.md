@@ -24,6 +24,7 @@ Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
 | 2026-12-29 | session 3b: 06:43 to 08:40 UTC, about 1.95 cluster-hours, Spot about 1.3 h, node plan `full` | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey, clinic-db, volumes of 20 and 5 GiB (deleted before the destroy); in the lake bucket: `summary.json` of the unpack check, the full-set bronze and silver tables under `warehouse/` (164,232,907 bytes), the third catalog dump. Requests on the lake bucket: 39 object writes, 1,819 lists, 1 move, 180,365 metadata reads, 4,896 object reads; on the landing bucket 37 writes and lists | clean before the apply and after the destroy | 1 build in the session (`spark` `91e6a1d`, 1 min 25 s) | not in Billing yet; estimate about $0.9 for the cluster and the Spot node, about $0.01 of Class A and $0.07 of Class B operations |
 | 2026-12-29 | after session 3b | `ISIC_images.zip` (114,077,787,431 bytes) deleted from the landing bucket, after the in-pod unpack check passed; the metadata Parquet stays | clean after the destroy | none | storage about $2.3 a month less |
 | 2026-12-29 | preparation for session 4 (no cluster) | nothing in the cloud: the stream manifests, the Flink operator values and the session script (runbook step 15), tested on a local minikube cluster; the catalog dump of session 3b downloaded once to test the catalog reset on a local copy | clean at the end | none | none |
+| 2026-12-29 | session 4a: 09:55 to 10:42 UTC, about 0.77 cluster-hours, Spot 0 h, node plan `full` | cluster root: 4 resources, destroyed at the end; in the cluster: MinIO, Kafka, Apicurio, the Flink Kubernetes Operator 1.16.1, two FlinkDeployments, volumes of 20 and 10 GiB (deleted before the destroy); nothing written to the buckets | clean before the apply and after the destroy | none | not in Billing yet; estimate about $0.3 for the cluster |
 
 **Billing actuals so far.** Billing does not split the cost by session, so the four rows of 2026-12-25 have one total: ₫5,755, about USD 0.22 at ₫25,850 to the dollar (Compute Engine ₫2,498, Kubernetes Engine ₫1,858, Cloud Storage ₫1,249, Networking ₫150, Artifact Registry ₫0; no savings). It covers 2026-12-25 and part of 2026-12-26, so part of the storage and nothing of the 2026-12-28 session.
 
@@ -146,3 +147,20 @@ Nothing in this session ran on a VM, and no cluster existed.
 | Terminal: the in-pod unpack check after session 3b: 581,007 members and 113,999,998,423 bytes checked, 0 mismatches, 581,002 image objects | [gke-unpack-check.png](images/gke-unpack-check.png) |
 | Terminal: `kubectl get sparkapplication -n batch` with `full-bronze` and `full-silver` COMPLETED, their row counts and durations | [gke-spark-full.png](images/gke-spark-full.png) |
 | Terminal: `make gke-lake-size` after session 3b: `raw/` 113,999,998,423 bytes plus `warehouse/` 164,232,907 bytes, total 114,164,231,330 bytes = 114.16 GB = 106.32 GiB | [gke-lake-size.png](images/gke-lake-size.png) |
+
+### Session 4a
+
+- **Scope:** Kafka (KRaft, one node), Apicurio and both Flink jobs on GKE, with checkpoints in MinIO. The source is the fixed event list of the local replay test, written into the two CDC topics. clinic-db, Debezium, the writer, the sample lake and Feast are left for session 4b.
+- **Pre-flight and cluster root:** the checks passed, `admin_cidrs` unchanged, leftover check clean; plan 4 to add, apply 8 min 0 s.
+- **Services:** 15 Secrets and 12 ConfigMaps; MinIO with its buckets in 41 s; Kafka and Apicurio Ready in 1 min 3 s; 5 topics and the BACKWARD rule in 43 s. Apicurio exited once at start because Kafka's name did not resolve yet, then started cleanly.
+- **Replay:** 12 events to `cdc.clinic.lesion_observations` and 9 to `cdc.clinic.visits` (3 partitions each) in 1 min 15 s.
+- **Flink:** the operator chart deployed in 46 s. Both FlinkDeployments reached RUNNING / STABLE 2 min 47 s after the apply, with 0 restarts. Each job checkpoints every 10 s to `s3://lakehouse/flink/<job>/`: the first 23 and 20 checkpoints took a median of 170 and 226 ms. 88 and 85 had completed when the screenshot was taken.
+- **Window output:** `stream-check` read 7 records from `stream.lesion-activity` and 6 from `stream.patient-visits`, each with `window_start` and `window_end` 5 min apart.
+- **Lag:** the groups `flink-lesion-activity` and `flink-patient-visits` had read 12 of 12 and 9 of 9 records, with lag 0 on all 6 partitions.
+- **Teardown:** started 35 min after the apply. The FlinkDeployments were deleted before the operator, then the workloads and 2 volume claims; no `pvc-` disk was left. `terraform destroy` ran detached: 4 destroyed in 9 min 51 s, at 10:42 UTC. The leftover check is clean and the kubeconfig is deleted.
+
+| What it shows | File |
+|---|---|
+| Terminal: `show_stream.py flink`: both FlinkDeployments RUNNING / STABLE, their JobManager and TaskManager pods, 88 and 85 checkpoints completed | [gke-flink-running.png](images/gke-flink-running.png) |
+| Terminal: `show_stream.py windows`: the last 5 window records of `stream.lesion-activity` and `stream.patient-visits` with `window_start` and `window_end` | [gke-window-output.png](images/gke-window-output.png) |
+| Terminal: `show_stream.py lag`: 10 topics with partitions and retention; both Flink groups with lag 0 | [gke-kafka-lag.png](images/gke-kafka-lag.png) |

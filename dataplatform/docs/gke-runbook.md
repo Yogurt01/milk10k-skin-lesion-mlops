@@ -507,6 +507,38 @@ The session shell is the one of step 13, with `r` from step 12; `R=deploy/script
 
 **Cost.** About 0.9-1.4 cluster-hours at $0.40: about $0.4-0.6. MinIO's and Kafka's volumes for an hour cost well under $0.01.
 
+### What session 4a measured
+
+Session 4a ran steps 0-17 in 48 min, from the pre-flight to the leftover check. The teardown started 35 min after the apply, well before the 1 h 15 min limit. No step failed.
+
+| Step | Expected | Measured | Result |
+|---:|---|---|---|
+| 0 | 1 min | 32 s | leftover check exit 0; `admin_cidrs` unchanged |
+| 1 | 6 min 27 s | 8 min 0 s | plan 4 to add; apply 4 added |
+| 2-4 | 1 min 30 s | 54 s | 2 `core` Ready; dry run without error; 15 Secrets, 12 ConfigMaps |
+| 5 | 2 min | 41 s | `buckets raw lakehouse ready` |
+| 6 | 3 min | 1 min 3 s | Kafka and Apicurio Ready; Apicurio restarted once (below) |
+| 7 | 1 min | 43 s | 5 topics; `BACKWARD` |
+| 8 | 2 min | 1 min 15 s | 2 CDC topics of 3 partitions; 12 events to `cdc.clinic.lesion_observations`, 9 to `cdc.clinic.visits` |
+| 9 | 2 min | 46 s | chart deployed; operator pod Running; `sa/flink` in `stream` |
+| 10 | 3 min | 2 min 47 s to `RUNNING` / `STABLE` | both jobs RUNNING / STABLE, 0 restarts; checkpoints every 10 s in MinIO; the first 23 and 20 (in the evidence logs): 8,624-9,808 and 4,831-6,941 bytes, median 170 and 226 ms, at most 1.6 and 2.1 s |
+| 11 | 3 min | 49 s | `stream.lesion-activity` 7 records, `stream.patient-visits` 6, each with `window_start` and `window_end` 5 min apart |
+| 12 | 1 min | 17 s | 10 topics; lag 0 on all 6 partitions of both groups (12 of 12 and 9 of 9 read) |
+| 13 | 15-45 min | 15 min 19 s | 16 evidence files, 0 ids; three screenshots; 88 and 85 checkpoints completed by then |
+| 14 | 2 min | 24 s | no FlinkDeployment left; operator uninstalled |
+| 15 | 1 min | 50 s | Kafka's volume took about 20 s to go after its claim; no `pvc-` disk; `dp-catalog` not attached |
+| 16 | 9 min 30 s | 9 min 51 s, run detached | 4 destroyed |
+| 17 | 1 min | 40 s | exit 0; kubeconfig removed |
+
+**Cluster-hours.** The cluster existed from the apply at 09:55:54 to the end of the destroy at 10:42:09 UTC: 46 min, about 0.77 cluster-hours. The Spot pool stayed at 0 nodes.
+
+**What session 4a changed**
+
+| Step | Observation | Change |
+|---:|---|---|
+| 6 | Apicurio started with Kafka and exited once (code 1): `kafka:19092` did not resolve, since a headless Service has no DNS record until its pod is ready. It started cleanly on the restart | none needed; in step 15b apply `kafka.yaml` and wait for its rollout before the registry to avoid the restart |
+| 13 | the raw `stream-check` lines and the topic descriptions wrapped in a terminal | `show_stream.py` prints the windows (key, bounds, counts) and the topics (partitions, retention) as narrow tables |
+
 ## 15b. Session 4b: CDC, Feast and the sample lake
 
 Goal: the Flink jobs of step 15a fed by Debezium from clinic-db instead of the replay, and the first GKE run of the Feast image `38f5fcb` (`feast-apply`, then the freshen consumer pushing windows to Valkey and the push table) on a rebuilt sample lake. Time box: 2.5 h from the cluster apply; stop exactly at the limit. The times below are expectations: those marked *measured* come from sessions 2-4a, the others from local runs and the minikube test.
