@@ -7,7 +7,7 @@ set -euo pipefail
 
 ENV_FILE=$([[ -f .env ]] && echo "--env-file .env" || true)
 # shellcheck disable=SC2086
-compose() { docker compose -p milk10k-data -f compose/compose.yaml $ENV_FILE "$@"; }
+compose() { docker compose -p "${DP_PROJECT:-milk10k-data}" -f compose/compose.yaml $ENV_FILE "$@"; }
 topics() { compose exec -T kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 "$@"; }
 tools() { compose --profile stream-jobs run --rm --no-deps stream-tools "$@" 2>&1 | grep -vE 'WARN|SLF4J|Container'; }
 flink() { compose exec -T flink-jobmanager /opt/flink/bin/flink "$@" 2>&1 | grep -E 'replay|submitted|bounded|Job has|finished|rror' || true; }

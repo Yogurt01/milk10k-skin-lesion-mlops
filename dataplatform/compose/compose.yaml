@@ -581,6 +581,7 @@ services:
         AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "True"
         DP_JOB_IMAGE: milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-${GIT_SHA:-unknown}
         DP_FEAST_IMAGE: milk10k-data/feast:0.69.0-py3.12-${FEAST_GIT_SHA:-unknown}
+        DP_JOB_NETWORK: ${DP_PROJECT:-milk10k-data}_default
       AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-}
     entrypoint: ["/bin/bash", "-ec"]
     command:

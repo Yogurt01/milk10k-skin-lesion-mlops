@@ -1,0 +1,81 @@
+%%{init: {"theme": "base", "fontFamily": "Nunito, sans-serif", "htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 200, "curve": "basis", "nodeSpacing": 30, "rankSpacing": 45}, "themeVariables": {"fontFamily": "Nunito, sans-serif", "fontSize": "16px", "primaryColor": "#ffffff", "primaryBorderColor": "#495057", "lineColor": "#495057", "textColor": "#212529"}}}%%
+%% Overview: the local stack in layers (sources, ingest and processing, storage, serving) and the main project.
+flowchart TB
+  subgraph SRC["Sources"]
+    isic["ISIC 2018 sample<br/>folder outside the repo"]
+    clinic["clinic-db<br/>PostgreSQL, synthetic"]
+  end
+  subgraph PROC["Ingest and processing"]
+    connect["Debezium Connect<br/>CDC"]
+    kafka["Kafka<br/>+ Apicurio registry"]
+    flink["Flink<br/>two PyFlink jobs"]
+    spark["Spark jobs<br/>bronze, silver, gold"]
+    gx["Great Expectations<br/>checkpoints on silver"]
+    airflow["Airflow<br/>DAG lake_batch"]
+    jenkins["Jenkins<br/>lint, tests, locks"]
+  end
+  subgraph STORE["Storage"]
+    minio["MinIO<br/>raw images, Iceberg files"]
+    catalog["Iceberg JDBC catalog<br/>PostgreSQL"]
+    trino["Trino<br/>SQL"]
+  end
+  subgraph SERVE["Serving"]
+    feast["Feast<br/>offline store = lake"]
+    valkey["Valkey<br/>online store"]
+  end
+  subgraph MAIN["Main project"]
+    api["MILK10k API"]
+    grafana["Prometheus + Grafana"]
+    mlflow["MLflow store"]
+  end
+  isic -->|ingest| spark
+  clinic -->|JDBC, read-only| spark
+  clinic -->|logical replication| connect
+  connect --> kafka
+  kafka <-->|windows| flink
+  jenkins -->|DAG tests| airflow
+  airflow -->|runs each task| spark
+  airflow -->|gate| gx
+  airflow -->|materialise| feast
+  spark -->|Iceberg tables| minio
+  minio -->|silver| gx
+  spark --- catalog
+  catalog --- trino
+  minio -->|queries| trino
+  minio -->|gold| feast
+  kafka -->|freshen consumer| feast
+  feast --> valkey
+  api -.->|prediction events| kafka
+  flink -.->|drift metrics| grafana
+  feast -.->|training-set lineage| mlflow
+  subgraph KEY["Key"]
+    direction LR
+    k1["local Compose stack"]
+    k2["main project"]
+    k3["observability"]
+    k4["CI"]
+    k5["dashed line: optional extension"]
+    k1 ~~~ k2 ~~~ k3 ~~~ k4 ~~~ k5
+  end
+  MAIN ~~~ KEY
+  classDef zone fill:#e7f5ff,stroke:#1971c2,color:#212529
+  classDef outside fill:#f8f9fa,stroke:#495057,color:#212529
+  classDef obs fill:#fff4e6,stroke:#e8590c,color:#212529
+  classDef ci fill:#f3f0ff,stroke:#7048e8,color:#212529
+  classDef note fill:#ffffff,stroke:#ffffff,color:#212529
+  class clinic,airflow,spark,gx,connect,kafka,flink,feast,valkey,minio,catalog,trino,k1 zone
+  class isic,api,mlflow,k2 outside
+  class grafana,k3 obs
+  class jenkins,k4 ci
+  class k5 note
+  style KEY fill:#ffffff,stroke:#adb5bd
+  style k1 font-size:12px
+  style k2 font-size:12px
+  style k3 font-size:12px
+  style k4 font-size:12px
+  style k5 font-size:12px
+  style SRC fill:#ffffff,stroke:#adb5bd
+  style PROC fill:#ffffff,stroke:#adb5bd
+  style STORE fill:#ffffff,stroke:#adb5bd
+  style SERVE fill:#ffffff,stroke:#adb5bd
+  style MAIN fill:#f8f9fa,stroke:#495057

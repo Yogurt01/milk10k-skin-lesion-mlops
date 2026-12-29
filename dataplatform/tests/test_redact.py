@@ -33,7 +33,7 @@ def test_the_wrapper_masks_a_project_number_and_the_home_path_on_both_streams(tm
         [sys.executable, str(SCRIPT), "--", sys.executable, "-c", child],
         capture_output=True,
         text=True,
-        env={"DP_REDACT_FILE": str(values(tmp_path)), "HOME": home, "PATH": "/usr/bin:/bin"},
+        env={"DP_REDACT_FILE": str(values(tmp_path)), "GKE_PROJECT": PROJECT, "HOME": home, "PATH": "/usr/bin:/bin"},
         timeout=60,
     )
     assert result.returncode == 3
@@ -45,6 +45,7 @@ def test_the_wrapper_masks_a_project_number_and_the_home_path_on_both_streams(tm
 
 
 def test_mask_patterns_and_what_it_leaves_alone(tmp_path, monkeypatch):
+    monkeypatch.setattr(redact, "DATAPLATFORM", tmp_path)  # never the developer's own .env
     monkeypatch.setenv("DP_REDACT_FILE", str(values(tmp_path)))
     pairs = redact.load_pairs()
     text = (
@@ -59,5 +60,6 @@ def test_mask_patterns_and_what_it_leaves_alone(tmp_path, monkeypatch):
 
 
 def test_a_missing_command_exits_127(tmp_path, monkeypatch):
+    monkeypatch.setattr(redact, "DATAPLATFORM", tmp_path)  # never the developer's own .env
     monkeypatch.setenv("DP_REDACT_FILE", str(values(tmp_path)))
     assert redact.main(["--", "no-such-command-here"]) == 127

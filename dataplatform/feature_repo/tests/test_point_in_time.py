@@ -174,6 +174,7 @@ def test_lake_point_in_time_matches_an_independent_as_of_query():
         WHERE lesion_id IN (SELECT lesion_id FROM lake.gold.lesion_features GROUP BY lesion_id HAVING count(*) > 1)
         ORDER BY lesion_id, event_timestamp""").toPandas()
     by_lesion = {k: sorted(g["event_timestamp"]) for k, g in versions.groupby("lesion_id")}
+    assert by_lesion, "no lesion has two gold versions yet: run the stream demo, then the orchestration demo"
     rng = random.Random(2026)
     rows, seen = [], set()
     while len(rows) < 200:

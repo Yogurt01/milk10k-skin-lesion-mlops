@@ -12,7 +12,8 @@ Rules:
 3. no file larger than 5 MiB;
 4. notebooks: JPEG outputs (lesion images) only in the SHOW_IMAGES cells of training notebooks 02 and 03 (the
    release's deliberate exception), and no output containing an absolute local path (home or repository folder);
-5. diagram folders (docs/diagrams/): only .excalidraw, .svg, .html files and README.md, each at most 1 MiB, with no
+5. diagram folders (docs/diagrams/, dataplatform/docs/diagrams/): only .excalidraw, .svg, .html files and README.md
+   (.mmd Mermaid sources too in dataplatform/docs/diagrams/), each at most 1 MiB, with no
    absolute home path, local user or host name, e-mail address, access token or embedded raster image
    (data:image/png, jpeg, gif, webp), and in .svg and .html no http(s) URL other than the www.w3.org namespaces.
 Standard library only. Exit code 1 if any rule is broken.
@@ -65,7 +66,8 @@ FORBIDDEN = [  # (glob on the repo-relative path or the file name, reason)
     ("*.tfvars.json", "Terraform variables"),
 ]
 ALLOWED = {".env.example"}
-DIAGRAM_DIRS = ("docs/diagrams/",)
+DIAGRAM_DIRS = ("docs/diagrams/", "dataplatform/docs/diagrams/")
+MERMAID_DIR = "dataplatform/docs/diagrams/"  # Mermaid sources (.mmd) are allowed only here
 DIAGRAM_EXT = {".excalidraw", ".svg", ".html"}
 DIAGRAM_MAX_BYTES = 2**20
 RASTER_DATA_URL = re.compile(r"data:image/(?:png|jpe?g|gif|webp)", re.I)
@@ -122,8 +124,9 @@ def local_names() -> set[str]:
 
 def diagram_problems(path: str) -> list[str]:
     p = Path(path)
-    if p.name != "README.md" and p.suffix.lower() not in DIAGRAM_EXT:
-        return [f"{path}: only {', '.join(sorted(DIAGRAM_EXT))} and README.md belong in a diagram folder"]
+    allowed = DIAGRAM_EXT | ({".mmd"} if path.startswith(MERMAID_DIR) else set())
+    if p.name != "README.md" and p.suffix.lower() not in allowed:
+        return [f"{path}: only {', '.join(sorted(allowed))} and README.md belong in a diagram folder"]
     problems = []
     size = (ROOT / path).stat().st_size
     if size > DIAGRAM_MAX_BYTES:

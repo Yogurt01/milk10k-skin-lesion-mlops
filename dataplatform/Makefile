@@ -5,7 +5,10 @@ SHELL := /bin/bash
 MAKEFLAGS += --no-print-directory
 .DEFAULT_GOAL := help
 
+# Compose project name. Override it for a separate set of containers, networks and volumes, e.g. a fresh-clone check:
+# make -C dataplatform demo-lake PROJECT=milk10k-fresh. The Airflow job containers join that project's network.
 PROJECT := milk10k-data
+export DP_PROJECT := $(PROJECT)
 PROFILES := lake batch stream orchestration features freshen
 PROFILE ?=
 
@@ -87,14 +90,124 @@ up: check-env ## Start the services of PROFILE in the background
 		echo "profile $(PROFILE) has no services yet: nothing started"; \
 	else $(COMPOSE) --profile $(PROFILE) up -d --wait; fi
 
-down: check-profile ## Stop and remove the services of PROFILE (volumes are kept)
-	$(COMPOSE) --profile $(PROFILE) down
+# Job services that run in the background (writer, freshen consumer) belong to a -jobs profile: `down` stops them with
+# their stage, otherwise they keep running and keep the project network in use.
+DOWN_PROFILES_stream := stream-jobs
+DOWN_PROFILES_freshen := stream-jobs freshen-jobs
+down: check-profile ## Stop and remove the services of PROFILE and its background jobs (volumes are kept)
+	$(COMPOSE) --profile $(PROFILE) $(foreach p,$(DOWN_PROFILES_$(PROFILE)),--profile $(p)) down
 
 status: ## Show the containers of the project (all profiles)
 	$(COMPOSE) --profile '*' ps -a
 
 config: ## Validate the Compose model (prints nothing, so no secret from .env is shown); PROFILE is optional
 	$(COMPOSE) $(if $(PROFILE),--profile $(PROFILE),) config --quiet && echo "compose model valid"
+
+env: ## Create .env from .env.example if missing and fill every empty credential (names printed, values never)
+	@python3 tools/env_init.py .env
+
+fetch-sample: ## Install isic-cli (isolated uv tool) and download the ISIC 2018 sample into DP_DATA_DIR (resumable)
+	uv tool install -q isic-cli==12.8.0 --with retryable-requests==0.1.2
+	python3 ingest/fetch_isic_sample.py
+
+# One command per local stage: demo-<stage> starts the stage's stack and runs its demo on the sample, stop-<stage>
+# stops it (volumes are kept). One stage at a time; the order lake, batch, stream, orchestration, features, freshen
+# builds what the later stages read (see docs/README.md). Each demo first builds the images of the current commit that
+# are missing.
+demo-lake: ## Lake demo: start MinIO, catalog and Trino, upload the sample, write bronze, run a saved query
+	@docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || $(MAKE) spark-image
+	@$(MAKE) up PROFILE=lake
+	@$(MAKE) ingest
+	@$(MAKE) query Q=01_images_per_dataset
+
+stop-lake: ## Stop the lake demo
+	@$(MAKE) down PROFILE=lake
+
+demo-batch: ## Batch demo: bronze (no change if done), clinic seed, silver, image statistics, gold, GX pass and GX fail
+	@docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || $(MAKE) spark-image
+	@$(MAKE) reports-dir
+	@$(MAKE) up PROFILE=batch
+	@$(MAKE) ingest
+	@$(MAKE) clinic-seed
+	@$(MAKE) clinic-check
+	@$(MAKE) batch
+	@$(MAKE) gx
+	@$(MAKE) gx-fail
+
+stop-batch: ## Stop the batch demo
+	@$(MAKE) down PROFILE=batch
+
+demo-stream: ## Stream demo: CDC connector, writer at 1 visit/s, both Flink jobs (1 min windows), wait for windows
+	@docker image inspect $(FLINK_IMAGE) >/dev/null 2>&1 || $(MAKE) flink-image
+	@$(MAKE) up PROFILE=stream
+	@$(MAKE) clinic-seed
+	@$(MAKE) cdc-setup
+	@$(MAKE) cdc-register
+	@$(MAKE) cdc-wait
+	@$(MAKE) writer RATE=1
+	@before=$$($(MAKE) topic-records TOPIC=stream.lesion-activity); \
+	$(MAKE) flink-submit-table WINDOW=1m && $(MAKE) flink-submit-datastream WINDOW=1m && $(MAKE) flink-jobs && \
+	$(MAKE) topic-wait TOPIC=stream.lesion-activity AFTER=$$before
+	@$(MAKE) kafka-tail TOPIC=stream.lesion-activity N=3
+
+stop-stream: ## Stop the stream demo: writer, Flink cluster and jobs (no savepoint), Kafka, Connect, clinic-db
+	@$(MAKE) down PROFILE=stream
+
+demo-orchestration: ## Airflow demo: build the job images if needed, one normal lake_batch run, one stopped by GX
+	@$(MAKE) reports-dir
+	@docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || $(MAKE) spark-image
+	@docker image inspect $(FEAST_IMAGE)-$(FEAST_GIT_SHA) >/dev/null 2>&1 || $(MAKE) feast-image
+	@docker image inspect $(AIRFLOW_IMAGE) >/dev/null 2>&1 || $(MAKE) airflow-image
+	@$(MAKE) up PROFILE=orchestration
+	@$(MAKE) feast-registry-setup
+	@$(MAKE) feast-apply
+	@$(MAKE) airflow-trigger
+	@$(MAKE) airflow-unpause
+	@$(MAKE) airflow-wait
+	@$(MAKE) airflow-fault-demo
+	@$(MAKE) airflow-wait
+	@$(MAKE) airflow-fault-check
+	@$(MAKE) airflow-pause
+	@$(MAKE) airflow-runs
+
+stop-orchestration: ## Stop the Airflow demo
+	@$(MAKE) down PROFILE=orchestration
+
+demo-features: ## Feature store demo: registry, feast apply, materialise gold into Valkey, an online lookup
+	@docker image inspect $(FEAST_IMAGE)-$(FEAST_GIT_SHA) >/dev/null 2>&1 || $(MAKE) feast-image
+	@$(MAKE) up PROFILE=features
+	@$(MAKE) feast-registry-setup
+	@$(MAKE) feast-apply
+	@$(MAKE) feast-materialize
+	@$(MAKE) feast-online ENTITY=lesion
+
+stop-features: ## Stop the feature store demo
+	@$(MAKE) down PROFILE=features
+
+demo-freshen: ## Freshen demo: stream stage plus the feature store; a clinic change reaches Valkey, measured 3 times
+	@$(MAKE) up PROFILE=freshen
+	@$(MAKE) cdc-setup
+	@$(MAKE) cdc-register
+	@$(MAKE) cdc-wait
+	@$(MAKE) feast-materialize
+	@$(MAKE) flink-submit-table WINDOW=1m WATERMARK=1m
+	@$(MAKE) writer
+	@$(MAKE) freshen-start
+	@$(MAKE) freshen-latency RUNS=3
+
+stop-freshen: ## Stop the freshen demo: consumer (offsets committed), writer, push-table upkeep, then the stack
+	@$(MAKE) freshen-stop
+	@$(MAKE) writer-stop
+	@$(MAKE) feast-compact
+	@$(MAKE) down PROFILE=freshen
+
+# Mermaid CLI, pinned by digest; it renders docs/diagrams/<name>.mmd to <name>.svg with no network.
+MERMAID_IMAGE := minlag/mermaid-cli:12.0.1@sha256:18938e53497376d524e04b1fc0bf7b6d61a491ce9ff7032bb2855d57155acb10
+diagrams: ## Render every docs/diagrams/*.mmd to an SVG next to it (pinned Mermaid CLI image, no network)
+	@for f in docs/diagrams/*.mmd; do n=$$(basename "$$f" .mmd); \
+		docker run --rm --network none -u "$$(id -u):$$(id -g)" -v "$(CURDIR)/docs/diagrams:/data" $(MERMAID_IMAGE) \
+			-q -i "/data/$$n.mmd" -o "/data/$$n.svg" -b white || exit 1; \
+		echo "rendered docs/diagrams/$$n.svg"; done
 
 check-data:
 	@grep -qE '^DP_DATA_DIR=.+' .env 2>/dev/null || { echo "set DP_DATA_DIR in dataplatform/.env (see .env.example)" >&2; exit 1; }
@@ -124,8 +237,8 @@ query: ## Run one saved Trino query, e.g. Q=01_images_per_dataset (files in trin
 	@test -n "$(Q)" || { echo "set Q to one of: $(basename $(notdir $(wildcard trino/queries/*.sql)))" >&2; exit 1; }
 	$(TRINO_EXEC) --output-format ALIGNED --file /opt/queries/$(Q).sql
 
-queries: ## Run the three saved Trino queries
-	@for q in $(basename $(notdir $(wildcard trino/queries/*.sql))); do echo "== $$q"; \
+queries: ## Run the saved bronze queries (01-03); the gold ones (04-07) need the batch stage: make query Q=04_...
+	@for q in $(basename $(notdir $(foreach f,$(wildcard trino/queries/*.sql),$(if $(findstring _gold_,$(f)),,$(f))))); do echo "== $$q"; \
 		$(TRINO_EXEC) --output-format ALIGNED --file /opt/queries/$$q.sql || exit 1; done
 
 trino-check: ## Run a helper SQL file from trino/checks/, e.g. C=bronze_snapshots
@@ -288,6 +401,13 @@ cdc-register: ## Create or update the Debezium connector from connect/clinic-cdc
 	@$(CONNECT_CURL) -o /dev/null -w 'connector clinic-cdc: HTTP %{http_code}\n' -X PUT -H 'Content-Type: application/json' \
 		--data-binary @- $(CONNECT_URL)/config < connect/clinic-cdc.json
 
+cdc-wait: ## Wait until the connector and its task are RUNNING (up to 2 min)
+	@for i in $$(seq 1 24); do \
+		s=$$($(CONNECT_CURL) $(CONNECT_URL)/status 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); \
+			print(d["connector"]["state"], *[t["state"] for t in d["tasks"]])' 2>/dev/null); \
+		[ "$$s" = "RUNNING RUNNING" ] && { echo "connector clinic-cdc: RUNNING"; exit 0; }; sleep 5; done; \
+	echo "connector not RUNNING after 2 min (make -C dataplatform cdc-status)" >&2; exit 1
+
 cdc-status: ## Connector and task state
 	@$(CONNECT_CURL) $(CONNECT_URL)/status | python3 -m json.tool
 
@@ -327,6 +447,15 @@ kafka-lag: ## Lag of the consumer groups matching GROUPS (regex; default the Fli
 		| awk -v g=$$g '$$1 == g {printf "%-24s %-32s %9s %10s %10s %6s\n", $$1, $$2, $$3, $$4, $$5, $$6}'; done
 
 OP ?=
+topic-records: ## Number of records in TOPIC (sum of the partitions' end offsets)
+	@$(KAFKA_BIN)/kafka-get-offsets.sh $(BOOTSTRAP) --topic $(TOPIC) 2>/dev/null | awk -F: '{s += $$3} END {print s + 0}'
+
+topic-wait: ## Wait until TOPIC has more than AFTER records (WAIT_MINUTES, default 6)
+	@end=$$((SECONDS + $(or $(WAIT_MINUTES),6) * 60)); \
+	until [ "$$($(MAKE) topic-records TOPIC=$(TOPIC))" -gt "$(or $(AFTER),0)" ]; do \
+		[ $$SECONDS -lt $$end ] || { echo "no new record in $(TOPIC) after $(or $(WAIT_MINUTES),6) min" >&2; exit 1; }; \
+		sleep 10; done; echo "$(TOPIC): new records after $$((SECONDS - end + $(or $(WAIT_MINUTES),6) * 60)) s"
+
 kafka-tail: ## Decode the last N records of TOPIC with the registry (key, partition, offset, value); OP=c|u|d filters CDC events
 	@$(TOOLS_RUN) /opt/dataplatform/flink/tools/tail.py --topic $(TOPIC) --last $(N) $(if $(OP),--op $(OP),)
 
@@ -373,7 +502,7 @@ stats: ## Sample docker stats (project and Airflow job containers) every 5 s for
 	@python3 tools/sample_stats.py --project $(PROJECT) --seconds $(DURATION)
 
 # ---------------------------------------------------------------- orchestration (docs/orchestration-design.md)
-.PHONY: airflow-secrets airflow-image airflow-test-image test-dags test-dags-kubernetes airflow-trigger airflow-fault-demo airflow-runs \
+.PHONY: airflow-secrets airflow-image airflow-test-image test-dags test-dags-kubernetes airflow-trigger airflow-fault-demo airflow-fault-check airflow-runs \
 	airflow-tasks airflow-log airflow-pause airflow-unpause snapshot-report docker-api-check stats \
 	jenkins-phase2-lint jenkins-phase2-register jenkins-phase2-build jenkins-phase2-status
 AIRFLOW_EXEC = $(COMPOSE) exec -T airflow-scheduler
@@ -414,7 +543,21 @@ airflow-trigger: ## Trigger a normal lake_batch run for DATASET (the DAG must be
 	$(AIRFLOW_EXEC) airflow dags trigger lake_batch --conf '{"dataset_id": "$(DATASET)", "gx_demo_faults": false}'
 
 airflow-fault-demo: ## Trigger a lake_batch run that the GX gate stops (gate on a faulty copy; real silver untouched)
-	$(AIRFLOW_EXEC) airflow dags trigger lake_batch --conf '{"dataset_id": "$(DATASET)", "gx_demo_faults": true}'
+	$(AIRFLOW_EXEC) airflow dags trigger lake_batch --run-id fault_demo__$(shell date -u +%Y%m%dT%H%M%SZ) \
+		--conf '{"dataset_id": "$(DATASET)", "gx_demo_faults": true}'
+
+# The run id comes from the JSON list of runs; the task states of that run go to the same checker.
+airflow-fault-check: ## Fail unless the newest fault-demo run stopped at gx_gate (nothing after it ran; clean-up done)
+	@run=`$(AIRFLOW_EXEC) airflow dags list-runs lake_batch -o json | python3 tools/fault_run_check.py latest-run` \
+		&& echo "run $$run" \
+		&& $(AIRFLOW_EXEC) airflow tasks states-for-dag-run lake_batch "$$run" -o json \
+		| python3 tools/fault_run_check.py states
+
+airflow-wait: ## Wait until no lake_batch run is queued or running (WAIT_MINUTES, default 40)
+	@end=$$((SECONDS + $(or $(WAIT_MINUTES),40) * 60)); sleep 10; \
+	while $(AIRFLOW_EXEC) airflow dags list-runs lake_batch -o plain 2>/dev/null | grep -qwE 'queued|running'; do \
+		[ $$SECONDS -lt $$end ] || { echo "lake_batch runs still active after $(or $(WAIT_MINUTES),40) min" >&2; exit 1; }; \
+		sleep 15; done
 
 airflow-runs: ## List the runs of lake_batch with their states
 	$(AIRFLOW_EXEC) airflow dags list-runs lake_batch -o table
