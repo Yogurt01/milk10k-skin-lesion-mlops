@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 from datetime import date
@@ -70,7 +71,11 @@ def test_ignore_entries_need_every_field_and_at_most_90_days(tmp_path):
     with pytest.raises(ValueError, match="reason"):
         scan_images.load_ignores(path)
     assert scan_images.load_ignores(tmp_path / "missing.yaml") == []
-    assert scan_images.load_ignores(ROOT / "ci" / "trivyignore.yaml") == []  # the committed file parses
+    committed = scan_images.load_ignores(ROOT / "ci" / "trivyignore.yaml")  # the committed file parses
+    makefile = (ROOT / "Makefile").read_text()
+    scanned = set(re.findall(r"--(?:image|remote) ([a-z]+)=", makefile))
+    assert {"minio", "debezium"} <= scanned
+    assert all(entry["image"] in scanned for entry in committed)
 
 
 def fake_docker(monkeypatch, built: set[str]):
@@ -94,6 +99,9 @@ def test_exit_codes_report_only_enforced_and_not_built(monkeypatch, tmp_path):
     scans = [c for c in calls if "--format" in c]
     assert [c[c.index("--image-src") + 1] for c in scans] == ["docker", "docker,remote"]
     assert all("--memory" in c and c[c.index("--memory") + 1] == "1g" and TRIVY in c for c in scans)
+    # every Trivy container, the database refresh included, uses the host's network (DNS and IPv6 on the bridge)
+    trivy_runs = [c for c in calls if TRIVY in c]
+    assert trivy_runs and all(c[c.index("--network") + 1] == "host" for c in trivy_runs)
     assert {"--skip-db-update", "--skip-java-db-update"} <= set(scans[0])
     assert (tmp_path / "summary.txt").is_file() and (tmp_path / "spark.json").is_file()
     assert scan_images.main([*base, "--image", "spark=img:1", "--fail-on", "critical"]) == 1

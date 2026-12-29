@@ -1,10 +1,30 @@
-# Accepted Trivy findings (tools/scan_images.py; docs/extensions-design.md §4.2). Each entry names the CVE, the image
-# (the name in make scan-images: spark, flink, feast, airflow, minio), the reason, the date it was added and an
-# expiry at most 90 days later. An expired entry fails the scan under SCAN_FAIL_ON=critical.
-# Example:
-#   - id: CVE-0000-00000
-#     image: spark
-#     reason: the base image has no fixed release yet; the vulnerable code path is not used by the jobs
-#     added: 2027-01-01
-#     expires: 2027-03-31
-ignores: []
+# Accepted Trivy findings (tools/scan_images.py; policy in docs/image-scan.md). Each entry names the CVE, the image
+# (the name in make scan-images: spark, flink, feast, airflow, minio, debezium), the reason, the date it was added and
+# an expiry at most 90 days later. An expired entry fails the scan under SCAN_FAIL_ON=critical.
+#
+# Images we build (spark, flink, feast, airflow) fix a CRITICAL finding that has a fixed version; an entry for one of
+# them is the exception. Third-party images we only pin by digest (minio, debezium) cannot be patched here: each of
+# their CRITICAL findings with a fix gets an entry, and the entry is renewed or removed when it expires, after a
+# check for an upstream release that carries the fix.
+ignores:
+  - id: CVE-2026-75595
+    image: debezium
+    reason: >-
+      netty-handler 4.1.128.Final and 4.1.133.Final inside the pinned Debezium Connect 3.7.1.Final image (fixed in
+      4.1.137.Final); third-party image, re-pin when a Debezium release ships the fix
+    added: 2026-12-29
+    expires: 2027-03-29
+  - id: CVE-2026-111108
+    image: debezium
+    reason: >-
+      kafka-clients 3.9.2 and 4.3.1 and kafka_2.13 4.3.1 inside the pinned Debezium Connect 3.7.1.Final image (fixed
+      in 4.3.2); third-party image, re-pin when a Debezium release ships Kafka 4.3.2 or later
+    added: 2026-12-29
+    expires: 2027-03-29
+  - id: CVE-2026-111115
+    image: debezium
+    reason: >-
+      kafka-clients 3.9.2 and 4.3.1 and kafka_2.13 4.3.1 inside the pinned Debezium Connect 3.7.1.Final image (fixed
+      in 4.3.2); third-party image, re-pin when a Debezium release ships Kafka 4.3.2 or later
+    added: 2026-12-29
+    expires: 2027-03-29

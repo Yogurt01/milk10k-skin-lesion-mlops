@@ -1,6 +1,6 @@
 # Image scan
 
-Trivy scans the platform's four images and the pinned MinIO image for HIGH and CRITICAL vulnerabilities. The same command runs by hand and in the `Image scan` stage of `ci/Jenkinsfile`:
+Trivy scans the platform's four images and two third-party images we only pin (MinIO and Debezium Connect) for HIGH and CRITICAL vulnerabilities. The same command runs by hand and in the `Image scan` stage of `ci/Jenkinsfile`:
 
 ```
 make -C dataplatform scan-images                       # report only
@@ -12,16 +12,17 @@ Design and policy: [extensions-design.md §4](extensions-design.md#4-image-scan-
 ## How it runs
 
 - **Trivy:** 0.77.0, `aquasec/trivy@sha256:6c905f47…`, pinned by digest in the Makefile. Its cosign signature was checked once with cosign 2.6.1 (sigstore bundle format; issuer `https://token.actions.githubusercontent.com`, identity a workflow of `github.com/aquasecurity/trivy`). ghcr.io serves the same digest.
-- **Where:** a sibling container on the host Docker daemon, `--memory 1g`, one image at a time. The databases live in the named volume `trivy-cache`. They are refreshed once at the start of a run (one retry), then each image is scanned with `--skip-db-update --skip-java-db-update`.
-- **Images:** the Makefile tags `JOB_IMAGE`, `FLINK_IMAGE`, `FEAST_IMAGE` and `AIRFLOW_IMAGE`, read from the daemon. The MinIO digest is read from `compose/compose.yaml`; Trivy reads it from the daemon when Compose has pulled it, otherwise from the registry.
+- **Where:** a sibling container on the host Docker daemon, `--memory 1g`, one image at a time, on the host's network (`--network host`). On the default bridge network the database download failed: lookups from the container timed out, and once a lookup worked the registry was reached over IPv6, which has no route on this laptop. The databases live in the named volume `trivy-cache`. They are refreshed once at the start of a run (one retry), then each image is scanned with `--skip-db-update --skip-java-db-update`.
+- **Images:** the Makefile tags `JOB_IMAGE`, `FLINK_IMAGE`, `FEAST_IMAGE` and `AIRFLOW_IMAGE`, read from the daemon. The MinIO and Debezium Connect references are read from `compose/compose.yaml`; Trivy reads them from the daemon when Compose has pulled them, otherwise from the registry.
 - **Reports:** `reports/trivy/` (gitignored; archived by Jenkins), with `<image>.json` (Trivy's report), `<image>.txt` (one line per finding) and `summary.txt`.
 - **Exit codes:** 0 done, 1 policy failure, 2 tool error, 3 an image is not built. Jenkins marks exit 3 UNSTABLE, because CI does not build the job images.
 
 ## Policy
 
-- The first build reports only (`SCAN_FAIL_ON=none`, set in the Jenkins stage).
-- After that, `SCAN_FAIL_ON=critical`: a CRITICAL finding with a fixed version fails the stage, unless `ci/trivyignore.yaml` accepts it.
-- Each accepted finding gives the CVE, the image, the reason, the date it was added and an expiry at most 90 days later. An expired entry fails the stage. The file is empty now.
+- The stage reports only for now (`SCAN_FAIL_ON=none`, set in the Jenkins stage). `SCAN_FAIL_ON=critical` is not enabled yet.
+- **Images we build** (Spark, Flink, Feast, Airflow): once `SCAN_FAIL_ON=critical` is on, a CRITICAL finding with a fixed version fails the stage. The fix is a lock update, a newer base image or a newer release; an ignore entry is the exception, with its reason.
+- **Third-party images we only pin** (MinIO, Debezium Connect, and Apicurio and Kafka if they are added to the scan): report-only. A fix can only come from upstream, so each CRITICAL finding with a fixed version gets an entry in `ci/trivyignore.yaml` with its reason. When the entry expires, check for an upstream release that carries the fix: re-pin, or renew the entry.
+- Each entry gives the CVE, the image, the reason, the date it was added and an expiry at most 90 days later. An expired entry fails the stage under `SCAN_FAIL_ON=critical` and is a warning otherwise. The file holds three entries now, all for Debezium Connect (below).
 - HIGH findings are reported, not enforced.
 
 ## Baseline
@@ -48,10 +49,12 @@ The counts are findings, one per CVE and package path. The CRITICAL findings:
 
 Under `SCAN_FAIL_ON=critical` the baseline would fail on 7 findings (unique CVE, package and image): Derby and Netty in Spark and Feast, and `certifi` in three images. The `certifi` findings go away with a lock update. Derby and Netty come with the Spark release, so they need either a newer Spark image or ignore entries with a reason. Neither is done yet.
 
+**Debezium Connect.** Added after its tag `3.7.1.Final` was pushed again and the first pinned digest was deleted ([versions.md](versions.md)). Both digests have the same 75 findings: 8 CRITICAL and 40 HIGH, all with a fixed version, and 52 MEDIUM and 2 LOW. The CRITICAL ones are CVE-2026-75595 in `netty-handler` 4.1.128.Final and 4.1.133.Final (fixed in 4.1.137.Final) and CVE-2026-111108 and CVE-2026-111115 in `kafka-clients` 3.9.2 and 4.3.1 and `kafka_2.13` 4.3.1 (fixed in 4.3.2). They are accepted in `ci/trivyignore.yaml` until a Debezium release ships the fixes. With them, a scan of the six images on a fresh cache volume took 5 min 51 s, of which the six scans took 99 s, and reported the same 7 blocking findings as the baseline, all in images we build.
+
 **Resources (first run):** the database download took 236 s; the cache volume then held 3.6 GB. A Trivy container peaked at 322 MiB, against its 1 GiB limit; swap grew by 38 MiB. A second run took 5 s in all, because Trivy keeps the analysed layers in the same volume.
 
 ## Not done yet
 
 - The Jenkins run of the stage. It happens after this work is merged and pushed.
 - Switching the stage to `SCAN_FAIL_ON=critical` after that first Jenkins build, with ignore entries for whatever cannot be fixed.
-- On this laptop, DNS lookups from containers on the default bridge network timed out a few times, during the database download and the MinIO pull. The retry and the daemon-first MinIO read work around it; Jenkins on the same host can hit it too.
+- The Trivy containers now use the host's network (see How it runs). The Jenkins run of the stage with that setting is still to come.
