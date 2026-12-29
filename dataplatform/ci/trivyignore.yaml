@@ -1,11 +1,11 @@
 # Accepted Trivy findings (tools/scan_images.py; policy in docs/image-scan.md). Each entry names the CVE, the image
-# (the name in make scan-images: spark, flink, feast, airflow, minio, debezium), the reason, the date it was added and
-# an expiry at most 90 days later. An expired entry fails the scan under SCAN_FAIL_ON=critical.
+# (its name in make scan-images: spark, flink, feast, airflow, minio, debezium, kafka, apicurio), the reason, the
+# date it was added and an expiry at most 90 days later. An expired entry fails the scan under SCAN_FAIL_ON=critical.
 #
 # Images we build (spark, flink, feast, airflow) fix a CRITICAL finding that has a fixed version; an entry for one of
-# them is the exception. Third-party images we only pin by digest (minio, debezium) cannot be patched here: each of
-# their CRITICAL findings with a fix gets an entry, and the entry is renewed or removed when it expires, after a
-# check for an upstream release that carries the fix.
+# them is the exception. Third-party images we only pin by digest (minio, debezium, kafka, apicurio) cannot be
+# patched here: each of their CRITICAL findings with a fix gets an entry, and the entry is renewed or removed when it
+# expires, after a check for an upstream release that carries the fix.
 ignores:
   - id: CVE-2026-75595
     image: debezium
@@ -26,5 +26,26 @@ ignores:
     reason: >-
       kafka-clients 3.9.2 and 4.3.1 and kafka_2.13 4.3.1 inside the pinned Debezium Connect 3.7.1.Final image (fixed
       in 4.3.2); third-party image, re-pin when a Debezium release ships Kafka 4.3.2 or later
+    added: 2026-12-29
+    expires: 2027-03-29
+  - id: CVE-2026-111497
+    image: kafka
+    reason: >-
+      brotli-libs 1.2.0-r1 in the Alpine 3.24.2 base of the pinned apache/kafka 4.4.0 image (fixed in 1.2.1-r0);
+      third-party image, re-pin when an apache/kafka build ships the fixed package
+    added: 2026-12-29
+    expires: 2027-03-29
+  - id: CVE-2026-111108
+    image: apicurio
+    reason: >-
+      kafka-clients 3.9.2 inside the pinned Apicurio Registry 3.4.1 image (fixed in 4.2.2 and 4.3.2); third-party
+      image, re-pin when an Apicurio release ships the fix
+    added: 2026-12-29
+    expires: 2027-03-29
+  - id: CVE-2026-111115
+    image: apicurio
+    reason: >-
+      kafka-clients 3.9.2 inside the pinned Apicurio Registry 3.4.1 image (fixed in 4.2.2 and 4.3.2); third-party
+      image, re-pin when an Apicurio release ships the fix
     added: 2026-12-29
     expires: 2027-03-29

@@ -621,16 +621,19 @@ drift-down: ## Stop the drift demo: this project's drift services, then the main
 TRIVY_IMAGE := aquasec/trivy@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
 MINIO_IMAGE := $(shell sed -n 's/^x-minio-image: &minio-image //p' compose/compose.yaml)
 DEBEZIUM_IMAGE := $(shell grep -om1 'quay.io/debezium/connect:[^ ]*' compose/compose.yaml)
+KAFKA_IMAGE := $(shell grep -om1 'apache/kafka@sha256:[0-9a-f]*' compose/compose.yaml)
+APICURIO_IMAGE := $(shell grep -om1 'apicurio/apicurio-registry@sha256:[0-9a-f]*' compose/compose.yaml)
 SCAN_DIR ?= reports/trivy
 SCAN_FAIL_ON ?= none
 
 .PHONY: scan-images
-scan-images: ## Trivy scan of the Spark, Flink, Feast, Airflow, MinIO and Debezium Connect images (reports in SCAN_DIR)
-	@test -n "$(MINIO_IMAGE)" || { echo "MinIO image not found in compose/compose.yaml" >&2; exit 2; }
-	@test -n "$(DEBEZIUM_IMAGE)" || { echo "Debezium image not found in compose/compose.yaml" >&2; exit 2; }
+scan-images: ## Trivy scan of our four images and the pinned MinIO, Debezium, Kafka and Apicurio images (reports in SCAN_DIR)
+	@for v in "MinIO=$(MINIO_IMAGE)" "Debezium=$(DEBEZIUM_IMAGE)" "Kafka=$(KAFKA_IMAGE)" "Apicurio=$(APICURIO_IMAGE)"; do \
+		test -n "$${v#*=}" || { echo "$${v%%=*} image not found in compose/compose.yaml" >&2; exit 2; }; done
 	uv run --project . python tools/scan_images.py --trivy $(TRIVY_IMAGE) --out $(SCAN_DIR) --fail-on $(SCAN_FAIL_ON) \
 		--image spark=$(JOB_IMAGE) --image flink=$(FLINK_IMAGE) --image feast=$(FEAST_IMAGE) \
-		--image airflow=$(AIRFLOW_IMAGE) --remote minio=$(MINIO_IMAGE) --remote debezium=$(DEBEZIUM_IMAGE)
+		--image airflow=$(AIRFLOW_IMAGE) --remote minio=$(MINIO_IMAGE) --remote debezium=$(DEBEZIUM_IMAGE) \
+		--remote kafka=$(KAFKA_IMAGE) --remote apicurio=$(APICURIO_IMAGE)
 
 cloud-build-check: ## Check the Cloud Build configs offline (pinned builder, targets, tags, substitutions)
 	uv run --project . python tools/check_cloudbuild.py
