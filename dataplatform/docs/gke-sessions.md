@@ -126,3 +126,7 @@ Nothing in this session ran on a VM, and no cluster existed.
 - **Lake size:** `make gke-lake-size` from the laptop after the teardown (602 s): `raw/` 113,999,998,423 bytes = 114.00 GB = 106.17 GiB, `warehouse/` 0 bytes (no full-set table yet), so the counted total is 114.00 GB, at least 100 GB. Listed, not counted: `unpack-state/` 135,704,185 bytes, `backups/` 62,460, `reports/` 4,415,225. A first run stopped with exit 2 because gcloud exits 1 on an empty prefix (`warehouse/`); an empty prefix now counts as 0 bytes.
 - **Catalog dump:** 28 s; three files under `backups/catalog/`.
 - **Teardown:** the Spark Operator uninstalled, the workloads and the 3 volume claims deleted; `dp-catalog` Released and not attached, no `pvc-` disk. `terraform destroy` was cut off twice by restarts of the tool that ran it, while Google's delete operation went on; once that operation was done, a third run found nothing left (0 destroyed, empty state). The Workload Identity binding is gone, the leftover check is clean, and the kubeconfig is deleted.
+
+| What it shows | File |
+|---|---|
+| Terminal: `make gke-lake-size` after session 3: `raw/` 113,999,998,423 bytes = 114.00 GB = 106.17 GiB, `warehouse/` still empty | [gke-lake-size.png](images/gke-lake-size.png) |
