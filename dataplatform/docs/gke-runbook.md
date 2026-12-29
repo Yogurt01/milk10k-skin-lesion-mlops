@@ -401,7 +401,7 @@ The session shell is the one of step 13; `R=deploy/scripts/k8s_render.py`.
 
 ### What session 3 measured
 
-Session 3 ran steps 0-12 and 17-20, then step 15 on the laptop. All 581,007 members were written and each passed its size and CRC-32 check, and all 291 markers were written. The final check of step 12 was still running at the stop rule (2 h after the apply), so the Job was stopped. `summary.json` was not written, and bronze and silver (steps 13-14) did not run. Step 15 ran afterwards on the laptop. The next session (3b in gke-design.md §6.3) resumes at step 12: every batch has a marker, so the job goes straight to the check.
+Session 3 ran steps 0-12 and 17-20, then step 15 on the laptop. All 581,007 members were written and each passed its size and CRC-32 check, and all 291 markers were written. The final check of step 12 was still running at the stop rule (2 h after the apply), so the Job was stopped. `summary.json` was not written, and bronze and silver (steps 13-14) did not run. Step 15 ran afterwards on the laptop. Session 3b resumed at step 12 (below).
 
 | Step | Expected | Measured | Result |
 |---:|---|---|---|
@@ -427,6 +427,33 @@ Session 3 ran steps 0-12 and 17-20, then step 15 on the laptop. All 581,007 memb
 | 19 | `terraform destroy` was cut off twice by a restart of the tool that ran it; Google's delete operation went on | waited for the operation to finish, then ran `terraform destroy` again: 0 left to destroy, state empty, leftover check clean |
 
 **Requests.** Cloud Monitoring counted 581,320 `WriteObject` and 646,689 `ListObjects` calls on the lake bucket during the session. Both are Class A operations. The lists come from the `implicit-dirs` mount option, which makes Cloud Storage FUSE list a prefix on each lookup of a new name, so Class A came to about 1.23 million operations (about $6.1), not the 581,007 of the estimate. A later write-heavy run should mount the lake bucket without `implicit-dirs`; the folders already exist as objects.
+
+### What session 3b measured
+
+Session 3b ran steps 0-15 and 17-20 within the 2 h box. The unpack job found all 291 markers and ran only its check.
+
+| Step | Expected | Measured | Result |
+|---:|---|---|---|
+| 0 | 1 min | 36 s | leftover check exit 0; zip and Parquet present |
+| 1 | 6-7 min | 6 min 27 s | plan 4 to add; apply 4 added |
+| 2-11 | 6 min | 6 min (apply start to the end of the seed: 12 min 26 s) | 14 Secrets, 6 ConfigMaps; seed 9,812 observations; FUSE check OK |
+| 12 | a few minutes (check only) | 32 min with sizes read through FUSE, stopped; then 1 min 46 s with the bucket listing | check passed: 581,007 members, 0 mismatches; 581,002 image objects, none missing; `summary.json` written |
+| 13 | 10 min | 8 min 9 s | `full-bronze` COMPLETED: 581,002 + 581,002 rows |
+| 14 | 15 min | 13 min 49 s failed, then 10 min 33 s | first run: executor OOM-killed in the last MERGE; retry COMPLETED: 581,002 / 0 / 9,812 / 581,002 rows |
+| 15 | 5 min | 10 min 32 s, from the laptop | 114,164,231,330 bytes = 114.16 GB = 106.32 GiB; exit 0 |
+| 17 | 21 s | 28 s | three dump files under `backups/catalog/` |
+| 18 | 1 min | 1 min 1 s | only `dp-catalog` (Released); no `pvc-` disk |
+| 19 | 9 min 38 s | 9 min 30 s, run detached | 4 destroyed |
+| 20 | 1 min | 34 s | exit 0; kubeconfig removed |
+
+**What session 3b changed**
+
+| Step | Problem | Fix |
+|---:|---|---|
+| 12 | with 64 threads, the sizes still came through FUSE one request each, about 100 a second: 97 min for 581,002 objects | the check lists names and sizes with the Cloud Storage JSON API (`--gcs-out`, 1,000 objects per request, token from the GKE metadata server); built in the session (`spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d`, 1 min 25 s) |
+| 14 | an executor of 3 GiB + 768 MiB was OOM-killed in the MERGE of `silver.image_clinical`; its local checkpoint blocks were lost with it | executors of 2.5 GiB + 1.5 GiB overhead (the overhead holds the Python workers of the row check), 48 shuffle partitions; the retry left the four finished tables unchanged |
+
+**Requests.** With the lake bucket mounted without `implicit-dirs` and the check reading the bucket listing, Class A came to about 1,900 operations (39 writes, 1,819 lists and 1 move on the lake bucket, 37 on the landing bucket). Most of the 180,365 metadata reads (Class B) came from the first check, before it was stopped.
 
 ## End of the block
 
