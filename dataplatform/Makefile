@@ -166,6 +166,7 @@ demo-orchestration: ## Airflow demo: build the job images if needed, one normal 
 	@$(MAKE) airflow-wait
 	@$(MAKE) airflow-fault-demo
 	@$(MAKE) airflow-wait
+	@$(MAKE) airflow-fault-check
 	@$(MAKE) airflow-pause
 	@$(MAKE) airflow-runs
 
@@ -501,7 +502,7 @@ stats: ## Sample docker stats (project and Airflow job containers) every 5 s for
 	@python3 tools/sample_stats.py --project $(PROJECT) --seconds $(DURATION)
 
 # ---------------------------------------------------------------- orchestration (docs/orchestration-design.md)
-.PHONY: airflow-secrets airflow-image airflow-test-image test-dags test-dags-kubernetes airflow-trigger airflow-fault-demo airflow-runs \
+.PHONY: airflow-secrets airflow-image airflow-test-image test-dags test-dags-kubernetes airflow-trigger airflow-fault-demo airflow-fault-check airflow-runs \
 	airflow-tasks airflow-log airflow-pause airflow-unpause snapshot-report docker-api-check stats \
 	jenkins-phase2-lint jenkins-phase2-register jenkins-phase2-build jenkins-phase2-status
 AIRFLOW_EXEC = $(COMPOSE) exec -T airflow-scheduler
@@ -542,7 +543,15 @@ airflow-trigger: ## Trigger a normal lake_batch run for DATASET (the DAG must be
 	$(AIRFLOW_EXEC) airflow dags trigger lake_batch --conf '{"dataset_id": "$(DATASET)", "gx_demo_faults": false}'
 
 airflow-fault-demo: ## Trigger a lake_batch run that the GX gate stops (gate on a faulty copy; real silver untouched)
-	$(AIRFLOW_EXEC) airflow dags trigger lake_batch --conf '{"dataset_id": "$(DATASET)", "gx_demo_faults": true}'
+	$(AIRFLOW_EXEC) airflow dags trigger lake_batch --run-id fault_demo__$(shell date -u +%Y%m%dT%H%M%SZ) \
+		--conf '{"dataset_id": "$(DATASET)", "gx_demo_faults": true}'
+
+# The run id comes from the JSON list of runs; the task states of that run go to the same checker.
+airflow-fault-check: ## Fail unless the newest fault-demo run stopped at gx_gate (nothing after it ran; clean-up done)
+	@run=`$(AIRFLOW_EXEC) airflow dags list-runs lake_batch -o json | python3 tools/fault_run_check.py latest-run` \
+		&& echo "run $$run" \
+		&& $(AIRFLOW_EXEC) airflow tasks states-for-dag-run lake_batch "$$run" -o json \
+		| python3 tools/fault_run_check.py states
 
 airflow-wait: ## Wait until no lake_batch run is queued or running (WAIT_MINUTES, default 40)
 	@end=$$((SECONDS + $(or $(WAIT_MINUTES),40) * 60)); sleep 10; \

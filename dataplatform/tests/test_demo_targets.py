@@ -47,3 +47,19 @@ def test_project_name_reaches_the_job_network_and_the_replay_script():
     runner = (ROOT / "airflow/dags/dp_common/runner.py").read_text()
     assert 'os.environ.get("DP_JOB_NETWORK", "milk10k-data_default")' in runner
     assert 'docker compose -p "${DP_PROJECT:-milk10k-data}"' in (ROOT / "flink/tests/replay.sh").read_text()
+
+
+def recipe(target: str) -> list[str]:
+    match = re.search(rf"^{target}:.*\n((?:\t.*\n)*)", MAKEFILE, re.M)
+    assert match, target
+    return [line.strip() for line in match.group(1).splitlines()]
+
+
+def test_the_orchestration_demo_fails_unless_the_fault_run_stopped_at_the_gate():
+    steps = recipe("demo-orchestration")
+    fault = steps.index("@$(MAKE) airflow-fault-demo")
+    assert steps[fault + 1 : fault + 3] == ["@$(MAKE) airflow-wait", "@$(MAKE) airflow-fault-check"]
+    assert "--run-id fault_demo__" in " ".join(recipe("airflow-fault-demo"))
+    check = " ".join(recipe("airflow-fault-check"))
+    assert "fault_run_check.py latest-run" in check and "fault_run_check.py states" in check
+    assert "&&" in check  # a failed lookup stops the target
