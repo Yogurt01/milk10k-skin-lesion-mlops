@@ -200,6 +200,14 @@ stop-freshen: ## Stop the freshen demo: consumer (offsets committed), writer, pu
 	@$(MAKE) feast-compact
 	@$(MAKE) down PROFILE=freshen
 
+# Mermaid CLI, pinned by digest; it renders docs/diagrams/<name>.mmd to <name>.svg with no network.
+MERMAID_IMAGE := minlag/mermaid-cli:12.0.1@sha256:18938e53497376d524e04b1fc0bf7b6d61a491ce9ff7032bb2855d57155acb10
+diagrams: ## Render every docs/diagrams/*.mmd to an SVG next to it (pinned Mermaid CLI image, no network)
+	@for f in docs/diagrams/*.mmd; do n=$$(basename "$$f" .mmd); \
+		docker run --rm --network none -u "$$(id -u):$$(id -g)" -v "$(CURDIR)/docs/diagrams:/data" $(MERMAID_IMAGE) \
+			-q -i "/data/$$n.mmd" -o "/data/$$n.svg" -b white || exit 1; \
+		echo "rendered docs/diagrams/$$n.svg"; done
+
 check-data:
 	@grep -qE '^DP_DATA_DIR=.+' .env 2>/dev/null || { echo "set DP_DATA_DIR in dataplatform/.env (see .env.example)" >&2; exit 1; }
 
@@ -228,8 +236,8 @@ query: ## Run one saved Trino query, e.g. Q=01_images_per_dataset (files in trin
 	@test -n "$(Q)" || { echo "set Q to one of: $(basename $(notdir $(wildcard trino/queries/*.sql)))" >&2; exit 1; }
 	$(TRINO_EXEC) --output-format ALIGNED --file /opt/queries/$(Q).sql
 
-queries: ## Run the three saved Trino queries
-	@for q in $(basename $(notdir $(wildcard trino/queries/*.sql))); do echo "== $$q"; \
+queries: ## Run the saved bronze queries (01-03); the gold ones (04-07) need the batch stage: make query Q=04_...
+	@for q in $(basename $(notdir $(foreach f,$(wildcard trino/queries/*.sql),$(if $(findstring _gold_,$(f)),,$(f))))); do echo "== $$q"; \
 		$(TRINO_EXEC) --output-format ALIGNED --file /opt/queries/$$q.sql || exit 1; done
 
 trino-check: ## Run a helper SQL file from trino/checks/, e.g. C=bronze_snapshots
