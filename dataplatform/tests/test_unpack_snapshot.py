@@ -80,7 +80,7 @@ def test_every_member_is_written_checked_and_listed(tmp_path):
     result = summary(tmp_path)
     assert result["check"] == "passed"
     assert result["central_directory"]["members"] == 13 and result["central_directory"]["directories_left_out"] == 1
-    assert result["image_objects"] == {"count": 12, "bytes": 12 * 3000}
+    assert result["image_objects"] == {"count": 12, "bytes": 12 * 3000, "not_in_the_index": [], "missing": []}
     rows = [
         json.loads(line)
         for p in sorted((tmp_path / "state" / "members").glob("*.jsonl"))
@@ -181,3 +181,82 @@ def test_sigterm_stops_without_marking_the_batch_then_a_restart_finishes(tmp_pat
 @pytest.mark.parametrize("missing", ["zip"])
 def test_a_missing_zip_is_a_usage_error(tmp_path, missing):
     assert run(tmp_path) == 2
+
+
+def test_members_larger_than_one_read_come_out_whole(tmp_path, monkeypatch):
+    """The first read carries the local header and the start of the data; the rest follows in further reads."""
+    monkeypatch.setattr(unpack_snapshot, "CHUNK", 1000)
+    monkeypatch.setattr(unpack_snapshot, "HEADER_SLACK", 7)  # shorter than the name: the first read holds no data
+    content = make_zip(tmp_path / "a.zip", images=6, size=4321)
+    assert run(tmp_path) == 0
+    for name, data in content.items():
+        folder = "files" if name.endswith(".txt") else "images"
+        assert (tmp_path / "raw" / folder / Path(name).name).read_bytes() == data
+    monkeypatch.setattr(unpack_snapshot, "HEADER_SLACK", 1024)
+    corrupt(tmp_path / "a.zip", "pkg/ISIC_0000001.jpg")  # stored, 4,321 bytes: five reads
+    for path in (tmp_path / "raw", tmp_path / "state"):
+        subprocess.run(["rm", "-rf", str(path)], check=True)
+    assert run(tmp_path) == 1
+
+
+def test_check_names_an_object_that_is_not_in_the_index(tmp_path):
+    make_zip(tmp_path / "a.zip")
+    assert run(tmp_path) == 0
+    (tmp_path / "raw" / "images" / "stray.jpg").write_bytes(b"x")
+    assert run(tmp_path, "--check") == 1
+    assert summary(tmp_path)["image_objects"]["not_in_the_index"] == ["stray.jpg"]
+
+
+def test_watchdog_exits_4_when_nothing_progresses(tmp_path):
+    """A read that never returns (session 3: a FUSE request) ends the run with exit 4 instead of a silent hang."""
+    make_zip(tmp_path / "a.zip", images=4)
+    hang = (
+        "import sys, time; sys.path.insert(0, sys.argv[1]); import unpack_snapshot as u\n"
+        "u.member_chunks = lambda fd, member: iter([time.sleep(3600)])\n"
+        "sys.exit(u.main(sys.argv[2:]))\n"
+    )
+    command = [
+        sys.executable,
+        "-c",
+        hang,
+        str(SCRIPT.parent),
+        "--zip",
+        str(tmp_path / "a.zip"),
+        "--out",
+        str(tmp_path / "raw"),
+        "--state",
+        str(tmp_path / "state"),
+        "--stall-seconds",
+        "1",
+    ]
+    started = time.monotonic()
+    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 4
+    assert '"watchdog": "no progress"' in result.stdout
+    assert time.monotonic() - started < 30
+    assert not list((tmp_path / "state" / "members").glob("batch-*.jsonl"))
+
+
+def test_gcs_sizes_reads_every_page_and_skips_the_folder_placeholder():
+    import io
+    import urllib.parse
+
+    pages = {
+        None: {
+            "items": [{"name": "raw/x/images/", "size": "0"}, {"name": "raw/x/images/a.jpg", "size": "5"}],
+            "nextPageToken": "p2",
+        },
+        "p2": {"items": [{"name": "raw/x/images/b.jpg", "size": "7"}]},
+    }
+    seen = []
+
+    def opener(request, timeout):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query)
+        assert query["prefix"] == ["raw/x/images/"]
+        assert request.headers["Authorization"] == "Bearer t"
+        token = query.get("pageToken", [None])[0]
+        seen.append(token)
+        return io.BytesIO(json.dumps(pages[token]).encode())
+
+    assert unpack_snapshot.gcs_sizes("gs://lake/raw/x", token=lambda: "t", opener=opener) == {"a.jpg": 5, "b.jpg": 7}
+    assert seen == [None, "p2"]

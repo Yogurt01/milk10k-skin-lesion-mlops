@@ -17,7 +17,8 @@ At the end, or with --check alone, the check compares the markers with the centr
 and counts the objects under <out>/images/; it writes <state>/summary.json.
 
 Exit codes: 0 every member written and checked; 1 a member failed or the check does not match; 2 usage or input
-error; 3 stopped by SIGTERM before the end (run it again).
+error; 3 stopped by SIGTERM before the end (run it again); 4 stopped by the watchdog (--stall-seconds) after no
+progress (run it again).
 
 Locally: python3 unpack_snapshot.py --zip <package>.zip --out <dir>/raw --state <dir>/state.
 On GKE (deploy/k8s/batch/full-unpack.yaml) the same code reads the zip through a read-only Cloud Storage FUSE mount
@@ -35,13 +36,17 @@ import struct
 import sys
 import threading
 import time
+import urllib.parse
+import urllib.request
 import zipfile
 import zlib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 CHUNK = 8 * 1024 * 1024
+HEADER_SLACK = 1024  # room for the local header's name and extra field in the first read of a member
 LOCAL_HEADER = struct.Struct("<4sHHHHHIIIHH")
 LOCAL_SIGNATURE = b"PK\x03\x04"
 IMAGE_TYPES = {
@@ -53,6 +58,27 @@ IMAGE_TYPES = {
 }
 OTHER_TYPES = {".csv": "text/csv", ".txt": "text/plain"}
 STOP = threading.Event()
+PROGRESS = [time.monotonic()]  # the last time a member, a listed name or a size was done (watchdog)
+STALLED = 4  # exit code of the watchdog
+
+
+def progress() -> None:
+    PROGRESS[0] = time.monotonic()
+
+
+def start_watchdog(seconds: float) -> None:
+    """Exit with code 4 when nothing has progressed for `seconds` (runbook step 14: a FUSE request that never
+    returns). os._exit ends every thread; the Job then starts a new pod, which resumes from the markers."""
+
+    def watch() -> None:
+        while True:
+            time.sleep(min(15.0, seconds / 4))
+            idle = time.monotonic() - PROGRESS[0]
+            if idle > seconds:
+                print(json.dumps({"watchdog": "no progress", "idle_seconds": round(idle), "exit": STALLED}), flush=True)
+                os._exit(STALLED)
+
+    threading.Thread(target=watch, name="watchdog", daemon=True).start()
 
 
 @dataclass(frozen=True)
@@ -103,19 +129,25 @@ def members_of(zip_path: Path) -> tuple[list[Member], int]:
     return members, directories
 
 
-def data_offset(fd: int, member: Member) -> int:
-    """Start of the member's data: after its local header, whose name and extra lengths may differ from the index."""
-    header = os.pread(fd, LOCAL_HEADER.size, member.header_offset)
-    fields = LOCAL_HEADER.unpack(header)
+def member_chunks(fd: int, member: Member):
+    """The member's uncompressed bytes, chunk by chunk, read by range.
+
+    The first read takes the local header (its name and extra lengths may differ from the index) together with the
+    start of the data, so a member under one chunk costs one ranged read: through Cloud Storage FUSE every read of
+    the zip is a request to the bucket, and the snapshot's 581,007 members average about 196 KB."""
+    first = os.pread(fd, min(CHUNK, LOCAL_HEADER.size + HEADER_SLACK + member.compress_size), member.header_offset)
+    if len(first) < LOCAL_HEADER.size:
+        raise ValueError("the zip ends inside a local file header")
+    fields = LOCAL_HEADER.unpack(first[: LOCAL_HEADER.size])
     if fields[0] != LOCAL_SIGNATURE:
         raise ValueError("no local file header at the offset of the central directory")
-    return member.header_offset + LOCAL_HEADER.size + fields[9] + fields[10]
-
-
-def member_chunks(fd: int, member: Member):
-    """The member's uncompressed bytes, chunk by chunk, read by range."""
-    position, left = data_offset(fd, member), member.compress_size
+    start = LOCAL_HEADER.size + fields[9] + fields[10]
+    position, left = member.header_offset + start, member.compress_size
     inflater = zlib.decompressobj(-15) if member.compress_type == zipfile.ZIP_DEFLATED else None
+    head = first[start : start + left]
+    if head:
+        position, left = position + len(head), left - len(head)
+        yield inflater.decompress(head) if inflater else head
     while left:
         raw = os.pread(fd, min(CHUNK, left), position)
         if not raw:
@@ -168,12 +200,14 @@ def unpack_member(fd: int, member: Member, out: Path) -> tuple[dict | None, dict
     if dest.is_file() and dest.stat().st_size == member.file_size:
         reason, sha256 = check_chunks(file_chunks(dest), member)
         if reason is None:
+            progress()
             return record(member, sha256), None, True
     try:
         with dest.open("wb") as sink:
             reason, sha256 = check_chunks(member_chunks(fd, member), member, sink)
     except (OSError, ValueError, zlib.error) as error:
         reason, sha256 = f"{type(error).__name__}: {error}", ""
+    progress()
     if reason is None:
         return record(member, sha256), None, False
     dest.unlink(missing_ok=True)
@@ -224,7 +258,17 @@ def unpack(zip_path: Path, out: Path, state: Path, members: list[Member], plan: 
     done = {number for number in range(len(batches)) if (state / "members" / batch_name(number)).is_file()}
     print(json.dumps({"batches": len(batches), "already_done": len(done), "workers": workers}), flush=True)
     failed_batches = 0
-    fd = os.open(zip_path, os.O_RDONLY)
+    # One handle on the zip per worker thread: Cloud Storage FUSE serves the reads of one handle one at a time
+    # (measured in the pod: 3.6 reads/s from 16 threads on one handle, 73 reads/s with a handle per thread).
+    handles, local, lock = [], threading.local(), threading.Lock()
+
+    def thread_fd() -> int:
+        if not hasattr(local, "fd"):
+            local.fd = os.open(zip_path, os.O_RDONLY)
+            with lock:
+                handles.append(local.fd)
+        return local.fd
+
     try:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             for number, batch in enumerate(batches):
@@ -234,7 +278,7 @@ def unpack(zip_path: Path, out: Path, state: Path, members: list[Member], plan: 
                     print(json.dumps({"stopped_before_batch": number}), flush=True)
                     return 3
                 started = time.monotonic()
-                results = list(pool.map(lambda m: unpack_member(fd, m, out), batch))
+                results = list(pool.map(lambda m: unpack_member(thread_fd(), m, out), batch))
                 if STOP.is_set():
                     print(json.dumps({"stopped_in_batch": number, "marker": "not written"}), flush=True)
                     return 3
@@ -268,17 +312,67 @@ def unpack(zip_path: Path, out: Path, state: Path, members: list[Member], plan: 
                 for failure in failures:
                     print(json.dumps({"failed_member": failure}), flush=True)
     finally:
-        os.close(fd)
+        for handle in handles:
+            os.close(handle)
     return 1 if failed_batches else 0
 
 
-def check(out: Path, state: Path, members: list[Member], plan: dict, directories: int) -> int:
-    """Markers against the central directory, and the image objects on disk (or in the bucket, through FUSE)."""
+METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+
+
+def metadata_token() -> str:
+    """Access token of the pod's Google service account (Workload Identity); no key file."""
+    request = urllib.request.Request(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)["access_token"]
+
+
+def gcs_sizes(url: str, token: Callable[[], str] = metadata_token, opener=urllib.request.urlopen) -> dict[str, int]:
+    """name -> size of every object under gs://bucket/prefix/images/, from the JSON API listing: one request per
+    1,000 objects. Through FUSE each size is one request of its own (session 3b: about 100 a second)."""
+    bucket, _, prefix = url.removeprefix("gs://").partition("/")
+    prefix = prefix.rstrip("/") + "/images/"
+    sizes, page = {}, None
+    while True:
+        query = {"prefix": prefix, "maxResults": "1000", "fields": "nextPageToken,items(name,size)"}
+        if page:
+            query["pageToken"] = page
+        request = urllib.request.Request(
+            f"https://storage.googleapis.com/storage/v1/b/{urllib.parse.quote(bucket)}/o?"
+            + urllib.parse.urlencode(query),
+            headers={"Authorization": f"Bearer {token()}"},
+        )
+        with opener(request, timeout=60) as response:
+            body = json.load(response)
+        for item in body.get("items", []):
+            name = item["name"][len(prefix) :]
+            if name and "/" not in name:  # the folder's own placeholder object has an empty name
+                sizes[name] = int(item["size"])
+        progress()
+        page = body.get("nextPageToken")
+        if not page:
+            return sizes
+
+
+def check(
+    out: Path,
+    state: Path,
+    members: list[Member],
+    plan: dict,
+    directories: int,
+    workers: int = 16,
+    gcs_out: str | None = None,
+) -> int:
+    """Markers against the central directory, and the image objects on disk (or in the bucket, through FUSE).
+
+    The listing gives the names; the sizes need one stat per object, which through FUSE is one request each, so
+    they are read by a pool of threads (session 3: one thread took over 25 min for the 581,002 objects)."""
     rows, missing = [], []
     for number in range(plan["batches"]):
         path = state / "members" / batch_name(number)
         if path.is_file():
             rows.extend(read_jsonl(path))
+            progress()
         else:
             missing.append(number)
     failed = sorted(p.name for p in (state / "failed").glob("batch-*.jsonl"))
@@ -291,12 +385,28 @@ def check(out: Path, state: Path, members: list[Member], plan: dict, directories
         or r["crc32"] != f"{by_key[r['key']].crc32:08x}"
     ]
     images = [m for m in members if m.kind == "image"]
-    image_objects, image_object_bytes = 0, 0
-    with os.scandir(out / "images") as entries:
-        for entry in entries:
-            if entry.is_file():
-                image_objects += 1
-                image_object_bytes += entry.stat().st_size
+    expected = {PurePosixPath(m.key).name for m in images}
+    if gcs_out:  # the bucket's own listing gives names and sizes together
+        listed = gcs_sizes(gcs_out)
+        names, sizes = list(listed), list(listed.values())
+    else:
+        names = []
+        with os.scandir(out / "images") as entries:
+            for entry in entries:
+                if entry.is_file():
+                    names.append(entry.name)
+                    progress()
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+
+            def size_of(name: str) -> int:
+                size = os.stat(out / "images" / name).st_size
+                progress()
+                return size
+
+            sizes = list(pool.map(size_of, names, chunksize=256))
+    image_objects, image_object_bytes = len(names), sum(sizes)
+    unexpected = sorted(set(names) - expected)
+    absent = sorted(expected - set(names))
     by_type: dict[str, list[int]] = {}
     for m in members:
         counts = by_type.setdefault(m.content_type, [0, 0])
@@ -320,7 +430,12 @@ def check(out: Path, state: Path, members: list[Member], plan: dict, directories
             "bytes_checked": sum(r["bytes"] for r in rows),
             "mismatched_with_index": mismatched[:20],
         },
-        "image_objects": {"count": image_objects, "bytes": image_object_bytes},
+        "image_objects": {
+            "count": image_objects,
+            "bytes": image_object_bytes,
+            "not_in_the_index": unexpected[:20],
+            "missing": absent[:20],
+        },
     }
     passed = (
         not missing
@@ -329,6 +444,8 @@ def check(out: Path, state: Path, members: list[Member], plan: dict, directories
         and len(rows) == len(members)
         and summary["markers"]["bytes_checked"] == plan["member_bytes"]
         and image_objects == len(images)
+        and not unexpected
+        and not absent
         and image_object_bytes == summary["central_directory"]["image_bytes"]
     )
     summary["check"] = "passed" if passed else "FAILED"
@@ -345,6 +462,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=2000)
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--check", action="store_true", help="only the check, no writes")
+    parser.add_argument("--gcs-out", help="gs:// URL of --out: the check lists sizes with the JSON API, not FUSE")
+    parser.add_argument(
+        "--stall-seconds", type=float, default=0, help="watchdog: exit 4 after this long with no progress; 0 is off"
+    )
     args = parser.parse_args(argv)
     if args.batch_size < 1 or args.workers < 1:
         parser.error("--batch-size and --workers must be at least 1")
@@ -352,6 +473,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"no zip at {args.zip_path}", file=sys.stderr)
         return 2
     signal.signal(signal.SIGTERM, lambda *_: STOP.set())
+    if args.stall_seconds > 0:
+        progress()
+        start_watchdog(args.stall_seconds)
     try:
         members, directories = members_of(args.zip_path)
         args.state.mkdir(parents=True, exist_ok=True)
@@ -364,7 +488,7 @@ def main(argv: list[str] | None = None) -> int:
         code = unpack(args.zip_path, args.out, args.state, members, plan, args.workers)
         if code:
             return code
-    return check(args.out, args.state, members, plan, directories)
+    return check(args.out, args.state, members, plan, directories, args.workers, args.gcs_out)
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ spec:
   type: Python
   pythonVersion: "3"
   mode: cluster
-  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d
   imagePullPolicy: IfNotPresent
   mainApplicationFile: local:///opt/dataplatform/jobs/silver.py
   arguments:
@@ -23,6 +23,7 @@ spec:
     pyFiles:
       - local:///opt/dataplatform/jobs/batch_rules.py
       - local:///opt/dataplatform/jobs/catalog_session.py
+      - local:///opt/dataplatform/jobs/watchdog.py
       - local:///opt/dataplatform/jobs/lake_session.py
       - local:///opt/dataplatform/jobs/lake_merge.py
   sparkVersion: "4.1.4"
@@ -42,7 +43,7 @@ spec:
     spark.hadoop.fs.gs.impl: com.google.cloud.hadoop.fs.gcs.GoogleHadoopFileSystem
     spark.hadoop.fs.AbstractFileSystem.gs.impl: com.google.cloud.hadoop.fs.gcs.GoogleHadoopFS
     spark.hadoop.fs.gs.auth.type: APPLICATION_DEFAULT
-    spark.sql.shuffle.partitions: "24"
+    spark.sql.shuffle.partitions: "48"
   restartPolicy:
     type: Never
   timeToLiveSeconds: 7200
@@ -52,16 +53,20 @@ spec:
     serviceAccount: lake-jobs
     nodeSelector:
       pool: core
+    env:
+      # no-progress watchdog on the driver (spark/jobs/watchdog.py): exit 4 after 3 min without a finished task
+      - {name: DP_WATCHDOG_SECONDS, value: "180"}
     envFrom:
       - secretRef:
           name: lake-job-credentials
   # Sized for node_plan full: one e2-standard-4 Spot node (3.92 vCPU, about 13 GiB allocatable) carries 3
-  # executors of 1 core and 3 GiB + 768 MiB overhead (11.25 GiB), leaving room for the node's system pods.
+  # executors of 1 core and 2.5 GiB + 1.5 GiB overhead (12 GiB), leaving room for the node's system pods. The
+  # overhead holds the Python workers of conform(); with 768 MiB an executor was OOM-killed in the last MERGE.
   executor:
     instances: 3
     cores: 1
-    memory: 3g
-    memoryOverhead: 768m
+    memory: 2560m
+    memoryOverhead: 1536m
     serviceAccount: lake-jobs
     nodeSelector:
       pool: batch

@@ -235,7 +235,9 @@ def main() -> int:
                 }
             )
 
-        meta = raw_meta.select(
+        # The Parquet is one 8 MB file, so one partition: spread it before conform's row check, so that no single
+        # task runs for minutes (the driver's watchdog counts finished tasks).
+        meta = raw_meta.repartition(24, "isic_id").select(
             *[F.col(name).cast(kind.lower()).alias(name) for name, kind in METADATA_TYPES.items()],
             *[F.lit(None).cast(kind.lower()).alias(name) for name, kind in NOT_IN_SNAPSHOT.items()],
         )

@@ -1,7 +1,8 @@
 # Unpack of the ISIC archive snapshot into the lake bucket (spark/jobs/unpack_snapshot.py; docs/gke-runbook.md
 # step 14). One pod on the Spot pool: a preemption is not counted as a failure (podFailurePolicy, DisruptionTarget)
 # and the next pod skips the batches already marked; a damaged member (exit 1) or an input error (exit 2) fails the
-# Job at once, without retries. SIGTERM (exit 3) leaves the unfinished batch unmarked.
+# Job at once, without retries. SIGTERM (exit 3) leaves the unfinished batch unmarked; the watchdog (exit 4, 3 min
+# without progress) ends a pod whose FUSE requests hang, and the next pod resumes.
 # Reads the zip through a read-only FUSE mount of the landing bucket's snapshot prefix; writes the members under
 # raw/isic_archive/ and the progress markers under unpack-state/isic_archive/ of the lake bucket (one FUSE mount).
 # GKE_PROJECT is replaced when applied.
@@ -11,7 +12,7 @@ metadata:
   name: full-unpack
   namespace: batch
 spec:
-  backoffLimit: 3
+  backoffLimit: 5
   podFailurePolicy:
     rules:
       - action: Ignore
@@ -51,7 +52,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: unpack
-          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d
           command:
             - python3
             - /opt/dataplatform/jobs/unpack_snapshot.py
@@ -62,7 +63,12 @@ spec:
             - --state
             - /lake/unpack-state/isic_archive
             - --workers
-            - "32"
+            - "64"
+            - --stall-seconds
+            - "180"
+            # the check lists names and sizes from the bucket (JSON API, 1,000 per request), not a stat per object
+            - --gcs-out
+            - gs://GKE_PROJECT-dp-lake/raw/isic_archive
           resources:
             requests: {cpu: 2500m, memory: 4Gi}
             limits: {memory: 6Gi}
@@ -87,4 +93,6 @@ spec:
             driver: gcsfuse.csi.storage.gke.io
             volumeAttributes:
               bucketName: GKE_PROJECT-dp-lake
-              mountOptions: "implicit-dirs,uid=185,gid=185,file-mode=644,dir-mode=755"
+              # no implicit-dirs: with it, FUSE lists a prefix on every lookup of a new name (646,689 Class A list calls
+              # in session 3); every folder the job uses exists as a placeholder object
+              mountOptions: "uid=185,gid=185,file-mode=644,dir-mode=755"

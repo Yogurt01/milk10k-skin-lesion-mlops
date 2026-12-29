@@ -22,7 +22,7 @@ spec:
         pool: core
       containers:
         - name: seed
-          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d
           command: ["python3", "/opt/dataplatform/clinic/seed.py", "--dataset", "isic2018_task3_train"]
           envFrom:
             - secretRef:

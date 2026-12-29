@@ -10,7 +10,7 @@ spec:
   type: Python
   pythonVersion: "3"
   mode: cluster
-  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d
   imagePullPolicy: IfNotPresent
   mainApplicationFile: local:///opt/dataplatform/jobs/bronze_full.py
   arguments:
@@ -23,6 +23,7 @@ spec:
   deps:
     pyFiles:
       - local:///opt/dataplatform/jobs/catalog_session.py
+      - local:///opt/dataplatform/jobs/watchdog.py
       - local:///opt/dataplatform/jobs/lake_session.py
       - local:///opt/dataplatform/jobs/lake_merge.py
   sparkVersion: "4.1.4"
@@ -52,6 +53,9 @@ spec:
     serviceAccount: lake-jobs
     nodeSelector:
       pool: core
+    env:
+      # no-progress watchdog on the driver (spark/jobs/watchdog.py): exit 4 after 3 min without a finished task
+      - {name: DP_WATCHDOG_SECONDS, value: "180"}
     envFrom:
       - secretRef:
           name: lake-job-credentials

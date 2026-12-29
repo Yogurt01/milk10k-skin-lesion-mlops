@@ -19,7 +19,7 @@ spec:
         pool: core
       containers:
         - name: gold
-          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-38f5fcb
+          image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d
           command: ["sh", "-c"]
           args:
             - >-
