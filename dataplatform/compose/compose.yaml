@@ -305,7 +305,7 @@ services:
   # (connect/clinic-cdc.json, registered by `make cdc-register`) reads the CDC account from this container's
   # environment through EnvVarConfigProvider, limited to the two CLINIC_CDC_* variables.
   connect:
-    image: quay.io/debezium/connect@sha256:254bbc0b38130a78f825f751eaf383b9446cdccde8071468b82d865d7a2279ff
+    image: quay.io/debezium/connect:3.7.1.Final@sha256:fc78a4c351028b987eb7e64b52d402433b465a7fbb6612cc41564d6db30d4f54
     profiles: [stream, freshen]
     environment:
       BOOTSTRAP_SERVERS: kafka:19092
