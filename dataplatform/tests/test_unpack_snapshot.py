@@ -235,3 +235,28 @@ def test_watchdog_exits_4_when_nothing_progresses(tmp_path):
     assert '"watchdog": "no progress"' in result.stdout
     assert time.monotonic() - started < 30
     assert not list((tmp_path / "state" / "members").glob("batch-*.jsonl"))
+
+
+def test_gcs_sizes_reads_every_page_and_skips_the_folder_placeholder():
+    import io
+    import urllib.parse
+
+    pages = {
+        None: {
+            "items": [{"name": "raw/x/images/", "size": "0"}, {"name": "raw/x/images/a.jpg", "size": "5"}],
+            "nextPageToken": "p2",
+        },
+        "p2": {"items": [{"name": "raw/x/images/b.jpg", "size": "7"}]},
+    }
+    seen = []
+
+    def opener(request, timeout):
+        query = urllib.parse.parse_qs(urllib.parse.urlsplit(request.full_url).query)
+        assert query["prefix"] == ["raw/x/images/"]
+        assert request.headers["Authorization"] == "Bearer t"
+        token = query.get("pageToken", [None])[0]
+        seen.append(token)
+        return io.BytesIO(json.dumps(pages[token]).encode())
+
+    assert unpack_snapshot.gcs_sizes("gs://lake/raw/x", token=lambda: "t", opener=opener) == {"a.jpg": 5, "b.jpg": 7}
+    assert seen == [None, "p2"]

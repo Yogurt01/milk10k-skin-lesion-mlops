@@ -66,6 +66,9 @@ spec:
             - "64"
             - --stall-seconds
             - "180"
+            # the check lists names and sizes from the bucket (JSON API, 1,000 per request), not a stat per object
+            - --gcs-out
+            - gs://GKE_PROJECT-dp-lake/raw/isic_archive
           resources:
             requests: {cpu: 2500m, memory: 4Gi}
             limits: {memory: 6Gi}

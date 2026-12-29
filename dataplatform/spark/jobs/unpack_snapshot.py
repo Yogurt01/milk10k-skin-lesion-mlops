@@ -36,8 +36,11 @@ import struct
 import sys
 import threading
 import time
+import urllib.parse
+import urllib.request
 import zipfile
 import zlib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -314,7 +317,52 @@ def unpack(zip_path: Path, out: Path, state: Path, members: list[Member], plan: 
     return 1 if failed_batches else 0
 
 
-def check(out: Path, state: Path, members: list[Member], plan: dict, directories: int, workers: int = 16) -> int:
+METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+
+
+def metadata_token() -> str:
+    """Access token of the pod's Google service account (Workload Identity); no key file."""
+    request = urllib.request.Request(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)["access_token"]
+
+
+def gcs_sizes(url: str, token: Callable[[], str] = metadata_token, opener=urllib.request.urlopen) -> dict[str, int]:
+    """name -> size of every object under gs://bucket/prefix/images/, from the JSON API listing: one request per
+    1,000 objects. Through FUSE each size is one request of its own (session 3b: about 100 a second)."""
+    bucket, _, prefix = url.removeprefix("gs://").partition("/")
+    prefix = prefix.rstrip("/") + "/images/"
+    sizes, page = {}, None
+    while True:
+        query = {"prefix": prefix, "maxResults": "1000", "fields": "nextPageToken,items(name,size)"}
+        if page:
+            query["pageToken"] = page
+        request = urllib.request.Request(
+            f"https://storage.googleapis.com/storage/v1/b/{urllib.parse.quote(bucket)}/o?"
+            + urllib.parse.urlencode(query),
+            headers={"Authorization": f"Bearer {token()}"},
+        )
+        with opener(request, timeout=60) as response:
+            body = json.load(response)
+        for item in body.get("items", []):
+            name = item["name"][len(prefix) :]
+            if name and "/" not in name:  # the folder's own placeholder object has an empty name
+                sizes[name] = int(item["size"])
+        progress()
+        page = body.get("nextPageToken")
+        if not page:
+            return sizes
+
+
+def check(
+    out: Path,
+    state: Path,
+    members: list[Member],
+    plan: dict,
+    directories: int,
+    workers: int = 16,
+    gcs_out: str | None = None,
+) -> int:
     """Markers against the central directory, and the image objects on disk (or in the bucket, through FUSE).
 
     The listing gives the names; the sizes need one stat per object, which through FUSE is one request each, so
@@ -337,21 +385,25 @@ def check(out: Path, state: Path, members: list[Member], plan: dict, directories
         or r["crc32"] != f"{by_key[r['key']].crc32:08x}"
     ]
     images = [m for m in members if m.kind == "image"]
-    names = []
-    with os.scandir(out / "images") as entries:
-        for entry in entries:
-            if entry.is_file():
-                names.append(entry.name)
-                progress()
     expected = {PurePosixPath(m.key).name for m in images}
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    if gcs_out:  # the bucket's own listing gives names and sizes together
+        listed = gcs_sizes(gcs_out)
+        names, sizes = list(listed), list(listed.values())
+    else:
+        names = []
+        with os.scandir(out / "images") as entries:
+            for entry in entries:
+                if entry.is_file():
+                    names.append(entry.name)
+                    progress()
+        with ThreadPoolExecutor(max_workers=workers) as pool:
 
-        def size_of(name: str) -> int:
-            size = os.stat(out / "images" / name).st_size
-            progress()
-            return size
+            def size_of(name: str) -> int:
+                size = os.stat(out / "images" / name).st_size
+                progress()
+                return size
 
-        sizes = list(pool.map(size_of, names, chunksize=256))
+            sizes = list(pool.map(size_of, names, chunksize=256))
     image_objects, image_object_bytes = len(names), sum(sizes)
     unexpected = sorted(set(names) - expected)
     absent = sorted(expected - set(names))
@@ -410,6 +462,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--batch-size", type=int, default=2000)
     parser.add_argument("--workers", type=int, default=16)
     parser.add_argument("--check", action="store_true", help="only the check, no writes")
+    parser.add_argument("--gcs-out", help="gs:// URL of --out: the check lists sizes with the JSON API, not FUSE")
     parser.add_argument(
         "--stall-seconds", type=float, default=0, help="watchdog: exit 4 after this long with no progress; 0 is off"
     )
@@ -435,7 +488,7 @@ def main(argv: list[str] | None = None) -> int:
         code = unpack(args.zip_path, args.out, args.state, members, plan, args.workers)
         if code:
             return code
-    return check(args.out, args.state, members, plan, directories, args.workers)
+    return check(args.out, args.state, members, plan, directories, args.workers, args.gcs_out)
 
 
 if __name__ == "__main__":
