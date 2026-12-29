@@ -205,3 +205,33 @@ def test_check_names_an_object_that_is_not_in_the_index(tmp_path):
     (tmp_path / "raw" / "images" / "stray.jpg").write_bytes(b"x")
     assert run(tmp_path, "--check") == 1
     assert summary(tmp_path)["image_objects"]["not_in_the_index"] == ["stray.jpg"]
+
+
+def test_watchdog_exits_4_when_nothing_progresses(tmp_path):
+    """A read that never returns (session 3: a FUSE request) ends the run with exit 4 instead of a silent hang."""
+    make_zip(tmp_path / "a.zip", images=4)
+    hang = (
+        "import sys, time; sys.path.insert(0, sys.argv[1]); import unpack_snapshot as u\n"
+        "u.member_chunks = lambda fd, member: iter([time.sleep(3600)])\n"
+        "sys.exit(u.main(sys.argv[2:]))\n"
+    )
+    command = [
+        sys.executable,
+        "-c",
+        hang,
+        str(SCRIPT.parent),
+        "--zip",
+        str(tmp_path / "a.zip"),
+        "--out",
+        str(tmp_path / "raw"),
+        "--state",
+        str(tmp_path / "state"),
+        "--stall-seconds",
+        "1",
+    ]
+    started = time.monotonic()
+    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 4
+    assert '"watchdog": "no progress"' in result.stdout
+    assert time.monotonic() - started < 30
+    assert not list((tmp_path / "state" / "members").glob("batch-*.jsonl"))

@@ -1,7 +1,8 @@
 # Unpack of the ISIC archive snapshot into the lake bucket (spark/jobs/unpack_snapshot.py; docs/gke-runbook.md
 # step 14). One pod on the Spot pool: a preemption is not counted as a failure (podFailurePolicy, DisruptionTarget)
 # and the next pod skips the batches already marked; a damaged member (exit 1) or an input error (exit 2) fails the
-# Job at once, without retries. SIGTERM (exit 3) leaves the unfinished batch unmarked.
+# Job at once, without retries. SIGTERM (exit 3) leaves the unfinished batch unmarked; the watchdog (exit 4, 3 min
+# without progress) ends a pod whose FUSE requests hang, and the next pod resumes.
 # Reads the zip through a read-only FUSE mount of the landing bucket's snapshot prefix; writes the members under
 # raw/isic_archive/ and the progress markers under unpack-state/isic_archive/ of the lake bucket (one FUSE mount).
 # GKE_PROJECT is replaced when applied.
@@ -11,7 +12,7 @@ metadata:
   name: full-unpack
   namespace: batch
 spec:
-  backoffLimit: 3
+  backoffLimit: 5
   podFailurePolicy:
     rules:
       - action: Ignore
@@ -63,6 +64,8 @@ spec:
             - /lake/unpack-state/isic_archive
             - --workers
             - "64"
+            - --stall-seconds
+            - "180"
           resources:
             requests: {cpu: 2500m, memory: 4Gi}
             limits: {memory: 6Gi}
@@ -87,4 +90,6 @@ spec:
             driver: gcsfuse.csi.storage.gke.io
             volumeAttributes:
               bucketName: GKE_PROJECT-dp-lake
-              mountOptions: "implicit-dirs,uid=185,gid=185,file-mode=644,dir-mode=755"
+              # no implicit-dirs: with it, FUSE lists a prefix on every lookup of a new name (646,689 Class A list calls
+              # in session 3); every folder the job uses exists as a placeholder object
+              mountOptions: "uid=185,gid=185,file-mode=644,dir-mode=755"

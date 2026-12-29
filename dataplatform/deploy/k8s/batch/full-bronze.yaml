@@ -23,6 +23,7 @@ spec:
   deps:
     pyFiles:
       - local:///opt/dataplatform/jobs/catalog_session.py
+      - local:///opt/dataplatform/jobs/watchdog.py
       - local:///opt/dataplatform/jobs/lake_session.py
       - local:///opt/dataplatform/jobs/lake_merge.py
   sparkVersion: "4.1.4"
@@ -52,6 +53,9 @@ spec:
     serviceAccount: lake-jobs
     nodeSelector:
       pool: core
+    env:
+      # no-progress watchdog on the driver (spark/jobs/watchdog.py): exit 4 after 3 min without a finished task
+      - {name: DP_WATCHDOG_SECONDS, value: "180"}
     envFrom:
       - secretRef:
           name: lake-job-credentials

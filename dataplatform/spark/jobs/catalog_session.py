@@ -8,6 +8,8 @@ lake_session.py stays as it is: the Feast image copies it.
 
 from __future__ import annotations
 
+import os
+
 from lake_session import required_env
 from pyspark.sql import SparkSession
 
@@ -26,4 +28,9 @@ def catalog_session(app_name: str, tables_or_namespaces: list[str]) -> SparkSess
         builder = builder.config(f"spark.sql.catalog.{catalog}.jdbc.password", required_env("CATALOG_DB_PASSWORD"))
     session = builder.getOrCreate()
     session.sparkContext.setLogLevel("WARN")
+    seconds = float(os.environ.get("DP_WATCHDOG_SECONDS") or 0)  # set by the full-set SparkApplications
+    if seconds > 0:
+        from watchdog import spark_watchdog
+
+        spark_watchdog(session, seconds)
     return session
