@@ -36,7 +36,7 @@ IMAGES = {
 FLINK_IMAGE = "flink:2.3.1-py3.12-f1b62b8"
 # The Spark image of the multi-source SparkApplications (deploy/k8s/batch/sources-*.yaml, which need its jobs); the
 # Airflow runner keeps DP_JOB_IMAGE, so it is not in IMAGES either.
-SOURCES_IMAGE = "spark:4.1.4-iceberg1.12.0-py3.12-b292b4a"
+SOURCES_IMAGE = "spark:4.1.4-iceberg1.12.0-py3.12-8e81340"
 
 # (namespace, Secret) -> {key in the Secret: variable in .env}
 SECRETS: dict[tuple[str, str], dict[str, str]] = {
