@@ -26,9 +26,9 @@ def dag(dagbag):
     return dagbag.dags["lake_batch"]
 
 
-def test_no_import_errors_and_only_lake_batch(dagbag):
+def test_no_import_errors_and_only_the_two_dags(dagbag):
     assert dagbag.import_errors == {}
-    assert sorted(dagbag.dag_ids) == ["lake_batch"]
+    assert sorted(dagbag.dag_ids) == ["lake_batch", "multi_source"]
 
 
 def test_schedule_and_run_settings(dag):

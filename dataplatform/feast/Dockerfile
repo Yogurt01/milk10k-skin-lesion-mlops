@@ -51,6 +51,7 @@ ENV PATH=/opt/venv/bin:/opt/spark/bin:${PATH} \
     GX_ANALYTICS_ENABLED=False
 
 COPY spark/jobs/lake_session.py /opt/dataplatform/jobs/
+COPY spark/jobs/source_gold_ddl.py /opt/dataplatform/jobs/
 COPY feature_repo /opt/dataplatform/feature_repo
 ARG GIT_SHA=unknown
 LABEL org.opencontainers.image.revision=${GIT_SHA}
