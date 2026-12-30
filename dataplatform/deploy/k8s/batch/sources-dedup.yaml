@@ -1,5 +1,6 @@
 # Dedup of the full set (spark/jobs/source_dedup.py): isic_id, sha256 and dHash with banded blocking
-# (8 bands, distance 7, buckets above 2000 skipped and counted) (docs/gke-runbook.md step 15c).
+# (4 bands, distance 3, buckets above 2000 skipped and counted; the distance is filtered inside the join)
+# (docs/gke-runbook.md step 15c).
 # The package spark/jobs/sources is imported on the driver only (from the main file's folder); the
 # executors get the single modules above. GKE_PROJECT is replaced when applied.
 apiVersion: sparkoperator.k8s.io/v1beta2
@@ -11,7 +12,7 @@ spec:
   type: Python
   pythonVersion: '3'
   mode: cluster
-  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-3d12719
   imagePullPolicy: IfNotPresent
   mainApplicationFile: local:///opt/dataplatform/jobs/source_dedup.py
   arguments:

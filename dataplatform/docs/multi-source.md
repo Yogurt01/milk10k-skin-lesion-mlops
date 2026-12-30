@@ -73,11 +73,11 @@ Sources are rows of [`reference/sources.csv`](../reference/sources.csv). Only ro
 | `sha256` | the same file bytes under two ids | 2: the two known pairs of the sample, both on one lesion |
 | `dhash` | 64-bit dHash within one modality, at most 3 bits apart | 7,558: `ham10000`/`ham10000` 6,752 (70 on one lesion), `ham10000`/`milk10k` 530 (56 on one lesion), `milk10k`/`milk10k` 276 (0 on one lesion) |
 
-- **Blocking.** The hash is split into 4 bands of 16 bits, and only images that share a band and a modality are compared. With bands = distance + 1, no pair within the distance is lost. That gave 1,021,389 candidate pairs and no skipped bucket.
+- **Blocking.** The hash is split into 4 bands of 16 bits, and only images that share a band and a modality are compared. With bands = distance + 1, no pair within the distance is lost. That gave 1,021,389 distinct candidate pairs (1,059,684 comparisons, since a pair that shares two bands is compared twice; the largest bucket held 578 images) and no skipped bucket. The distance is filtered inside the join, so only the close pairs are kept: the comparisons grow with the square of the images that share a band.
 - **The first threshold was too loose.** Distance 7 with 8 bands gave 155,520 pairs and 17.5 million candidates. Even at distance 0, 44 HAM10000 pairs are different lesions: a 9×8 dHash collides on dermoscopic images. So this level is a list of candidates to review. No image is dropped, and its precision was not measured.
 - **Shared lesions.** Of the 859 MILK10k dermoscopic images on lesions shared with HAM10000, 56 are within 3 bits of a HAM10000 image of the same lesion, which suggests the same picture in both sets. Another 589 are 4-16 bits away and 214 are further. No clinical image is within 3 bits.
 
-Image statistics exist for 21,453 images: the 10,015 sample objects in MinIO (sha256 checked against bronze) and the 11,438 images of the MILK10k folder. They took 7.5 ms per image on 4 cores. The other sources' images are not on this machine. Their statistics, and the dHash level over all 581,002 images, are a GKE step ([gke-runbook.md](gke-runbook.md#15c-session-5-the-multi-source-jobs-on-the-full-set)), prepared and not run yet.
+Image statistics exist for 21,453 images: the 10,015 sample objects in MinIO (sha256 checked against bronze) and the 11,438 images of the MILK10k folder. They took 7.5 ms per image on 4 cores. The other sources' images are not on this machine. Their statistics, and the dHash level over all 581,002 images, are a GKE step ([gke-runbook.md](gke-runbook.md#15c-session-5-the-multi-source-jobs-on-the-full-set)). The first GKE run of it read about 114,000 images at 44.5 images per second on 3 executor cores (67.5 ms per image and core, against 30 ms locally) and was stopped at its time limit before it wrote anything. On the full set the bronze and silver tables equal the local ones source by source, and the GX checks pass.
 
 ## Gold, Feast and the data cards
 
@@ -109,7 +109,7 @@ Image statistics exist for 21,453 images: the 10,015 sample objects in MinIO (sh
 ## Not done
 
 - **Derm7pt and PH2.** Derm7pt is excluded (CC BY-NC-ND 4.0), and its feature design stays in the plan. PH2 stays in the backlog until its terms are read on a primary page ([sources.md](sources.md)).
-- **The full set's images.** Statistics, dHash and the pair features of the non-MILK10k pairs need the images in the lake bucket. The GKE session is prepared, with manifests `deploy/k8s/batch/sources-*.yaml` checked by kubeconform and the steps, times and cost in the runbook, and has not run.
+- **The full set's images.** Statistics, dHash and the pair features of the non-MILK10k pairs need the images in the lake bucket. The GKE session ran bronze, silver and the GX checks on the full set; the statistics need more executor cores than the session had (about 3.6 h on 3 cores), so dedup, the near-duplicate sample and gold on the full set have not run.
 - **Not measured or checked:**
   - the precision of the dHash candidates;
   - whether the MILK10k folder's files are byte-identical to the archive's [verify];

@@ -137,6 +137,8 @@ def _pod_templates(doc):
 @pytest.mark.parametrize("path", MANIFESTS, ids=lambda p: p.name)
 def test_manifests_pin_images_and_follow_the_pod_rules(path):
     tags = set(k8s_secrets.IMAGES.values()) | {k8s_secrets.FLINK_IMAGE}
+    if path.name.startswith("sources-"):
+        tags = {k8s_secrets.SOURCES_IMAGE}
     for doc in yaml.safe_load_all(path.read_text()):
         assert doc and doc.get("kind") and doc.get("metadata", {}).get("name")
         images = []

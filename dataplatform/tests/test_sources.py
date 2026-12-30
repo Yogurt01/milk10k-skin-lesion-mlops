@@ -214,3 +214,67 @@ def test_gold_ddl_has_the_lake_convention_and_its_keys_first():
         assert names[-3:] == ["event_timestamp", "record_hash", "ingested_at"]
         assert "NOT NULL" in source_gold_ddl.ddl("lake.gold", name)
     assert len(set(itertools.chain(*map(source_gold_ddl.column_names, source_gold_ddl.COLUMNS)))) > 30
+
+
+def test_the_lists_copy_check_finds_a_changed_and_a_missing_file(tmp_path):
+    import hashlib
+    import json
+
+    import check_collection_lists
+
+    local, copy = tmp_path / "local", tmp_path / "copy"
+    local.mkdir()
+    copy.mkdir()
+    files = {}
+    for name, text in (("collection_1.csv", "isic_id\nISIC_0000001\n"), ("collection_2.csv", "isic_id\n")):
+        (local / name).write_text(text)
+        (copy / name).write_text(text)
+        files[name] = {"bytes": len(text), "sha256": hashlib.sha256(text.encode()).hexdigest()}
+    meta = json.dumps({"files": files, "source": "test"})
+    (local / "collections.meta.json").write_text(meta)
+    (copy / "collections.meta.json").write_text(meta)
+    assert check_collection_lists.check(copy, local)[0] == 0
+    (copy / "collection_2.csv").write_text("isic_id\nISIC_0000009\n")
+    code, lines = check_collection_lists.check(copy, local)
+    assert code == 1 and "collection_2.csv: DIFFERENT" in lines
+    (copy / "collection_1.csv").unlink()
+    assert check_collection_lists.check(copy, local)[0] == 2
+    assert not any(str(tmp_path) in line for line in lines)
+
+
+def test_gke_cards_render_from_the_gold_log_with_notes_and_the_labelled_sample(tmp_path):
+    import json
+
+    import render_data_cards
+
+    card = {
+        "dataset": "ham10000", "catalog": "lakegcs", "terms": "docs/sources.md#isic-archive",
+        "licence_expected": ["CC-BY-NC"], "published": {"images": 10015, "source": "x"}, "bronze": {},
+        "listed_images": 11720, "primary_images": 11720, "lesions": 8838, "patients": 0,
+        "licence": {"CC-BY-NC": 11720}, "modality": {"dermoscopic": 11719, "unknown": 1}, "label_level": {"3": 11720},
+        "shared_class": {"NV": 7737}, "malignant": {}, "fitzpatrick_skin_type": {}, "missing": {"lesion_id": 0},
+        "also_listed_by": {}, "duplicates": {"sha256 ham10000/ham10000": 2}, "shared_lesions": {}, "pairs": {},
+        "images_with_statistics": 11720, "map_version": None,
+    }  # fmt: skip
+    log = tmp_path / "gold.log"
+    log.write_text("26/12/30 INFO noise\nDATA_CARD " + json.dumps(card) + "\n{\n}\n")
+    bronze = tmp_path / "bronze.json"
+    bronze.write_text(json.dumps({"checks": {"sources": {"ham10000": {"rows_minus_published": 1705}}}}))
+    silver = tmp_path / "silver.json"
+    silver.write_text(json.dumps({"map_version": 2}))
+    sample = tmp_path / "sample.json"
+    sample.write_text(json.dumps({"drawn": 4, "seed": 30, "max_distance": 3}))
+    labels = tmp_path / "pairs.csv"
+    labels.write_text("pair,label\n1,same\n2,Different\n3,different\n4,\n")
+    out = tmp_path / "cards"
+    args = ["--gold-log", str(log), "--bronze", str(bronze), "--silver", str(silver), "--sample", str(sample)]
+    assert render_data_cards.main([*args, "--labels", str(labels), "--out", str(out)]) == 0
+    text = (out / "ham10000.md").read_text()
+    assert "| bronze rows minus published | 1,705 |" in text and "Taxonomy map version 2." in text
+    assert "Catalog `lakegcs`: the full set on GKE" in text
+    assert "1 of 3 show the same picture, a precision of 33%." in text
+    assert "ISIC 2018 Task 3" in text  # the note of reference/card_notes.csv
+    assert render_data_cards.main([*args, "--out", str(out)]) == 0
+    assert "not labelled yet." in (out / "ham10000.md").read_text()
+    assert render_data_cards.main(["--gold-log", str(tmp_path / "none.log"), "--bronze", str(bronze),
+                                   "--out", str(out)]) == 2  # fmt: skip

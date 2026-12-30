@@ -40,6 +40,7 @@ def run(silver: str, bronze: str, reports: Path) -> int:
     from source_suites import build_suite
     from sources import registry, taxonomy
 
+    reports.mkdir(parents=True, exist_ok=True)  # on GKE a scratch folder: the summary also goes to the driver log
     spark = catalog_session("gx-sources", [silver, bronze])
     try:
         context = gx.get_context(mode="file", project_root_dir=str(reports))

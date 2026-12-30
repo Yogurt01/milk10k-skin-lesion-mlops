@@ -1,0 +1,89 @@
+"""The Markdown of a data card (pure Python, no Spark): used by gold_sources.py and tools/render_data_cards.py.
+
+A card is the dict that gold_sources.card() returns, optionally with `notes` (reference/card_notes.csv) and
+`dhash_sample` (the hand-labelled near-duplicate sample) added by the renderer.
+"""
+
+from __future__ import annotations
+
+import csv
+from pathlib import Path
+
+NOTES = Path(__file__).resolve().parents[2] / "reference" / "card_notes.csv"
+IMAGE_NOTES = Path("/opt/dataplatform/reference/card_notes.csv")
+CATALOGS = {
+    "lake": "Catalog `lake` on the laptop: all 581,002 metadata rows; image statistics only for the images on this "
+    "machine (the sample objects and the MILK10k folder).",
+    "lakegcs": "Catalog `lakegcs`: the full set on GKE, with image statistics for every image.",
+}
+
+
+def notes(path: Path | None = None) -> dict[str, list[str]]:
+    """dataset -> its notes (reference/card_notes.csv; the image's copy when the job runs in the image)."""
+    path = path or (IMAGE_NOTES if IMAGE_NOTES.is_file() else NOTES)
+    found: dict[str, list[str]] = {}
+    with path.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            found.setdefault(row["dataset"], []).append(row["note"])
+    return found
+
+
+def markdown(c: dict) -> str:
+    def num(value) -> str:
+        return f"{value:,}" if isinstance(value, int) and not isinstance(value, bool) else str(value)
+
+    def table(title: str, values: dict, unit: str = "Images") -> str:
+        if not values:
+            return f"**{title}:** none\n"
+        rows = "\n".join(f"| {k} | {num(v)} |" for k, v in values.items())
+        return f"**{title}**\n\n| Value | {unit} |\n|---|---:|\n{rows}\n"
+
+    b = c["bronze"]
+    lines = [
+        f"# Data card: {c['dataset']}",
+        "",
+        "Counts from the lake (bronze, silver and gold of the multi-source jobs); no rows or images. "
+        f"Terms: [{c['terms'].split('#')[1]}](../sources.md#{c['terms'].split('#')[1]}). "
+        f"Taxonomy map version {c['map_version']}. {CATALOGS.get(c.get('catalog'), '')}".rstrip(),
+        "",
+        "| Count | Value |",
+        "|---|---:|",
+        f"| images listed by the source | {c['listed_images']:,} |",
+        f"| images whose primary source this is | {c['primary_images']:,} |",
+        f"| lesions, patients (primary images) | {c['lesions']:,}, {c['patients']:,} |",
+        f"| published count | {num(c['published']['images'] or 'none')} |",
+        f"| bronze rows minus published | {num(b.get('rows_minus_published', 'n/a'))} |",
+        f"| list rows not in the snapshot | {num(b.get('list_rows_not_in_snapshot', 'n/a'))} |",
+        f"| list attribution differs from the snapshot | {num(b.get('attribution_differs_from_list', 'n/a'))} |",
+        f"| list licence differs from the snapshot | {num(b.get('licence_differs_from_list', 'n/a'))} |",
+        f"| images with statistics | {c['images_with_statistics']:,} |",
+        "",
+        table("Licence", c["licence"]),
+        table("Modality", c["modality"]),
+        table("Label level (3 class, 1 benign/malignant only, 0 none)", c["label_level"]),
+        table("Shared class (label level 3)", c["shared_class"]),
+        table("Fitzpatrick skin type", c["fitzpatrick_skin_type"]),
+        table("Missing values", c["missing"]),
+        table("Also listed by", c["also_listed_by"]),
+        table("Duplicate pairs (level, sources)", c["duplicates"], "Pairs"),
+        table("Lesions shared with other sources", c["shared_lesions"], "Lesions"),
+        table("Clinical-dermoscopic pairs", c["pairs"], "Pairs"),
+    ]
+    sample = c.get("dhash_sample")
+    if sample:
+        lines += [
+            "**Near-duplicate candidates checked by hand**",
+            "",
+            f"{sample['pairs']} random dHash pairs at most {sample['max_distance']} bits apart, over all sources "
+            f"(seed {sample['seed']}), were labelled by eye without the lesion ids: "
+            + (
+                f"{sample['same']} of {sample['labelled']} show the same picture, a precision of "
+                f"{sample['same'] / sample['labelled']:.0%}."
+                if sample.get("labelled")
+                else "not labelled yet."
+            ),
+            "",
+        ]
+    if c.get("notes"):
+        lines += ["**Notes**", "", *[f"- {note}" for note in c["notes"]], ""]
+    return "\n".join(lines).rstrip() + "\n"

@@ -22,7 +22,7 @@ Each step says how to check it. Values that identify the account (project id, bi
 | 14 | session 3: the full set on GCS (unpack, bronze, silver, lake size, the zip deleted) | commands, one session; the zip is deleted only after an explicit yes |
 | 15a | session 4a: Kafka, Apicurio, Flink Operator, both Flink jobs on a replay source | commands, one session |
 | 15b | session 4b: CDC from clinic-db, Feast, the sample lake | commands, one session |
-| 15c | session 5: the multi-source jobs on the full set (adapters, taxonomy gate, image statistics, dedup, gold) | commands, one session; not run yet |
+| 15c | session 5: the multi-source jobs on the full set (adapters, taxonomy gate, GX, image statistics, dedup, a near-duplicate sample, gold) | commands; ran once, stopped at the image statistics |
 
 Tools on the laptop: gcloud 593.0.0, Terraform 1.17.2 (the roots accept `>= 1.17.0`), Helm and kubectl. During the cloud steps no Compose stack runs.
 
@@ -633,52 +633,84 @@ Session 4b ran steps 0-28 in 1 h 29 min, from the pre-flight to the leftover che
 
 ## 15c. Session 5: the multi-source jobs on the full set
 
-Goal: the multi-source jobs of [multi-source.md](multi-source.md) COMPLETED on the 581,002 full-set images in the `lakegcs` warehouse: `sources-bronze` with the per-source counts adding up to the snapshot, `sources-silver` through the taxonomy gate, image statistics and dHash for every image (the near-duplicate level of the dedup needs them), `sources-dedup` and `sources-gold`. Time box: 3 h from the cluster apply; at 2.5 h stop new work, collect evidence and tear down. This session has not run yet: every time below is an estimate, from the local runs and sessions 3b and 4b.
+Goal: the multi-source jobs of [multi-source.md](multi-source.md) COMPLETED on the 581,002 full-set images in the `lakegcs` warehouse:
+
+- `sources-bronze`, with the per-source counts adding up to the snapshot and equal to the local run;
+- `sources-silver`, through the taxonomy gate, and the GX checkpoints of the multi-source tables;
+- image statistics and dHash for every image, in three applies;
+- `sources-dedup`, with exact duplicates and near-duplicate candidates counted per source pair (nothing dropped);
+- a blind sample of 30 near-duplicate candidates as thumbnails, to measure the precision of the dHash level;
+- `sources-gold`.
+
+Time box: 4 h from the cluster apply; at 3.5 h stop new work, collect evidence and tear down. A step that runs more than 25 % over its time is stopped and reported. The session ran once and stopped at step 14 by that rule (below, *What session 5 changed*); times marked *measured* come from it, the others are estimates from the local runs and sessions 3b and 4b.
 
 ### Before the session (no cluster)
 
-1. **Collection lists in the landing bucket** (7 objects, metadata only, no images; about 70 MB):
+Nothing billed per hour runs until these are done.
+
+1. **Collection lists in the landing bucket** (7 objects, metadata only, no images; 93.6 MB), then downloaded back and compared with the sha256 recorded when they were fetched (the download is internet egress, about 0.1 GB: about $0.01):
 
    ```bash
    r gcloud storage cp "$DP_DATA_DIR"/isic_collections/collection_*.csv "$DP_DATA_DIR/isic_collections/collections.meta.json" \
      "gs://$GKE_PROJECT-dp-landing/isic_collections/"
-   r gcloud storage ls -l "gs://$GKE_PROJECT-dp-landing/isic_collections/"   # 7 objects; sizes as in collections.meta.json
+   mkdir -p "$DP_DATA_DIR/gke/lists-copy"
+   r gcloud storage cp "gs://$GKE_PROJECT-dp-landing/isic_collections/*" "$DP_DATA_DIR/gke/lists-copy/"
+   python3 tools/check_collection_lists.py "$DP_DATA_DIR/gke/lists-copy" "$DP_DATA_DIR/isic_collections"   # 7 files, sha256 equal
    ```
 
-2. **Spark image with the multi-source jobs.** The manifests `deploy/k8s/batch/sources-*.yaml` pin `spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d`, which has none of these jobs. Build the committed tree with Cloud Build (step 9, about 1.5 min), then set the new tag in `deploy/scripts/k8s_secrets.py` `IMAGES` and in the five manifests, and commit.
-3. **Offline checks pass:** `r make -C dataplatform test`, `r make -C dataplatform test-image`, and kubeconform over the rendered `sources-*.yaml` with the SparkApplication schema from the Spark Operator chart 2.6.1 (6 of 6 valid when the manifests were written, `-strict`).
+2. **Spark image with the multi-source jobs.** The manifests `deploy/k8s/batch/sources-*.yaml` pinned `spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d`, which has none of these jobs. Build the committed tree with Cloud Build, Spark only (step 9, about 2.5 min): `r make -C dataplatform cloud-build IMAGES=spark`. Then set the new tag in the seven `sources-*.yaml` manifests and commit (built: `spark:4.1.4-iceberg1.12.0-py3.12-b292b4a`, 1 min 27 s, then `-8e81340`, 1 min 36 s, when the gold job learnt to print the cards, and `-3d12719`, 1 min 31 s, when the statistics met a scan above Pillow's pixel limit; steps 11-12 ran on the first, step 13 on the second, the rest on the third). The same tag goes into `SOURCES_IMAGE` in `deploy/scripts/k8s_secrets.py`, which a test compares with the manifests. `IMAGES` there keeps its tag: it is the Airflow runner's image, and Airflow is not part of this session.
+3. **Offline checks pass:** `r make -C dataplatform test`, `r make -C dataplatform test-image`, and kubeconform over the rendered `sources-*.yaml` with the SparkApplication schema from the Spark Operator chart 2.6.1 (`-strict`).
 4. **The full-set tables are still in the catalog:** step 12 of session 4b lists the 6 `lakegcs` tables as `keep`; `lakegcs.bronze.isic_image_objects` (581,002 rows) is the input of `sources-bronze`.
 
 ### Steps
 
-The session shell is the one of step 13; `R=deploy/scripts/k8s_render.py`. Every SparkApplication is watched with `r kubectl get sparkapplication <name> -n batch -w` and its driver log goes through the redaction filter.
+The session shell is the one of step 13; `R=deploy/scripts/k8s_render.py`. Every SparkApplication is applied with `python3 $R deploy/k8s/batch/<name>.yaml | r kubectl apply -f -`, watched with `r kubectl get sparkapplication <name> -n batch -w`, and its driver log goes through the redaction filter (`r kubectl logs <name>-driver -n batch`).
 
-| # | Step | Command | Expected | Check |
+| # | Step | Manifest or command | Expected | Check |
 |---:|---|---|---|---|
-| 0 | pre-flight | step 12; `r make gke-leftover-check` | 1 min | exit 0; the lists of step 1 above are in the landing bucket |
-| 1-10 | cluster and services | steps 1-10 of session 2 without step 7 (clinic-db): no multi-source job reads clinic-db | 11 min (session 4b: 10 min from the apply to the FUSE check) | as in step 13 |
-| 11 | **sources-bronze** | `python3 $R deploy/k8s/batch/sources-bronze.yaml \| r kubectl apply -f -` | 10 min (`full-bronze`: 8 min 9 s) | COMPLETED; driver log: `snapshot_rows` and `distinct_isic_ids` 581,002, `problems` empty; per source `list_rows`, `rows`, `rows_minus_published` as in the local run |
-| 12 | **sources-silver** | the same with `sources-silver.yaml` | 10 min (`full-silver`: 10 min 33 s) | COMPLETED (exit 0 = the taxonomy gate passed: 0 unmapped images); `source_images` 581,002 rows |
-| 13 | **image statistics**, 3 applies | the same with `sources-image-stats.yaml`; when it is COMPLETED, `r kubectl delete sparkapplication sources-image-stats -n batch` and apply it again, until the driver log says `"computed": 0` | 25-35 min per apply of 200,000 images [verify: first GKE run], 75-105 min in all | each log: `computed` up to 200,000, `remaining` going down to 0; `rows_by_origin` `lake_object` 581,002 at the end |
-| 14 | **sources-dedup** | the same with `sources-dedup.yaml` | 10-30 min [verify]: locally 30 s for 21,453 images and 1.02 million candidate pairs; candidates grow with the square of the images that share a band | COMPLETED; log: `pairs_by_level_and_sources`, `pairs_same_lesion_or_other`, `skipped_buckets` (counted, not a failure), the MILK10k shared-lesion distances. Not COMPLETED after 30 min: delete it and apply it again with `--max-bucket 500` added to its arguments |
-| 15 | **sources-gold** | the same with `sources-gold.yaml` | 10 min | COMPLETED; log: the three tables and one card summary per source |
-| 16 | evidence | the driver logs of steps 11-15 through the redaction filter into `DP_REPORTS_DIR/gke/session-5/` | 10 min | files written, scanned for ids |
-| 17 | catalog dump | as step 21 of session 2 | 28 s | three files under `backups/catalog/` |
-| 18 | volumes off | as step 22 of session 2 (no Airflow release, no clinic-db) | 1 min | no `pvc-` disk |
-| 19 | destroy | as step 23 of session 2 | 9 min 30 s | 4 destroyed |
-| 20 | leftover check | `r make gke-leftover-check`; remove the kubeconfig | 1 min | exit 0 |
+| 0 | pre-flight | step 12; `r make gke-leftover-check` | 1 min *measured* | exit 0; the lists of step 1 above are in the landing bucket |
+| 1-10 | cluster and services | steps 1-10 of session 2 without step 7 (clinic-db): no multi-source job reads clinic-db | apply 6 min 24 s, then 3 min 22 s *measured* | as in step 13 |
+| 11 | **sources-bronze** | `sources-bronze.yaml` | 10 min 54 s *measured* | COMPLETED; driver log: `snapshot_rows` and `distinct_isic_ids` 581,002, `problems` empty; per source `list_rows`, `rows`, `rows_minus_published` as in the local run |
+| 12 | **sources-silver** | `sources-silver.yaml` | 7 min 0 s *measured* | COMPLETED (exit 0 = the taxonomy gate passed: 0 unmapped images); `source_images` 581,002 rows |
+| 13 | **GX** | `sources-gx.yaml` | 2 min 23 s *measured* | COMPLETED (exit 0); log: 4 suites, 24 expectations, 0 failed; `expected_images` 581,002 |
+| 14 | **image statistics**, 3 applies | `sources-image-stats.yaml`; when it is COMPLETED, `r kubectl delete sparkapplication sources-image-stats -n batch` and apply it again, until `remaining` is 0 | with 3 executor cores, about 77 min per apply of 200,000 images *measured* (44.5 images/s, 67.5 ms per image and core; the apply was stopped at 57 %), about 3.6 h in all: does not fit one session as planned | each log: `computed` up to 200,000, `remaining` going down to 0; `rows_by_origin` `lake_object` 581,002 at the end |
+| 15 | **sources-dedup** | `sources-dedup.yaml` | 10-30 min [verify]: locally 30 s for 21,453 images and 1.06 million comparisons; comparisons grow with the square of the images that share a band | the log's first JSON line `dedup_blocking` gives `band_comparisons`, `largest_bucket`, `close_pairs` and `skipped_buckets` before the write; then COMPLETED with `pairs_by_level_and_sources` and `pairs_same_lesion_or_other`. Not COMPLETED after 30 min: delete it and apply it again with `--max-bucket 500` added to its arguments (the skipped buckets are counted in the report) |
+| 16 | **near-duplicate sample** | `sources-dup-sample.yaml`; then `r gcloud storage cp -r "gs://$GKE_PROJECT-dp-lake/reports/session-5/near-dup-sample" "$DP_REPORTS_DIR/gke/session-5/"` and `r gcloud storage rm -r "gs://$GKE_PROJECT-dp-lake/reports/"` | 5 min | log: `drawn` 30; 32 files copied: `pair-01.jpg` to `pair-30.jpg`, `pairs.csv` (to label `same` or `different`), `key.csv` (same lesion id, kept apart so the labels are blind) |
+| 17 | **sources-gold** | `sources-gold.yaml` | 10 min | COMPLETED; log: the three tables and one card summary per source |
+| 18 | evidence | the driver logs of steps 11-17 through the redaction filter into `DP_REPORTS_DIR/gke/session-5/` | 10 min | files written, scanned for ids |
+| 19 | catalog dump | as step 21 of session 2 | 19 s *measured* | three files under `backups/catalog/` |
+| 20 | volumes off | as step 22 of session 2 (no Airflow release, no clinic-db) | 1 min *measured* | no `pvc-` disk |
+| 21 | destroy | as step 23 of session 2 | 9 min 28 s *measured* | 4 destroyed |
+| 22 | leftover check | `r make gke-leftover-check`; remove the kubeconfig | 1 min *measured* | exit 0 |
 
-**Cluster-hours.** Steps 1-10 about 0.2 h, steps 11-12 about 0.35 h, step 13 1.25-1.75 h, steps 14-15 about 0.35 h, steps 16-20 about 0.4 h: about 2.5-3.0 h. The Spot node runs from step 11 to the end of step 15 plus the autoscaler's idle time: about 2.0-2.5 h.
+### What session 5 changed
 
-**Stop and resume.** Every job merges into its table, so a SparkApplication that fails is deleted and applied again; the statistics keep every finished apply of 200,000 images. If the box runs out during step 13, go to step 16: the next session runs steps 0-10, then step 13 again (it computes only what is missing), then 14-15. A driver that logs no finished task for 3 min exits with code 4 (`DP_WATCHDOG_SECONDS`, as in session 3).
+Steps 0-13 passed, inside their times; step 14 failed twice before its third attempt and was stopped by the 25 % rule; steps 15-17 did not run; the teardown (19-22) ran in full.
+
+| Step | What happened | Fix or result |
+|---:|---|---|
+| 11-13 | bronze, silver and GX on the full set | bronze equal to the local run for every source (581,002 rows and ids); silver equal except the MILK10k label agreement, which needs the local folder; GX 24 expectations, 0 failed |
+| 14 | `File image_stats.py was already registered with a different path`: the manifest listed `image_stats.py` in `pyFiles` and the job ships it again with `addPyFile` | the manifest leaves it out (`faf02e0`); no image read |
+| 14 | `DecompressionBombError`: one archive scan has 301,989,888 pixels, above Pillow's default limit of 178,956,970; its task failed 3 times | `image_stats.py` raises the limit to 1,000,000,000 and makes greyscale thumbnails before the RGB conversion, same values (`3d12719`, image rebuilt) |
+| 14 | third attempt: 137 of 240 tasks (about 114,000 images) in 42.8 min, CPU-bound on 3 executor cores; the two core nodes used 0.15 and 0.18 cores at one reading (`kubectl top nodes`) | stopped at 44 min (35 min plus 25 %); the job writes at its end, so nothing was kept. A full apply needs about 77 min with this plan |
+
+**Before the next run of step 14** (a decision, not made here): more executor cores, or smaller applies over two sessions. With 3 cores the statistics take about 3.6 h. The 12-vCPU quota is used in full at the peak (step 6), but the core nodes are almost idle during the jobs; executors there too (about 8-9 cores) would bring the full set to about 1.2-1.4 h. A quota increase and a larger Spot pool is the other way.
+
+**Cluster-hours.** Steps 1-10 about 0.2 h, steps 11-13 about 0.45 h, step 14 1.25-1.75 h, steps 15-17 about 0.45 h, steps 18-22 about 0.4 h: about 2.75-3.25 h. The Spot node runs from step 11 to the end of step 17 plus the autoscaler's idle time: about 2.2-2.7 h.
+
+Measured in session 5 (stopped at step 14): about 1.69 cluster-hours (apply 10:33 to destroy 12:15 UTC) and about 1.4 Spot hours (from the executor pods, not from Billing).
+
+**Stop and resume.** Every job merges into its table, so a SparkApplication that fails is deleted and applied again; the statistics keep every finished apply of 200,000 images. If the box runs out during step 14, go to step 18: the next session runs steps 0-10, then step 14 again (it computes only what is missing), then 15-17. A driver that logs no finished task for 3 min exits with code 4 (`DP_WATCHDOG_SECONDS`, as in session 3).
 
 **Cost.**
 
-- *Cluster:* about 2.5-3.0 cluster-hours at $0.40 plus about 2.0-2.5 Spot hours at $0.06: about $1.1-1.4.
+- *Cluster:* about 2.75-3.25 cluster-hours at $0.40 plus about 2.2-2.7 Spot hours at $0.06: about $1.2-1.5.
 - *Reads:* one object read per image, 581,002 Class B operations at $0.0004 per 1,000: about $0.23. Reads inside the region cost no egress.
-- *Writes:* Iceberg data and metadata files only (a few hundred Class A operations): under $0.01.
-- *Storage:* the new tables hold statistics, hashes and metadata, no images: well under 1 GB [verify after step 16], under $0.02 a month.
-- *Total:* about $1.3-1.7 for the session.
+- *Writes:* Iceberg data and metadata files and the 32 sample files (a few hundred Class A operations): under $0.01.
+- *Downloads:* the lists check (about 0.1 GB) and the 32 sample files (a few MB): about $0.01.
+- *Image build:* about 2.5 build-minutes, inside the free tier.
+- *Storage:* the new tables hold statistics, hashes and metadata, no images: well under 1 GB [verify after step 18], under $0.02 a month.
+- *Total:* about $1.4-1.8 for the session.
 
 ## End of the block
 

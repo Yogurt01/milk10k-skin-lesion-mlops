@@ -58,3 +58,17 @@ def test_dhash_is_stable_under_recompression_and_differs_between_images():
 def test_columns_match_the_declared_schema():
     stats = image_stats.compute_stats(encode(np.full((50, 60, 3), 90)))
     assert list(stats) == [name for name, _ in image_stats.STATS_COLUMNS]
+
+
+def test_a_scan_above_the_default_pillow_limit_is_read_and_greyscale_keeps_its_values():
+    from PIL import Image
+
+    assert Image.MAX_IMAGE_PIXELS == image_stats.MAX_PIXELS > 301_989_888
+    grey = np.random.default_rng(1).integers(0, 255, (1500, 2000)).astype(np.uint8)
+    out = io.BytesIO()
+    Image.fromarray(grey, "L").save(out, "PNG")
+    as_grey = image_stats.compute_stats(out.getvalue())
+    out = io.BytesIO()
+    Image.fromarray(np.stack([grey] * 3, axis=-1), "RGB").save(out, "PNG")
+    as_rgb = image_stats.compute_stats(out.getvalue())
+    assert as_grey == as_rgb

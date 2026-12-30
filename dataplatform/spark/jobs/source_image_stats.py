@@ -130,10 +130,20 @@ def stats_partition(batches):
             raise ValueError(f"{record.isic_id}: sha256 differs from bronze")
         return record, data, digest
 
-    with ThreadPoolExecutor(max_workers=read_threads()) as pool:
+    threads = read_threads()
+    with ThreadPoolExecutor(max_workers=threads) as pool:
         for batch in batches:
             rows = []
-            for record, data, digest in pool.map(fetch, batch.itertuples(index=False)):
+            records = list(batch.itertuples(index=False))
+            # pool.map submits every record at once and keeps the bytes until they are decoded: read in chunks of
+            # 4 per thread, so a batch of large full-set images never sits in memory whole.
+            chunk = 4 * threads
+            fetched = (
+                item
+                for start in range(0, len(records), chunk)
+                for item in pool.map(fetch, records[start : start + chunk])
+            )
+            for record, data, digest in fetched:
                 rows.append(
                     {
                         "isic_id": record.isic_id,
