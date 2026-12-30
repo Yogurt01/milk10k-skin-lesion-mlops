@@ -25,6 +25,8 @@ One per local stage, in the order the stages build on each other. Each starts wi
 | [extensions-design.md](extensions-design.md) | the three extensions and their limits on the main project |
 | [data-plan.md](data-plan.md) | how the full set above 100 GB reaches the lake |
 | [gke-design.md](gke-design.md) | the GKE cluster, Terraform roots, operators and costs |
+| [sources.md](sources.md) | the data sources, their terms and the decision for each |
+| [multi-source-design.md](multi-source-design.md) | adapters per source, shared taxonomy, dedup, pairs, source features (planned) |
 
 ## Cloud sessions
 
