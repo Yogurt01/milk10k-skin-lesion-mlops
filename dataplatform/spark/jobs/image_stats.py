@@ -29,6 +29,10 @@ from PIL import Image
 
 STATS_VERSION = 1
 MAX_SIDE = 1024
+# The archive holds scans of 301,989,888 pixels, above Pillow's default bomb limit (178,956,970); JPEG draft
+# mode decodes them at a fraction of their size. The images come from the ISIC Archive and are sha256-checked.
+MAX_PIXELS = 1_000_000_000
+Image.MAX_IMAGE_PIXELS = MAX_PIXELS
 BORDER = 20
 DARK = 20.0
 LUMA = np.array([0.299, 0.587, 0.114], dtype=np.float32)
@@ -66,7 +70,10 @@ def compute_stats(data: bytes) -> dict:
     width, height = image.size
     if max(width, height) > MAX_SIDE:
         image.draft("RGB", (MAX_SIDE, MAX_SIDE))
-        image = image.convert("RGB")
+        # L and RGB: thumbnail first (the same values, band by band), so a huge greyscale scan is never expanded to
+        # full-size RGB; other modes are converted first, as before
+        if image.mode not in ("L", "RGB"):
+            image = image.convert("RGB")
         image.thumbnail((MAX_SIDE, MAX_SIDE))
     rgb_image = image.convert("RGB")
     rgb = np.asarray(rgb_image, dtype=np.float32)
