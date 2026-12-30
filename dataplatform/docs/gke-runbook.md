@@ -699,24 +699,24 @@ Steps 0-13 passed, inside their times; step 14 failed twice before its third att
 
 The next session runs steps 0-10, then 14-22: bronze, silver and GX (11-13) are in the catalog from session 5. Step 14 is now `sources-image-hashes` instead of the image statistics.
 
-**What changed.** The dedup needs only the sha256 and the dHash. `source_image_hashes.py` takes the sha256 from the raw bytes and the dHash from the smallest decode that still gives its 9×8 input (a JPEG at 1/8 of its size, in greyscale; other formats take the statistics' decode). It writes per chunk: 64 fixed chunks of about 9,100 images, one commit each, so a stopped run keeps its finished chunks and the next apply skips them. Its executors may also run on `core`. Their limits equal their requests (1 vCPU, 2560m + 1536m), and `tests/test_k8s_secrets.py` checks that the driver and 3 of them fit on `core` next to the lake services, `airflow-db`, the operator, the Airflow pods, one small Job, GKE's system pods and a margin of 1 vCPU and 4 GiB. The budgets for GKE's system pods (0.8 vCPU, 1.5 GiB on two nodes) and for the chart pods that set no requests are estimates [verify at step 10 with `r kubectl describe nodes -l pool=core`].
+**What changed.** The dedup needs only the sha256 and the dHash. `source_image_hashes.py` takes the sha256 from the raw bytes and the dHash from a reduced decode (a JPEG in greyscale at the largest DCT reduction, up to 1/8, that keeps at least 64 pixels on its shorter side; other formats take the statistics' decode). It writes per chunk: 64 fixed chunks of about 9,100 images, one commit each, so a stopped run keeps its finished chunks and the next apply skips them. Its executors may also run on `core`. Their limits equal their requests (1 vCPU, 2560m + 1536m), and `tests/test_k8s_secrets.py` checks that the driver and 3 of them fit on `core` next to the lake services, `airflow-db`, the operator, the Airflow pods, one small Job, GKE's system pods and a margin of 1 vCPU and 4 GiB. The budgets for GKE's system pods (0.8 vCPU, 1.5 GiB on two nodes) and for the chart pods that set no requests are estimates [verify at step 10 with `r kubectl describe nodes -l pool=core`].
 
 **Benchmark** (one core of this machine, Pillow 13.0.0 in the job image, files already in memory: CPU time only). The subset has 2,000 full-set images: a seeded random sample per source (`ham10000` 200, `milk10k` 200, `bcn20000` 250, `pad_ufes_20` 150, `isic2024` 600, `isic_other` 590) plus 10 of the largest files (the 3 largest, scans of 269-280 MiB at 16,640 × 16,384 in TIFF, and 7 of the top 1 % by size).
 
 | Source | Old: sha256 + statistics (ms per image) | New: sha256 + reduced dHash (ms per image) |
 |---|---:|---:|
-| `ham10000` | 15.7 | 0.4 |
-| `milk10k` | 17.1 | 0.5 |
-| `bcn20000` | 67.4 | 0.9 |
-| `pad_ufes_20` | 50.7 | 1.3 |
-| `isic2024` | 1.3 | 0.2 |
-| `isic_other` | 80.5 | 11.3 |
-| the 10 large files | 559 | 485 |
-| full set, weighted by source | 22.7 | 2.8 |
+| `ham10000` | 16.2 | 0.5 |
+| `milk10k` | 18.0 | 0.6 |
+| `bcn20000` | 69.8 | 1.0 |
+| `pad_ufes_20` | 53.0 | 1.3 |
+| `isic2024` | 1.4 | 0.2 |
+| `isic_other` | 83.3 | 11.4 |
+| the 10 large files | 566 | 491 |
+| full set, weighted by source | 23.5 | 2.9 |
 
-The dHash changes with the decode size. On the `isic2024` tiles (most about 130 × 130 pixels) the 1/8 decode is about 17 × 17 pixels, and 589 of the 600 hashes differ from the old ones, by up to 21 bits; on the other sources by at most 8 bits. The TIFF scans take the normal decode (about 1.55 s each, peak 590 MiB in one process), and 78 objects are over 100 MB: that is why the executors keep 4 GiB. Inside Spark on this machine (4 cores, the local 21,453 images in 4 chunks), the job took 7.3 ms per image and core against 0.4 ms of decode: about 7 ms per image goes to reading, Arrow and the chunk commits.
+The dHash changes with the decode size. A first version decoded every JPEG at 1/8: on the `isic2024` tiles (most about 130 × 130 pixels) that is about 17 × 17 pixels, and 589 of the 600 hashes differed from the old ones, by up to 21 bits. With the 64-pixel minimum the tiles decode at 1/2 (about 66 × 66), and 319 of the 600 differ, by up to 7 bits; on the other sources at most 6 bits. The table is from that version; the two runs differ by up to 5 % on the old column. The TIFF scans take the normal decode (about 1.55 s each, peak 590 MiB in one process), and 78 objects are over 100 MB: that is why the executors keep 4 GiB. Inside Spark on this machine (4 cores, the local 21,453 images in 4 chunks), the job took 7.3 ms per image and core against 0.4 ms of decode: about 7 ms per image goes to reading, Arrow and the chunk commits.
 
-**Projection for GKE.** Session 5 measured 67.5 ms per image and core with the old method on the 200,000 lowest ids, whose mix costs 29.8 ms on one core here. If the Spark overhead per image is the local one and the rest scales with the core speed, the new job takes 15-18 ms per image and core on GKE: about 25-30 min for 581,002 images on 6 executor cores, plus about 5 min of chunk commits [verify] and the Spot node's start. If instead all of the 37.7 ms difference were a fixed cost per image, it would take 40.5 ms: about 65 min plus the commits. Step 14 is planned at 30-40 min, with 75 min as the limit for the 25 % rule.
+**Projection for GKE.** Session 5 measured 67.5 ms per image and core with the old method on the 200,000 lowest ids, whose mix costs 30.8 ms on one core here. If the Spark overhead per image is the local one and the rest scales with the core speed, the new job takes 15-18 ms per image and core on GKE: about 25-30 min for 581,002 images on 6 executor cores, plus about 5 min of chunk commits [verify] and the Spot node's start. If instead all of the 36.7 ms difference were a fixed cost per image, it would take 39.5 ms: about 65 min plus the commits. Step 14 is planned at 30-40 min, with 75 min as the limit for the 25 % rule.
 
 The full image statistics (the gold image features and `has_image_stats`) are not in this plan: with the old method on 6 cores they would take about 1.8 h. Gold runs on the statistics that exist, so `has_image_stats` stays false for the full-set images that have none.
 

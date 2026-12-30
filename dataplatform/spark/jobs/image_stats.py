@@ -28,7 +28,8 @@ import numpy as np
 from PIL import Image
 
 STATS_VERSION = 1
-HASH_VERSION = 2  # reduced_dhash; version 1 is the dHash of compute_stats
+HASH_VERSION = 3  # reduced_dhash; version 1 is the dHash of compute_stats, 2 had no minimum decode side
+MIN_DECODE_SIDE = 64  # the reduced JPEG decode keeps at least this many pixels on its shorter side
 MAX_SIDE = 1024
 # The archive holds scans of 301,989,888 pixels, above Pillow's default bomb limit (178,956,970); JPEG draft
 # mode decodes them at a fraction of their size. The images come from the ISIC Archive and are sha256-checked.
@@ -79,13 +80,14 @@ def decoded_rgb(image: Image.Image) -> Image.Image:
 
 
 def reduced_dhash(data: bytes) -> dict:
-    """Size and 64-bit dHash only (HASH_VERSION 2), from the smallest decode that still gives the 9x8 input: a JPEG
-    is decoded in greyscale at the largest DCT reduction (up to 1/8) that keeps at least 9x8 pixels; other formats
-    take the statistics' decode, so their hash equals the one of compute_stats (version 1)."""
+    """Size and 64-bit dHash only (HASH_VERSION 3), from a reduced decode: a JPEG is decoded in greyscale at the
+    largest DCT reduction (up to 1/8) that keeps at least MIN_DECODE_SIDE pixels on both sides (an image smaller than
+    twice that is decoded at full size); other formats take the statistics' decode, so their hash equals the one of
+    compute_stats (version 1)."""
     image = Image.open(io.BytesIO(data))
     width, height = image.size
     if image.format == "JPEG":
-        image.draft("L", (9, 8))
+        image.draft("L", (MIN_DECODE_SIDE, MIN_DECODE_SIDE))
         small = image
     else:
         small = decoded_rgb(image)

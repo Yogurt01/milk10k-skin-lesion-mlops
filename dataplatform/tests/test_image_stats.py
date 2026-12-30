@@ -86,3 +86,13 @@ def test_reduced_dhash_decodes_a_jpeg_at_an_eighth_and_keeps_other_formats_on_th
     out = io.BytesIO()
     Image.fromarray(smooth.astype(np.uint8), "RGB").save(out, "PNG")
     assert image_stats.reduced_dhash(out.getvalue())["dhash"] == image_stats.compute_stats(out.getvalue())["dhash"]
+
+
+@pytest.mark.parametrize(("size", "decoded"), [((131, 131), (66, 66)), ((200, 150), (100, 75)), ((100, 90), (100, 90))])
+def test_reduced_dhash_keeps_the_minimum_side_on_small_jpegs(size, decoded):
+    """Small tiles (isic2024 is about 130 px) are not reduced below MIN_DECODE_SIDE on their shorter side."""
+    rng = np.random.default_rng(3)
+    jpeg = encode(rng.integers(0, 256, (size[1], size[0], 3)), 90)
+    fast = image_stats.reduced_dhash(jpeg)
+    assert (fast["decoded_width"], fast["decoded_height"]) == decoded
+    assert min(decoded) >= min(image_stats.MIN_DECODE_SIDE, *size)

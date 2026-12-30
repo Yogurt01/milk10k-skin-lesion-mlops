@@ -268,7 +268,7 @@ def test_hash_partition_checks_sha256_and_hashes_from_the_reduced_decode(spark, 
     )
     got = {r.isic_id: r for r in todo.mapInPandas(source_image_hashes.hash_partition, schema).collect()}
     assert got["ISIC_0000001"].sha256 == rows[0][3] and got["ISIC_0000002"].chunk == 0
-    assert (got["ISIC_0000001"].decoded_width, got["ISIC_0000001"].decoded_height) == (80, 60)
+    assert (got["ISIC_0000001"].decoded_width, got["ISIC_0000001"].decoded_height) == (160, 120)
     data = (tmp_path / "ISIC_0000001.jpg").read_bytes()
     assert got["ISIC_0000001"].dhash == image_stats.reduced_dhash(data)["dhash"]
     bad = spark.createDataFrame([(*rows[0][:3], "0" * 64, 1)], todo.schema)

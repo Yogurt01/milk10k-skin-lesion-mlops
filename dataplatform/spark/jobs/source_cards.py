@@ -13,8 +13,10 @@ NOTES = Path(__file__).resolve().parents[2] / "reference" / "card_notes.csv"
 IMAGE_NOTES = Path("/opt/dataplatform/reference/card_notes.csv")
 CATALOGS = {
     "lake": "Catalog `lake` on the laptop: all 581,002 metadata rows; image statistics only for the images on this "
-    "machine (the sample objects and the MILK10k folder).",
-    "lakegcs": "Catalog `lakegcs`: the full set on GKE, with image statistics for every image.",
+    "machine (the sample objects and the MILK10k folder), and `has_image_stats` false for the others by design.",
+    "lakegcs": "Catalog `lakegcs`: the full set on GKE. Image statistics exist for the local sample only, so "
+    "`has_image_stats` is false on the full set by design; sha256 and dHash for the dedup cover every image "
+    "(`source_image_hashes`).",
 }
 
 

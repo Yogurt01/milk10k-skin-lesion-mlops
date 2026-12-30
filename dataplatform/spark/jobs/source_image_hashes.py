@@ -2,11 +2,13 @@
 <namespace>.source_image_hashes: the input of the dedup's sha256 and dHash levels.
 
 Faster than the full statistics (source_image_stats.py): the sha256 is taken from the raw bytes, and the dHash from
-the smallest decode that still gives its 9x8 input (JPEG draft mode in greyscale; other formats as the statistics).
+a reduced decode (JPEG draft mode in greyscale, at least MIN_DECODE_SIDE pixels on the shorter side; other formats
+as the statistics).
 
 Written per chunk: every image has a fixed chunk (a hash of its isic_id modulo --chunks), and each chunk is merged
 and committed on its own, so a stopped run keeps its finished chunks and a rerun computes only what is missing
-(images already in the table are skipped; a complete chunk is not read at all). Rows of images that left
+(images already in the table with the current HASH_VERSION are skipped; a complete chunk is not read at all; a new
+HASH_VERSION recomputes every image). Rows of images that left
 silver.source_images are deleted once no chunk is left. A rerun on unchanged input reads no image and writes nothing.
 
 Image origins as in source_image_stats.py: lake_object (s3:// MinIO or gs:// on GKE, sha256 checked against bronze)
@@ -145,7 +147,8 @@ def main() -> int:
         event = spark.table(args.images).select(F.max("event_timestamp")).first()[0]
         wanted, folder_images = wanted_images(spark, args.images, args.milk10k_root, args.chunks)
         wanted = wanted.localCheckpoint(eager=True)
-        todo = wanted.join(spark.table(table).select(*KEYS), KEYS, "left_anti").localCheckpoint(eager=True)
+        current = spark.table(table).filter(F.col("hash_version") == HASH_VERSION).select(*KEYS)
+        todo = wanted.join(current, KEYS, "left_anti").localCheckpoint(eager=True)
         per_chunk = {r.chunk: r["count"] for r in todo.groupBy("chunk").count().collect()}
         order = sorted(per_chunk)
         if args.max_chunks:
