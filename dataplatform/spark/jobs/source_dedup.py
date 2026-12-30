@@ -31,14 +31,19 @@ from pathlib import Path
 KEYS = ["level", "image_key_a", "image_key_b"]
 
 
-def hamming(a, b):
-    """Spark: bits that differ between two 16-hex-digit hashes (two 32-bit halves, so no 64-bit overflow)."""
+def halves(col):
+    """Spark: the two 32-bit halves of a 16-hex-digit hash as longs (no 64-bit overflow)."""
     from pyspark.sql import functions as F
 
-    def half(col, start):
-        return F.conv(F.substring(col, start, 8), 16, 10).cast("long")
+    return [F.conv(F.substring(col, start, 8), 16, 10).cast("long") for start in (1, 9)]
 
-    return F.bit_count(half(a, 1).bitwiseXOR(half(b, 1))) + F.bit_count(half(a, 9).bitwiseXOR(half(b, 9)))
+
+def hamming(a, b):
+    """Spark: bits that differ between two 16-hex-digit hashes."""
+    from pyspark.sql import functions as F
+
+    (a1, a2), (b1, b2) = halves(a), halves(b)
+    return F.bit_count(a1.bitwiseXOR(b1)) + F.bit_count(a2.bitwiseXOR(b2))
 
 
 def find(images, stats, bronze, bands: int = 4, max_distance: int = 3, max_bucket: int = 2000):
@@ -88,13 +93,24 @@ def find(images, stats, bronze, bands: int = 4, max_distance: int = 3, max_bucke
             "band", "value"
         ),
     )
-    sizes = banded.groupBy("modality", "band", "value").count()
+    sizes = banded.groupBy("modality", "band", "value").count().localCheckpoint(eager=True)
     skipped = sizes.filter(F.col("count") > max_bucket)
     skipped_info = {"buckets": skipped.count(), "images": skipped.agg(F.sum("count")).first()[0] or 0}
-    kept = banded.join(skipped.select("modality", "band", "value"), ["modality", "band", "value"], "left_anti")
+    kept_sizes = sizes.filter(F.col("count") <= max_bucket)
+    # Comparisons the join makes: n(n-1)/2 per kept bucket (a pair that shares k bands is compared k times).
+    blocking = kept_sizes.agg(
+        F.sum(F.col("count") * (F.col("count") - 1) / 2).cast("long").alias("comparisons"),
+        F.max("count").alias("largest"),
+    ).first()
+    h1, h2 = halves(F.col("dhash"))
+    kept = banded.join(skipped.select("modality", "band", "value"), ["modality", "band", "value"], "left_anti").select(
+        "isic_id", "modality", "band", "value", h1.alias("h1"), h2.alias("h2")
+    )
     x = kept.select(*[F.col(c).alias(c + "_a") for c in kept.columns])
     y = kept.select(*[F.col(c).alias(c + "_b") for c in kept.columns])
-    candidates = (
+    # The distance is filtered inside the join, so only close pairs are kept: the comparisons grow with the square
+    # of the images that share a band, the close pairs far less.
+    close = (
         x.join(
             y,
             (F.col("modality_a") == F.col("modality_b"))
@@ -102,13 +118,15 @@ def find(images, stats, bronze, bands: int = 4, max_distance: int = 3, max_bucke
             & (F.col("value_a") == F.col("value_b"))
             & (F.col("isic_id_a") < F.col("isic_id_b")),
         )
-        .select("isic_id_a", "isic_id_b", "dhash_a", "dhash_b")
+        .withColumn(
+            "distance",
+            F.bit_count(F.col("h1_a").bitwiseXOR(F.col("h1_b"))) + F.bit_count(F.col("h2_a").bitwiseXOR(F.col("h2_b"))),
+        )
+        .filter(F.col("distance") <= max_distance)
+        .select("isic_id_a", "isic_id_b", "distance")
         .distinct()
-        .withColumn("distance", hamming(F.col("dhash_a"), F.col("dhash_b")))
         .localCheckpoint(eager=True)
     )
-    n_candidates = candidates.count()
-    close = candidates.filter(F.col("distance") <= max_distance)
     ia = images.select(*[F.col(c).alias(c + "_a") for c in ("isic_id", "image_key", "primary_dataset")])
     ib = images.select(*[F.col(c).alias(c + "_b") for c in ("isic_id", "image_key", "primary_dataset")])
     level3 = (
@@ -126,7 +144,13 @@ def find(images, stats, bronze, bands: int = 4, max_distance: int = 3, max_bucke
         )
     )
     pairs = level1.unionByName(level2).unionByName(level3)
-    return pairs, s, {"candidate_pairs": n_candidates, "skipped_buckets": skipped_info}
+    info = {
+        "band_comparisons": blocking.comparisons or 0,
+        "largest_bucket": blocking.largest,
+        "close_pairs": close.count(),
+        "skipped_buckets": skipped_info,
+    }
+    return pairs, s, info
 
 
 def main() -> int:
@@ -160,6 +184,7 @@ def main() -> int:
 
         bronze = spark.table(args.bronze).select("dataset", "isic_id", "image_key")
         pairs, s, info = find(images, stats, bronze, args.bands, args.max_distance, args.max_bucket)
+        print(json.dumps({"dedup_blocking": info}), flush=True)
         pairs = pairs.withColumn("event_timestamp", F.lit(event))
         content = list(pairs.columns)
         pairs = pairs.withColumns({"ingested_at": F.lit(run_at), "ingest_run_id": F.lit(run_id)}).withColumn(

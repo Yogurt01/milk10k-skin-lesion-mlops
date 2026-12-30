@@ -4,7 +4,9 @@ with the dataset override, the gate's unmapped count, pairs, lesion overlap, the
 from __future__ import annotations
 
 import csv
+import io
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -164,6 +166,71 @@ def test_dedup_finds_each_level_and_banding_keeps_close_pairs(spark, bronze):
     assert ("dhash", "ISIC_0000004", "ISIC_0000005", 0) in got
     assert not any(r[0] == "dhash" and "ISIC_0000003" in r[1:3] for r in got)  # clinical: compared within its modality
     assert info["skipped_buckets"]["buckets"] == 0
+    assert info["close_pairs"] == sum(r[0] == "dhash" for r in got)
+    assert info["band_comparisons"] >= info["close_pairs"]
+
+
+def test_dedup_filters_the_distance_inside_the_join(spark, bronze):
+    import silver_sources
+    import source_dedup
+    from sources import registry, taxonomy
+
+    rows, _ = bronze
+    order = [s.dataset for s in registry.runnable(registry.load())]
+    images = silver_sources.apply_map(silver_sources.canonical(rows, order),
+                                      silver_sources.map_frame(spark, taxonomy.load()))  # fmt: skip
+    # ISIC_0000001 and ISIC_0000004 share the first band only and differ in 12 bits: compared, not kept
+    stats = spark.createDataFrame(
+        [("ISIC_0000001", "lake_object", "s1", "0123456789abcdef"),
+         ("ISIC_0000004", "lake_object", "s4", "0123fffffffffff0")],
+        "isic_id string, image_origin string, sha256 string, dhash string",
+    )  # fmt: skip
+    listed = spark.createDataFrame([], "dataset string, isic_id string, image_key string")
+    pairs, _, info = source_dedup.find(images, stats, listed, bands=4, max_distance=3, max_bucket=10)
+    assert [r for r in pairs.collect() if r.level == "dhash"] == []
+    assert (info["band_comparisons"], info["close_pairs"], info["largest_bucket"]) == (1, 0, 2)
+
+
+def test_dup_sample_draws_close_pairs_with_objects_and_writes_blind_files(spark, tmp_path):
+    import csv as csv_module
+
+    import source_dup_sample
+    from PIL import Image
+
+    uris = {}
+    for i, colour in enumerate(["red", "blue", "green"], start=1):
+        path = tmp_path / f"ISIC_000000{i}.jpg"
+        Image.new("RGB", (60, 40), colour).save(path)
+        uris[f"ISIC_000000{i}"] = f"file://{path}"
+    images = spark.createDataFrame(
+        [("ISIC_0000001", uris["ISIC_0000001"], "IL_1", "dermoscopic"),
+         ("ISIC_0000002", uris["ISIC_0000002"], "IL_1", "dermoscopic"),
+         ("ISIC_0000003", uris["ISIC_0000003"], "IL_2", "dermoscopic"),
+         ("ISIC_0000004", None, "IL_3", "dermoscopic")],
+        "isic_id string, object_uri string, lesion_id string, modality string",
+    )  # fmt: skip
+    duplicates = spark.createDataFrame(
+        [("dhash", "ISIC_0000001", "ISIC_0000002", "ham10000", "milk10k", 1),
+         ("dhash", "ISIC_0000001", "ISIC_0000003", "ham10000", "ham10000", 3),
+         ("dhash", "ISIC_0000002", "ISIC_0000003", "milk10k", "ham10000", 5),
+         ("dhash", "ISIC_0000003", "ISIC_0000004", "ham10000", "isic2024", 0),
+         ("sha256", "ISIC_0000001", "ISIC_0000003", "ham10000", "ham10000", 0)],
+        "level string, isic_id_a string, isic_id_b string, dataset_a string, dataset_b string, distance int",
+    )  # fmt: skip
+    rows = source_dup_sample.sample(duplicates, images, count=10, seed=30, max_distance=3)
+    assert {(r.isic_id_a, r.isic_id_b) for r in rows} == {("ISIC_0000001", "ISIC_0000002"),
+                                                           ("ISIC_0000001", "ISIC_0000003")}  # fmt: skip
+    assert rows == source_dup_sample.sample(duplicates, images, count=10, seed=30, max_distance=3)
+
+    image = source_dup_sample.side_by_side(Path(uris["ISIC_0000001"][7:]).read_bytes(),
+                                           Path(uris["ISIC_0000002"][7:]).read_bytes(), "pair 01", side=64)  # fmt: skip
+    assert Image.open(io.BytesIO(image)).size == (2 * 64 + 3 * source_dup_sample.GAP,
+                                                  64 + source_dup_sample.HEADER + source_dup_sample.GAP)  # fmt: skip
+    out = tmp_path / "out"
+    source_dup_sample.put(str(out), "pairs.csv", source_dup_sample.csv_text(
+        source_dup_sample.PAIR_COLUMNS, [{"pair": 1, "label": ""}]).encode(), "text/csv")  # fmt: skip
+    header = next(csv_module.reader((out / "pairs.csv").open()))
+    assert header == source_dup_sample.PAIR_COLUMNS and "same_lesion" not in header
 
 
 def test_hamming_column_matches_the_host_rule(spark):

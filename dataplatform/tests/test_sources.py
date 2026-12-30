@@ -214,3 +214,29 @@ def test_gold_ddl_has_the_lake_convention_and_its_keys_first():
         assert names[-3:] == ["event_timestamp", "record_hash", "ingested_at"]
         assert "NOT NULL" in source_gold_ddl.ddl("lake.gold", name)
     assert len(set(itertools.chain(*map(source_gold_ddl.column_names, source_gold_ddl.COLUMNS)))) > 30
+
+
+def test_the_lists_copy_check_finds_a_changed_and_a_missing_file(tmp_path):
+    import hashlib
+    import json
+
+    import check_collection_lists
+
+    local, copy = tmp_path / "local", tmp_path / "copy"
+    local.mkdir()
+    copy.mkdir()
+    files = {}
+    for name, text in (("collection_1.csv", "isic_id\nISIC_0000001\n"), ("collection_2.csv", "isic_id\n")):
+        (local / name).write_text(text)
+        (copy / name).write_text(text)
+        files[name] = {"bytes": len(text), "sha256": hashlib.sha256(text.encode()).hexdigest()}
+    meta = json.dumps({"files": files, "source": "test"})
+    (local / "collections.meta.json").write_text(meta)
+    (copy / "collections.meta.json").write_text(meta)
+    assert check_collection_lists.check(copy, local)[0] == 0
+    (copy / "collection_2.csv").write_text("isic_id\nISIC_0000009\n")
+    code, lines = check_collection_lists.check(copy, local)
+    assert code == 1 and "collection_2.csv: DIFFERENT" in lines
+    (copy / "collection_1.csv").unlink()
+    assert check_collection_lists.check(copy, local)[0] == 2
+    assert not any(str(tmp_path) in line for line in lines)
