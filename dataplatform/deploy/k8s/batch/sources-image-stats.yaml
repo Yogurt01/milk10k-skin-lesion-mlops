@@ -3,7 +3,8 @@
 # so each apply computes at most 200,000 images not yet in the table and writes them at its end; apply it
 # again until the driver log says 0 new images (three applies for 581,002) (docs/gke-runbook.md step 15c).
 # The package spark/jobs/sources is imported on the driver only (from the main file's folder); the
-# executors get the single modules above. GKE_PROJECT is replaced when applied.
+# executors get the single modules above, and image_stats.py from the job's own addPyFile (listing it here too
+# fails: Spark refuses one file name registered from two paths). GKE_PROJECT is replaced when applied.
 apiVersion: sparkoperator.k8s.io/v1beta2
 kind: SparkApplication
 metadata:
@@ -28,7 +29,6 @@ spec:
   deps:
     pyFiles:
     - local:///opt/dataplatform/jobs/catalog_session.py
-    - local:///opt/dataplatform/jobs/image_stats.py
     - local:///opt/dataplatform/jobs/lake_merge.py
     - local:///opt/dataplatform/jobs/lake_session.py
     - local:///opt/dataplatform/jobs/watchdog.py
