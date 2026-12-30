@@ -25,6 +25,7 @@ spec:
     - local:///opt/dataplatform/jobs/catalog_session.py
     - local:///opt/dataplatform/jobs/lake_merge.py
     - local:///opt/dataplatform/jobs/lake_session.py
+    - local:///opt/dataplatform/jobs/source_cards.py
     - local:///opt/dataplatform/jobs/source_gold_ddl.py
     - local:///opt/dataplatform/jobs/watchdog.py
   sparkVersion: 4.1.4

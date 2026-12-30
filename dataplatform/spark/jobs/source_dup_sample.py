@@ -168,6 +168,7 @@ def main() -> int:
         "candidates_within_distance": total,
         "drawn": len(rows),
         "seed": args.seed,
+        "max_distance": args.max_distance,
         "by_sources": {},
         "files": len(rows) + 2,
     }

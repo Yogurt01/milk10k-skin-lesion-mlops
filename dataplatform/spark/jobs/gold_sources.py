@@ -9,7 +9,8 @@ Tables in <namespace> (default lake.gold), versioned and insert-only like gold.p
                            lesion's pair and their difference (clinical minus dermoscopic)
 
 Data cards: <reports>/data-cards/<dataset>.json and .md from the tables and the bronze, silver and dedup reports
-in <reports>/sources/. Counts only: no rows, no images. Differences to the published counts are listed.
+in <reports>/sources/ (Markdown: source_cards.py). Counts only: no rows, no images. Differences to the published
+counts are listed. Without a reports folder (GKE) each card is printed as one log line starting DATA_CARD.
 
 Usage (job image): spark-submit gold_sources.py [--silver lake.silver] [--namespace lake.gold]
 """
@@ -27,9 +28,11 @@ from catalog_session import catalog_session
 from lake_merge import append_versions, conform, lineage, record_hash
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
+from source_cards import markdown
 from source_gold_ddl import KEYS, PAIR_STATS, STATS, column_names, ddl
 from sources import registry
 
+CARD_PREFIX = "DATA_CARD "
 FITZPATRICK = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6}
 
 
@@ -132,6 +135,7 @@ def card(spark, silver: str, gold: str, source, reports: dict) -> dict:
     bronze = reports.get("bronze", {}).get("checks", {}).get("sources", {}).get(source.dataset, {})
     return {
         "dataset": source.dataset,
+        "catalog": silver.split(".")[0],
         "terms": source.terms,
         "licence_expected": list(source.licence_expected),
         "published": {"images": source.published_images, "source": source.published_source},
@@ -161,50 +165,6 @@ def card(spark, silver: str, gold: str, source, reports: dict) -> dict:
         "images_with_statistics": stats.count(),
         "map_version": reports.get("silver", {}).get("map_version"),
     }
-
-
-def markdown(c: dict) -> str:
-    def num(value) -> str:
-        return f"{value:,}" if isinstance(value, int) and not isinstance(value, bool) else str(value)
-
-    def table(title: str, values: dict, unit: str = "Images") -> str:
-        if not values:
-            return f"**{title}:** none\n"
-        rows = "\n".join(f"| {k} | {num(v)} |" for k, v in values.items())
-        return f"**{title}**\n\n| Value | {unit} |\n|---|---:|\n{rows}\n"
-
-    b = c["bronze"]
-    lines = [
-        f"# Data card: {c['dataset']}",
-        "",
-        "Counts from the lake (bronze, silver and gold of the multi-source jobs); no rows or images. "
-        f"Terms: [{c['terms'].split('#')[1]}](../sources.md#{c['terms'].split('#')[1]}). "
-        f"Taxonomy map version {c['map_version']}.",
-        "",
-        "| Count | Value |",
-        "|---|---:|",
-        f"| images listed by the source | {c['listed_images']:,} |",
-        f"| images whose primary source this is | {c['primary_images']:,} |",
-        f"| lesions, patients (primary images) | {c['lesions']:,}, {c['patients']:,} |",
-        f"| published count | {num(c['published']['images'] or 'none')} |",
-        f"| bronze rows minus published | {num(b.get('rows_minus_published', 'n/a'))} |",
-        f"| list rows not in the snapshot | {num(b.get('list_rows_not_in_snapshot', 'n/a'))} |",
-        f"| list attribution differs from the snapshot | {num(b.get('attribution_differs_from_list', 'n/a'))} |",
-        f"| list licence differs from the snapshot | {num(b.get('licence_differs_from_list', 'n/a'))} |",
-        f"| images with statistics | {c['images_with_statistics']:,} |",
-        "",
-        table("Licence", c["licence"]),
-        table("Modality", c["modality"]),
-        table("Label level (3 class, 1 benign/malignant only, 0 none)", c["label_level"]),
-        table("Shared class (label level 3)", c["shared_class"]),
-        table("Fitzpatrick skin type", c["fitzpatrick_skin_type"]),
-        table("Missing values", c["missing"]),
-        table("Also listed by", c["also_listed_by"]),
-        table("Duplicate pairs (level, sources)", c["duplicates"], "Pairs"),
-        table("Lesions shared with other sources", c["shared_lesions"], "Lesions"),
-        table("Clinical-dermoscopic pairs", c["pairs"], "Pairs"),
-    ]
-    return "\n".join(lines).rstrip() + "\n"
 
 
 def main() -> int:
@@ -250,6 +210,8 @@ def main() -> int:
             if args.reports.is_dir():
                 (out / f"{source.dataset}.json").write_text(json.dumps(c, indent=2, default=str) + "\n")
                 (out / f"{source.dataset}.md").write_text(markdown(c))
+            else:  # GKE: no reports folder; tools/render_data_cards.py writes the cards from these log lines
+                print(CARD_PREFIX + json.dumps(c, default=str), flush=True)
         print(
             json.dumps(
                 {"job": "gold-sources", "run_id": run_id, "tables": results, "cards": cards}, indent=2, default=str
