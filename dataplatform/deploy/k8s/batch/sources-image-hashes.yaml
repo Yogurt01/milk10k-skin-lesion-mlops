@@ -3,7 +3,8 @@
 # about 9,100 images), so a stopped run keeps its finished chunks and a new apply skips them. Six executors
 # spread over the two pools (3 on the Spot node, 3 on core) by a topology spread on the node label `pool`;
 # their limits equal their requests, inside the core budget of tests/test_k8s_secrets.py (docs/gke-runbook.md
-# step 15c).
+# step 15c). 32 reads in flight per executor: each object read opens its own HTTPS connection, so 8 left the
+# executors waiting on the network at about 0.5 core.
 # The package spark/jobs/sources is imported on the driver only (from the main file's folder); the
 # executors get the single modules above, and the job's worker modules from its own addPyFile (listing them
 # here too fails: Spark refuses one file name registered from two paths). GKE_PROJECT is replaced when applied.
@@ -106,4 +107,4 @@ spec:
         name: lake-job-credentials
     env:
     - name: DP_READ_THREADS
-      value: '8'
+      value: '32'
