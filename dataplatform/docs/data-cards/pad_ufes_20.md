@@ -1,0 +1,74 @@
+# Data card: pad_ufes_20
+
+Counts from the lake (bronze, silver and gold of the multi-source jobs); no rows or images. Terms: [isic-archive](../sources.md#isic-archive). Taxonomy map version 2.
+
+| Count | Value |
+|---|---:|
+| images listed by the source | 2,298 |
+| images whose primary source this is | 2,298 |
+| lesions, patients (primary images) | 1,891, 1,373 |
+| published count | 2,298 |
+| bronze rows minus published | 0 |
+| list rows not in the snapshot | 0 |
+| list attribution differs from the snapshot | 0 |
+| list licence differs from the snapshot | 0 |
+| images with statistics | 0 |
+
+**Licence**
+
+| Value | Images |
+|---|---:|
+| CC-BY | 2,298 |
+
+**Modality**
+
+| Value | Images |
+|---|---:|
+| clinical | 2,298 |
+
+**Label level (3 class, 1 benign/malignant only, 0 none)**
+
+| Value | Images |
+|---|---:|
+| 3 | 2,298 |
+
+**Shared class (label level 3)**
+
+| Value | Images |
+|---|---:|
+| BCC | 845 |
+| AKIEC | 730 |
+| NV | 244 |
+| BKL | 235 |
+| SCCKA | 192 |
+| MEL | 52 |
+
+**Fitzpatrick skin type**
+
+| Value | Images |
+|---|---:|
+| II | 876 |
+| III | 392 |
+| I | 153 |
+| IV | 62 |
+| V | 10 |
+| VI | 1 |
+
+**Missing values**
+
+| Value | Images |
+|---|---:|
+| lesion_id | 0 |
+| patient_id | 0 |
+| age_approx | 0 |
+| sex | 804 |
+| anatom_site_1 | 0 |
+| diagnosis_1 | 0 |
+
+**Also listed by:** none
+
+**Duplicate pairs (level, sources):** none
+
+**Lesions shared with other sources:** none
+
+**Clinical-dermoscopic pairs:** none

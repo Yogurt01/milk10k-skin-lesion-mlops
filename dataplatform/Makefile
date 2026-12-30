@@ -43,7 +43,7 @@ export GIT_SHA
 # way, with the sha of the last commit that changed the Spark settings, the Spark session helper it copies, the Feast
 # requirements or the feature repository.
 FEAST_IMAGE := milk10k-data/feast:0.69.0-py3.12
-FEAST_CODE_DIRS := spark/conf spark/jobs/lake_session.py feast feature_repo
+FEAST_CODE_DIRS := spark/conf spark/jobs/lake_session.py spark/jobs/source_gold_ddl.py feast feature_repo
 FEAST_GIT_SHA := $(or $(shell git log -1 --format=%h --abbrev=7 -- $(FEAST_CODE_DIRS) 2>/dev/null),unknown)$(shell git status --porcelain -- $(FEAST_CODE_DIRS) 2>/dev/null | grep -q . && echo -dirty)
 export FEAST_GIT_SHA
 # Group of the Docker socket, for the Docker API proxy of the orchestration profile (like phase 1's ci-up).
@@ -617,6 +617,7 @@ feast-registry-setup: ## Create the registry role and database on the running ca
 
 feast-apply: ## Create the push table if missing, then feast apply (features or orchestration profile up)
 	$(FEAST_SUBMIT) $(FEAST_JOBS)/push_table.py create
+	$(FEAST_SUBMIT) $(FEAST_JOBS)/source_tables.py
 	$(FEAST_CLI) apply
 	@$(MAKE) feast-objects
 
@@ -816,3 +817,67 @@ gke-helm-check: ## Render the Airflow and Flink operator charts with their value
 	@helm template flink-kubernetes-operator flink-kubernetes-operator --repo $(FLINK_OPERATOR_REPO) \
 		--version $(FLINK_OPERATOR_VERSION) -n flink-operator -f deploy/helm/flink-operator.yaml > /dev/null \
 		&& echo "flink-kubernetes-operator chart $(FLINK_OPERATOR_VERSION): renders"
+
+# ---------------------------------------------------------------- multi-source (docs/multi-source.md)
+# Sources, adapters and the shared taxonomy: reference/sources.csv, reference/taxonomy_map.csv, spark/jobs/sources/.
+# The jobs run in service spark-sources: the spark service plus the main project's MILK10k folder, read-only. Inputs
+# under DP_DATA_DIR: the snapshot metadata (isic_archive_snapshot/ISIC_metadata.parquet) and the collection lists.
+.PHONY: check-milk10k check-sources-input fetch-collections bronze-sources silver-sources gx-sources source-image-stats \
+	source-dedup gold-sources feast-materialize-sources data-cards-docs demo-multi-source stop-multi-source
+# 2 GiB of driver heap (local mode: driver and executor in one JVM) inside the service's 3 GiB limit.
+SOURCES_RUN = $(COMPOSE) run --rm --no-deps spark-sources /opt/spark/bin/spark-submit --driver-memory 2g
+SNAPSHOT_METADATA := /source/isic_archive_snapshot/ISIC_metadata.parquet
+
+check-milk10k: ## Fail unless MILK10K_DATA_DIR in .env names the main project's MILK10k folder (value never printed)
+	@python3 tools/check_milk10k.py .env
+
+check-sources-input: check-data ## Fail unless the snapshot metadata and every collection list are in DP_DATA_DIR
+	@python3 ingest/fetch_collections.py --check
+
+fetch-collections: check-data ## Download the image lists (metadata only) of the registry's ISIC collections into DP_DATA_DIR
+	python3 ingest/fetch_collections.py
+
+bronze-sources: check-sources-input reports-dir ## Adapters: bronze.source_images from the snapshot metadata and the lists
+	$(SOURCES_RUN) /opt/dataplatform/jobs/bronze_sources.py --metadata $(SNAPSHOT_METADATA) --lists /source/isic_collections
+
+silver-sources: check-milk10k reports-dir ## Silver: one row per image, taxonomy v2 (gate on unmapped labels), pairs, overlap
+	$(SOURCES_RUN) /opt/dataplatform/jobs/silver_sources.py --milk10k-labels /milk10k/train_metadata.csv
+
+gx-sources: reports-dir ## GX checkpoints of the taxonomy map and the multi-source silver tables (exit 0 / 1 / 2)
+	$(SOURCES_RUN) /opt/dataplatform/quality/run_source_checks.py
+
+source-image-stats: check-milk10k reports-dir ## Image statistics and dHash: sample objects in MinIO, MILK10k folder in place
+	$(SOURCES_RUN) --master 'local[4]' /opt/dataplatform/jobs/source_image_stats.py --milk10k-root /milk10k
+
+source-dedup: reports-dir ## Dedup by isic_id, sha256 and dHash (banded), with the known-pair and shared-lesion checks
+	$(SOURCES_RUN) /opt/dataplatform/jobs/source_dedup.py
+
+gold-sources: reports-dir ## Gold source features, labels, pair features, and one data card per source (reports folder)
+	$(SOURCES_RUN) /opt/dataplatform/jobs/gold_sources.py
+
+feast-materialize-sources: ## Materialise the multi-source online view (lesion_pair_features) into Valkey
+	$(FEAST_RUN) $(FEAST_JOBS)/materialize.py --views sources
+
+data-cards-docs: ## Copy the data cards (Markdown, counts only) from the reports folder to docs/data-cards/
+	@python3 tools/copy_data_cards.py .env docs/data-cards
+
+demo-multi-source: ## Multi-source demo: adapters, taxonomy gate, GX, image statistics, dedup, gold, Feast, data cards
+	@$(MAKE) check-milk10k
+	@$(MAKE) check-sources-input
+	@docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || $(MAKE) spark-image
+	@docker image inspect $(FEAST_IMAGE)-$(FEAST_GIT_SHA) >/dev/null 2>&1 || $(MAKE) feast-image
+	@$(MAKE) reports-dir
+	@$(MAKE) up PROFILE=features
+	@$(MAKE) feast-registry-setup
+	@$(MAKE) bronze-sources
+	@$(MAKE) silver-sources
+	@$(MAKE) gx-sources
+	@$(MAKE) source-image-stats
+	@$(MAKE) source-dedup
+	@$(MAKE) gold-sources
+	@$(MAKE) feast-apply
+	@$(MAKE) feast-materialize-sources
+	@$(MAKE) data-cards-docs
+
+stop-multi-source: ## Stop the multi-source demo
+	@$(MAKE) down PROFILE=features

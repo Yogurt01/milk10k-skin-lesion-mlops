@@ -1,0 +1,80 @@
+# Adapters of the multi-source stage on the full set (spark/jobs/bronze_sources.py): the snapshot metadata and
+# the collection lists from the landing bucket, the image objects of full-bronze; writes
+# lakegcs.bronze.source_images (docs/gke-runbook.md step 15c).
+# The package spark/jobs/sources is imported on the driver only (from the main file's folder); the
+# executors get the single modules above. GKE_PROJECT is replaced when applied.
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: sources-bronze
+  namespace: batch
+spec:
+  type: Python
+  pythonVersion: '3'
+  mode: cluster
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d
+  imagePullPolicy: IfNotPresent
+  mainApplicationFile: local:///opt/dataplatform/jobs/bronze_sources.py
+  arguments:
+  - --metadata
+  - gs://GKE_PROJECT-dp-landing/isic-archive.s3.amazonaws.com/snapshots/ISIC_metadata.parquet
+  - --lists
+  - gs://GKE_PROJECT-dp-landing/isic_collections
+  - --objects
+  - lakegcs.bronze.isic_image_objects
+  - --namespace
+  - lakegcs.bronze
+  deps:
+    pyFiles:
+    - local:///opt/dataplatform/jobs/bronze_full.py
+    - local:///opt/dataplatform/jobs/catalog_session.py
+    - local:///opt/dataplatform/jobs/lake_merge.py
+    - local:///opt/dataplatform/jobs/lake_session.py
+    - local:///opt/dataplatform/jobs/watchdog.py
+  sparkVersion: 4.1.4
+  sparkConf:
+    spark.ui.enabled: 'false'
+    spark.sql.session.timeZone: UTC
+    spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+    spark.sql.defaultCatalog: lakegcs
+    spark.sql.catalog.lakegcs: org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.lakegcs.type: jdbc
+    spark.sql.catalog.lakegcs.uri: jdbc:postgresql://catalog-db:5432/iceberg_catalog
+    spark.sql.catalog.lakegcs.jdbc.schema-version: V1
+    spark.sql.catalog.lakegcs.warehouse: gs://GKE_PROJECT-dp-lake/warehouse
+    spark.sql.catalog.lakegcs.io-impl: org.apache.iceberg.gcp.gcs.GCSFileIO
+    spark.hadoop.fs.gs.impl: com.google.cloud.hadoop.fs.gcs.GoogleHadoopFileSystem
+    spark.hadoop.fs.AbstractFileSystem.gs.impl: com.google.cloud.hadoop.fs.gcs.GoogleHadoopFS
+    spark.hadoop.fs.gs.auth.type: APPLICATION_DEFAULT
+    spark.sql.shuffle.partitions: '48'
+  restartPolicy:
+    type: Never
+  timeToLiveSeconds: 7200
+  driver:
+    cores: 1
+    memory: 3g
+    serviceAccount: lake-jobs
+    nodeSelector:
+      pool: core
+    env:
+    - name: DP_WATCHDOG_SECONDS
+      value: '180'
+    envFrom:
+    - secretRef:
+        name: lake-job-credentials
+  executor:
+    instances: 3
+    cores: 1
+    memory: 2560m
+    memoryOverhead: 1536m
+    serviceAccount: lake-jobs
+    nodeSelector:
+      pool: batch
+    tolerations:
+    - key: batch
+      operator: Equal
+      value: spot
+      effect: NoSchedule
+    envFrom:
+    - secretRef:
+        name: lake-job-credentials

@@ -12,6 +12,7 @@ One per local stage, in the order the stages build on each other. Each starts wi
 | [orchestration.md](orchestration.md) | Airflow: the batch path as one DAG with a GX gate |
 | [feature-store.md](feature-store.md) | Feast and Valkey, and the freshen demo (stream windows to both stores) |
 | [extensions.md](extensions.md) | drift view, training-set lineage, image scan |
+| [multi-source.md](multi-source.md) | ISIC collections as sources: adapters, taxonomy gate, dedup, pairs, source features, [data cards](data-cards/) |
 
 ## Design notes
 
@@ -25,6 +26,8 @@ One per local stage, in the order the stages build on each other. Each starts wi
 | [extensions-design.md](extensions-design.md) | the three extensions and their limits on the main project |
 | [data-plan.md](data-plan.md) | how the full set above 100 GB reaches the lake |
 | [gke-design.md](gke-design.md) | the GKE cluster, Terraform roots, operators and costs |
+| [sources.md](sources.md) | the data sources, their terms and the decision for each |
+| [multi-source-design.md](multi-source-design.md) | adapters per source, shared taxonomy, dedup, pairs, source features |
 
 ## Cloud sessions
 

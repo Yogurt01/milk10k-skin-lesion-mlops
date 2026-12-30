@@ -142,16 +142,40 @@ def ensure_package(zip_path: Path, meta_path: Path, skip_download: bool) -> str:
     return sha256_file(zip_path)
 
 
+ISIC_CLI_SOURCE = f"isic-cli metadata download --collections {ISIC_COLLECTION_ID}"
+API_SOURCE = f"ISIC API images/search, collection {ISIC_COLLECTION_ID} (isic_api.py; isic-cli could not run)"
+
+
+def api_marker(metadata_csv: Path) -> Path:
+    return metadata_csv.with_name(metadata_csv.name + ".source")
+
+
+def metadata_source(metadata_csv: Path) -> str:
+    """How the metadata CSV on disk was made: isic-cli (the pin), or the public API when isic-cli could not run."""
+    return API_SOURCE if api_marker(metadata_csv).is_file() else ISIC_CLI_SOURCE
+
+
 def load_licence_metadata(metadata_csv: Path) -> dict[str, dict[str, str]]:
-    """Per-image rows of isic-cli's metadata CSV, keyed by isic_id."""
+    """Per-image rows of isic-cli's metadata CSV, keyed by isic_id. When the file is missing, isic-cli downloads it;
+    if isic-cli is not installed or refuses to run (12.8.0 now asks for an upgrade, and 13.0.0 cannot be installed
+    from PyPI), the same rows come from the public API in the same layout (isic_api.py), and a marker file records
+    that for manifest.meta.json."""
     if not metadata_csv.is_file():
         isic = shutil.which("isic")
-        if not isic:
-            sys.exit("isic-cli not found: uv tool install isic-cli==12.8.0 --with retryable-requests==0.1.2")
-        subprocess.run(
-            [isic, "metadata", "download", "--collections", str(ISIC_COLLECTION_ID), "--outfile", str(metadata_csv)],
-            check=True,
-        )
+        done = False
+        if isic:
+            done = subprocess.run(
+                [isic, "metadata", "download", "--collections", str(ISIC_COLLECTION_ID), "--outfile",
+                 str(metadata_csv)],
+                check=False,
+            ).returncode == 0 and metadata_csv.is_file()  # fmt: skip
+        if not done:
+            print("isic-cli could not download the metadata: reading the same list from the ISIC API")
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            import isic_api
+
+            isic_api.fetch_collections([ISIC_COLLECTION_ID], {ISIC_COLLECTION_ID: metadata_csv}, workers=1)
+            api_marker(metadata_csv).write_text(API_SOURCE + "\n")
     with metadata_csv.open(newline="", encoding="utf-8") as handle:
         return {row["isic_id"]: row for row in csv.DictReader(handle)}
 
@@ -246,7 +270,7 @@ def main() -> None:
                 "package_page": PACKAGE_PAGE,
                 "package_bytes": zip_path.stat().st_size,
                 "package_sha256": package_sha,
-                "metadata_source": f"isic-cli metadata download --collections {ISIC_COLLECTION_ID}",
+                "metadata_source": metadata_source(metadata_csv),
                 "metadata_sha256": sha256_file(metadata_csv),
                 "dataset_licence": DATASET_LICENCE,
                 "images": len(rows),

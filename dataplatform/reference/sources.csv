@@ -1,0 +1,12 @@
+dataset,kind,collection_ids,status,licence_expected,published_images,published_source,terms,adapter_version
+ham10000,isic_collection,212,use,CC-BY-NC,10015,https://challenge.isic-archive.com/data/ (2018 Task 3 training: the HAM10000 images),docs/sources.md#isic-archive,1
+milk10k,isic_collection,425;424,use,CC-BY-NC,11438,https://challenge.isic-archive.com/data/ (10480 training + 958 test images),docs/sources.md#isic-archive,1
+bcn20000,isic_collection,249,use,CC-BY-NC,19424,https://arxiv.org/abs/1908.02288,docs/sources.md#isic-archive,1
+pad_ufes_20,isic_collection,406,use,CC-BY,2298,https://data.mendeley.com/datasets/zr7vgbcyr2/1,docs/sources.md#isic-archive,1
+isic2024,isic_collection,390,use,CC-BY-NC;CC-BY;CC-0,401059,https://challenge.isic-archive.com/data/ (2024 SLICE-3D training),docs/sources.md#isic-archive,1
+isic_other,isic_rest,,use,CC-BY-NC;CC-BY;CC-0,,,docs/sources.md#isic-archive,1
+derm7pt,external,,excluded,CC-BY-NC-ND,2045,https://derm.cs.sfu.ca/Download.html,docs/sources.md#derm7pt,
+ph2,external,,backlog,,200,,docs/sources.md#ph2,
+fitzpatrick17k,external,,backlog,CC-BY-NC-SA,16577,https://github.com/mattgroh/fitzpatrick17k,docs/sources.md#fitzpatrick17k,
+scin,external,,backlog,,,https://github.com/google-research-datasets/scin,docs/sources.md#scin,
+ddi,external,,excluded,,656,https://ddi-dataset.github.io/,docs/sources.md#ddi,

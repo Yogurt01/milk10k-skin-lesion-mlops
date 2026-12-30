@@ -1,0 +1,257 @@
+"""Image statistics (STATS_VERSION of image_stats.py, with its 64-bit dHash) of the multi-source images that can be
+read, into <namespace>.source_image_stats.
+
+Where an image comes from (`image_origin`):
+    lake_object     its object in the lake: s3:// (MinIO, the local sample) or gs:// (the full set on GKE, read
+                    with the pod's Workload Identity token); checked against the bronze sha256 before decoding
+    milk10k_folder  the main project's prepared MILK10k folder, mounted read-only at --milk10k-root (local only;
+                    never copied anywhere: only the statistics and the sha256 are written)
+
+Incremental: only (isic_id, image_origin) not yet in the table are computed; rows of images that left
+silver.source_images are deleted. A re-run on unchanged input reads no image and writes nothing.
+
+Usage (job image): spark-submit --master 'local[4]' source_image_stats.py [--milk10k-root /milk10k]
+    [--images lake.silver.source_images] [--namespace lake.silver] [--limit N]
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+
+from image_stats import STATS_COLUMNS, STATS_VERSION, compute_stats
+
+KEYS = ["isic_id", "image_origin"]
+FOLDERS = ("train/derm", "train/clinical", "test/derm", "test/clinical")
+ISIC_FILE = re.compile(r"^(ISIC_[0-9]{7})\.(jpg|jpeg|png)$", re.IGNORECASE)
+METADATA_TOKEN = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token"
+
+
+def milk10k_index(root: Path) -> dict[str, str]:
+    """isic_id -> path of each image in the MILK10k folder (train and test, dermoscopic and clinical)."""
+    if not root.is_dir():
+        raise SystemExit("MILK10K_DATA_DIR is not mounted: set it in dataplatform/.env (make check-milk10k)")
+    index = {}
+    for folder in FOLDERS:
+        base = root / folder
+        if not base.is_dir():
+            continue
+        for name in os.listdir(base):
+            match = ISIC_FILE.match(name)
+            if match:
+                index[match.group(1)] = str(base / name)
+    return index
+
+
+def gcs_token() -> str:
+    request = urllib.request.Request(METADATA_TOKEN, headers={"Metadata-Flavor": "Google"})
+    with urllib.request.urlopen(request, timeout=30) as response:
+        return json.load(response)["access_token"]
+
+
+class Reader:
+    """Reads one image's bytes by URI; one S3 client and one GCS token per Python worker, shared by its threads
+    (boto3 clients are thread-safe; the lock only guards their lazy creation and the token refresh)."""
+
+    def __init__(self) -> None:
+        import threading
+
+        self._s3 = None
+        self._token, self._token_at = None, 0.0
+        self._lock = threading.Lock()
+
+    def read(self, uri: str) -> bytes:
+        scheme, _, rest = uri.partition("://")
+        bucket, _, key = rest.partition("/")
+        if scheme == "s3":
+            with self._lock:
+                if self._s3 is None:
+                    import boto3
+                    from botocore.config import Config
+
+                    self._s3 = boto3.client(
+                        "s3",
+                        endpoint_url=os.environ["S3_ENDPOINT"],
+                        region_name=os.environ.get("AWS_REGION", "us-east-1"),
+                        config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 5, "mode": "standard"}),
+                    )
+            return self._s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+        if scheme == "gs":
+            with self._lock:
+                if self._token is None or time.time() - self._token_at > 1800:
+                    self._token, self._token_at = gcs_token(), time.time()
+            url = (
+                f"https://storage.googleapis.com/storage/v1/b/{urllib.parse.quote(bucket)}/o/"
+                f"{urllib.parse.quote(key, safe='')}?alt=media"
+            )
+            request = urllib.request.Request(url, headers={"Authorization": f"Bearer {self._token}"})
+            for attempt in range(5):
+                try:
+                    with urllib.request.urlopen(request, timeout=120) as response:
+                        return response.read()
+                except OSError:
+                    if attempt == 4:
+                        raise
+                    time.sleep(2**attempt)
+        if scheme == "file":
+            return Path("/" + rest.lstrip("/")).read_bytes()
+        raise ValueError(f"unsupported image URI scheme {scheme!r}")
+
+
+def read_threads() -> int:
+    """Reads in flight per Python worker (DP_READ_THREADS, default 8): an object read waits on the network, so a few
+    threads keep one core busy decoding; on the local folder and MinIO the reads are fast and the pool costs little."""
+    return max(1, int(os.environ.get("DP_READ_THREADS", "8")))
+
+
+def stats_partition(batches):
+    """mapInPandas body: read (in a small thread pool), verify the sha256 when bronze has one, compute the stats."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import pandas as pd
+
+    reader = Reader()
+    names = ["isic_id", "image_origin", "sha256", "file_bytes", *[name for name, _ in STATS_COLUMNS]]
+
+    def fetch(record):
+        data = reader.read(record.uri)
+        digest = hashlib.sha256(data).hexdigest()
+        if record.expected_sha256 and digest != record.expected_sha256:
+            raise ValueError(f"{record.isic_id}: sha256 differs from bronze")
+        return record, data, digest
+
+    with ThreadPoolExecutor(max_workers=read_threads()) as pool:
+        for batch in batches:
+            rows = []
+            for record, data, digest in pool.map(fetch, batch.itertuples(index=False)):
+                rows.append(
+                    {
+                        "isic_id": record.isic_id,
+                        "image_origin": record.image_origin,
+                        "sha256": digest,
+                        "file_bytes": len(data),
+                        **compute_stats(data),
+                    }
+                )
+            yield pd.DataFrame(rows, columns=names)
+
+
+def ddl(table: str) -> str:
+    stats = ",\n    ".join(f"{name} {kind.upper()}" for name, kind in STATS_COLUMNS)
+    return f"""CREATE TABLE IF NOT EXISTS {table} (
+    isic_id STRING NOT NULL, image_origin STRING NOT NULL COMMENT 'lake_object or milk10k_folder',
+    sha256 STRING NOT NULL, file_bytes BIGINT NOT NULL,
+    {stats},
+    stats_version INT NOT NULL,
+    event_timestamp TIMESTAMP NOT NULL, ingested_at TIMESTAMP NOT NULL, ingest_run_id STRING NOT NULL,
+    record_hash STRING NOT NULL
+) USING iceberg COMMENT 'Silver: image statistics and dHash of the multi-source images that can be read'
+TBLPROPERTIES ('format-version' = '2', 'write.parquet.compression-codec' = 'zstd')"""
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--images", default="lake.silver.source_images")
+    parser.add_argument("--namespace", default="lake.silver")
+    parser.add_argument("--milk10k-root", type=Path, default=None)
+    parser.add_argument("--partitions", type=int, default=0, help="read tasks (default: 4 per core)")
+    parser.add_argument(
+        "--limit", type=int, default=0, help="at most N new images per run (a timing sample; chunks of the full set)"
+    )
+    parser.add_argument("--reports", type=Path, default=Path("/reports"))
+    args = parser.parse_args()
+
+    from catalog_session import catalog_session
+    from lake_merge import conform, lineage, record_hash, upsert
+    from pyspark.sql import functions as F
+
+    table = f"{args.namespace}.source_image_stats"
+    run_id, run_at = str(uuid.uuid4()), datetime.now(UTC).replace(microsecond=0)
+    spark = catalog_session("source-image-stats", [args.namespace, args.images])
+    try:
+        # The Python workers import compute_stats: ship its module (the driver finds it next to this file).
+        spark.sparkContext.addPyFile(str(Path(__file__).resolve().with_name("image_stats.py")))
+        spark.sql(ddl(table))
+        images = spark.table(args.images).select("isic_id", "object_uri", "sha256", "event_timestamp")
+        wanted = images.filter(F.col("object_uri").isNotNull()).select(
+            "isic_id",
+            F.lit("lake_object").alias("image_origin"),
+            F.col("object_uri").alias("uri"),
+            F.col("sha256").alias("expected_sha256"),
+        )
+        folder_images = 0
+        if args.milk10k_root is not None:
+            index = milk10k_index(args.milk10k_root)
+            folder = spark.createDataFrame(sorted(index.items()), "isic_id string, path string")
+            folder = folder.join(images.select("isic_id"), "isic_id", "left_semi")
+            folder_images = folder.count()
+            wanted = wanted.unionByName(
+                folder.select(
+                    "isic_id",
+                    F.lit("milk10k_folder").alias("image_origin"),
+                    F.concat(F.lit("file://"), F.col("path")).alias("uri"),
+                    F.lit(None).cast("string").alias("expected_sha256"),
+                )
+            )
+        existing = spark.table(table)
+        todo = wanted.join(existing.select(*KEYS), KEYS, "left_anti").localCheckpoint(eager=True)
+        missing = todo.count()
+        if args.limit:
+            todo = todo.orderBy("isic_id").limit(args.limit)
+        todo = todo.localCheckpoint(eager=True)
+        n_todo = todo.count()
+        started = time.monotonic()
+        schema = "isic_id string, image_origin string, sha256 string, file_bytes long, " + ", ".join(
+            f"{name} {kind}" for name, kind in STATS_COLUMNS
+        )
+        parts = args.partitions or max(1, spark.sparkContext.defaultParallelism * 4)
+        computed = todo.repartition(parts).mapInPandas(stats_partition, schema).localCheckpoint(eager=True)
+        seconds = time.monotonic() - started
+        event = images.select(F.max("event_timestamp")).first()[0]
+        keep = existing.join(wanted.select(*KEYS), KEYS, "left_semi").drop(
+            "ingested_at", "ingest_run_id", "record_hash"
+        )
+        new = computed.withColumns({"stats_version": F.lit(STATS_VERSION), "event_timestamp": F.lit(event)})
+        frame = keep.unionByName(new.select(*keep.columns)) if not args.limit else new
+        content = [c for c in frame.columns]
+        frame = frame.withColumns({"ingested_at": F.lit(run_at), "ingest_run_id": F.lit(run_id)}).withColumn(
+            "record_hash", record_hash(content)
+        )
+        props = {"job": "source-image-stats", "ingest-run-id": run_id, "source-tables": lineage(spark, [args.images])}
+        result = upsert(
+            spark, table, conform(spark, frame, table), KEYS, run_id, delete_missing=not args.limit, properties=props
+        )
+        by_origin = {r.image_origin: r["count"] for r in spark.table(table).groupBy("image_origin").count().collect()}
+        report = {
+            "job": "source-image-stats",
+            "run_id": run_id,
+            "computed": n_todo,
+            "remaining": missing - n_todo,
+            "seconds": round(seconds, 1),
+            "ms_per_image": round(1000 * seconds / n_todo, 1) if n_todo else None,
+            "milk10k_folder_images": folder_images,
+            "rows_by_origin": by_origin,
+            "table": result,
+        }
+        text = json.dumps(report, indent=2, default=str)
+        print(text)
+        if args.reports.is_dir():
+            (args.reports / "runs").mkdir(exist_ok=True)
+            (args.reports / "runs" / f"source-image-stats-{run_at:%Y%m%dT%H%M%SZ}.json").write_text(text + "\n")
+        return 0
+    finally:
+        spark.stop()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

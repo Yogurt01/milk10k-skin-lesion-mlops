@@ -20,8 +20,8 @@ def imported_spark_modules() -> set[str]:
     return found & SPARK_JOBS
 
 
-def test_the_feature_repo_imports_lake_session():
-    assert imported_spark_modules() == {"lake_session"}
+def test_the_feature_repo_imports_lake_session_and_the_source_gold_ddl():
+    assert imported_spark_modules() == {"lake_session", "source_gold_ddl"}
 
 
 def test_the_feast_image_copies_each_imported_spark_module():

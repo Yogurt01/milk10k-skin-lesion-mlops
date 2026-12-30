@@ -4,6 +4,7 @@
 !spark/conf/spark-defaults.conf
 !spark/conf/log4j2.properties
 !spark/jobs/lake_session.py
+!spark/jobs/source_gold_ddl.py
 !feature_repo/
 **/__pycache__
 **/*.pyc

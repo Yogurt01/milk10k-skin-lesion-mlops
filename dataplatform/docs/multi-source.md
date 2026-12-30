@@ -1,0 +1,116 @@
+# Multi-source lake: ISIC collections as separate sources
+
+Every image of the ISIC snapshot gets one bronze row per source that lists it. One shared taxonomy maps all diagnoses, and a gate stops silver on any image left unmapped. Dedup runs across sources, clinical and dermoscopic images are paired per lesion, gold gets source features, Feast serves them, and each source has a data card. The design and the facts behind it are in [multi-source-design.md](multi-source-design.md), the terms of each source in [sources.md](sources.md). The numbers below come from one local run on the full snapshot metadata (581,002 images) and on the images that are on this machine.
+
+## Run it
+
+```bash
+make -C dataplatform fetch-collections   # once: the six image lists (metadata only), about 50 min
+make -C dataplatform demo-multi-source   # the jobs below, then feast apply and the online view
+make -C dataplatform stop-multi-source
+```
+
+What it needs:
+
+- **The snapshot metadata.** `isic_archive_snapshot/ISIC_metadata.parquet` in `DP_DATA_DIR` ([data-plan.md](data-plan.md)). `make check-sources-input` checks it and the lists.
+- **The MILK10k folder.** `MILK10K_DATA_DIR` in `dataplatform/.env` names the main project's prepared MILK10k folder. The jobs read it in place, mounted read-only at `/milk10k`, and never copy it. `make check-milk10k` stops with a message naming the key, never the path, when it is unset or the folder is missing.
+- **The sample lake.** The statistics read the 10,015 sample images that `demo-lake` or `demo-batch` put in MinIO.
+
+The stack is the `features` profile (MinIO, catalog-db, Valkey). The jobs run in the service `spark-sources`, which is the `spark` service plus the MILK10k mount, with 2 GiB of driver heap. The same chain is the Airflow DAG `multi_source` (manual trigger, the same runner and pool as `lake_batch`, which is unchanged).
+
+| Target | What it writes | Time |
+|---|---|---:|
+| `bronze-sources` | `bronze.source_images`: one row per image per source; per-source checks | 167 s (again: 156 s, 0 rows written) |
+| `silver-sources` | `silver.source_images` (one row per image, taxonomy v2), `silver.lesion_image_pairs`, `silver.source_lesion_overlap`; exit 1 on an unmapped image | 112 s |
+| `gx-sources` | GX checkpoints of the map and the three silver tables | 33 s |
+| `source-image-stats` | `silver.source_image_stats`: statistics, dHash and sha256 of every image that can be read | 181 s |
+| `source-dedup` | `silver.source_duplicates` at three levels | 30 s |
+| `gold-sources` | `gold.source_image_features`, `gold.source_image_labels`, `gold.lesion_pair_features`; the data cards | 64 s |
+| `feast-apply`, `feast-materialize-sources` | entity `source_image`, two feature views; the online view into Valkey | 50 s, 13 s |
+
+## Sources and counts
+
+Sources are rows of [`reference/sources.csv`](../reference/sources.csv). Only rows with status `use` run, and an adapter refuses a source whose terms are not cleared (`excluded` or `backlog`). The ISIC sources share one adapter, which reads the source's collection lists. `isic_other` takes every snapshot image that no other list names.
+
+| Source | Collections | Bronze rows | Published | Difference | Image objects in the lake |
+|---|---|---:|---:|---:|---:|
+| `ham10000` | 212 | 11,720 | 10,015 | +1,705 | 10,015 (the sample) |
+| `milk10k` | 425, 424 | 11,438 | 11,438 | 0 | 0 (folder: 11,438) |
+| `bcn20000` | 249 | 18,946 | 19,424 | −478 | 0 |
+| `pad_ufes_20` | 406 | 2,298 | 2,298 | 0 | 0 |
+| `isic2024` | 390 | 401,059 | 401,059 | 0 | 0 |
+| `isic_other` | none | 135,541 | none | none | 0 |
+| **Total** | | **581,002** | | | |
+
+- **The totals add up.** The rows sum to 581,002, the snapshot's rows, with 581,002 distinct ids. No image is in two lists.
+- **Published counts differ for two sources.** These differences are recorded in the data cards and in `bronze-counts.json`, not corrected:
+  - HAM10000's collection 212 lists 11,720 images, not the 10,015 of the 2018 training set;
+  - BCN20000's collection 249 lists 18,946 images, not the paper's 19,424.
+- **Attribution differs from the lists.** On all 11,720 `ham10000` rows the list's attribution differs from the snapshot's, and on 65,218 `isic2024` rows. The licence differs on none.
+- **One list held line breaks.** Two free-text fields of collection 390 contain line breaks inside quotes. The lists are read in multi-line mode, which a first run showed is needed (401,061 rows, 2 of them not ISIC ids, until it was set).
+
+## Taxonomy v2 and the gate
+
+[`reference/taxonomy_map.csv`](../reference/taxonomy_map.csv) maps every (diagnosis 1, 2, 3) path of the snapshot to the 11 MILK10k classes. It has 77 rows: 75 generic and 2 for one dataset. A dataset row wins over the generic one. A row with only `diagnosis_1` gives benign or malignant without a class (label level 1), and a row with no diagnosis gives level 0. Each row carries its rationale, and 4 rows are marked [verify] there.
+
+- **Rules.** `sources.taxonomy.problems()` checks the map: unique keys, a known class, malignant matching the class, a benign path never in a malignant class. The same rules are GX expectations in `quality/source_suites.py`.
+- **Label levels.** Of 581,002 images: 95,250 at level 3 (a class), 465,695 at level 1, 20,057 at level 0, and 0 unmapped.
+- **Agreement with MILK10k.** All 10,480 MILK10k training images get the class that MILK10k's own labels give them (10,480 of 10,480). The 958 benchmark images have no labels in that folder, so they were not compared.
+- **The HAM10000 rows keep their map v1 class.** One dataset row exists for this. "Vascular" with no third level is VASC for HAM10000 (its `vasc`) and BEN_OTH elsewhere, as MILK10k labels its 4 images of that path. A first run without that row showed 180 HAM10000 images as BEN_OTH in the data card. The tests now pin map v1 for HAM10000.
+- **The gate, shown.** With the Nevus row removed from a copy of the map, `silver_sources.py --map <copy>` stops with exit 1 and names the path (52,585 unmapped images), and no table changes.
+- **GX.** `gx-sources`: 4 suites, 24 expectations, 0 failed, with the expected image count 581,002 read from bronze.
+
+## Pairs and lesions shared across sources
+
+- **Pairs.** A pair is one clinical and one dermoscopic image of a lesion within one source. There are 7,259 pairs: `milk10k` 5,719, one for each of its lesions, and `isic_other` 1,540, of which 283 are one of each and 1,257 the nearest acquisition day. A first version paired across sources, and 985 MILK10k clinical images got a HAM10000 dermoscopic image; pairs are now kept within a source.
+- **Shared lesions.** `silver.source_lesion_overlap` lists 3,055 lesions with images in more than one source (8,872 images): `ham10000`+`milk10k` 985, `isic2024`+`isic_other` 2,004, `bcn20000`+`isic_other` 66. Its `split_group` (`lesion:<id>`) is also the split group in `gold.source_image_labels`, so a grouped split keeps a shared lesion on one side.
+
+## Dedup
+
+| Level | What it compares | Pairs found |
+|---|---|---|
+| `isic_id` | the same ISIC image listed by two sources | 0 (no image is in two lists) |
+| `sha256` | the same file bytes under two ids | 2: the two known pairs of the sample, both on one lesion |
+| `dhash` | 64-bit dHash within one modality, at most 3 bits apart | 7,558: `ham10000`/`ham10000` 6,752 (70 on one lesion), `ham10000`/`milk10k` 530 (56 on one lesion), `milk10k`/`milk10k` 276 (0 on one lesion) |
+
+- **Blocking.** The hash is split into 4 bands of 16 bits, and only images that share a band and a modality are compared. With bands = distance + 1, no pair within the distance is lost. That gave 1,021,389 candidate pairs and no skipped bucket.
+- **The first threshold was too loose.** Distance 7 with 8 bands gave 155,520 pairs and 17.5 million candidates. Even at distance 0, 44 HAM10000 pairs are different lesions: a 9×8 dHash collides on dermoscopic images. So this level is a list of candidates to review. No image is dropped, and its precision was not measured.
+- **Shared lesions.** Of the 859 MILK10k dermoscopic images on lesions shared with HAM10000, 56 are within 3 bits of a HAM10000 image of the same lesion, which suggests the same picture in both sets. Another 589 are 4-16 bits away and 214 are further. No clinical image is within 3 bits.
+
+Image statistics exist for 21,453 images: the 10,015 sample objects in MinIO (sha256 checked against bronze) and the 11,438 images of the MILK10k folder. They took 7.5 ms per image on 4 cores. The other sources' images are not on this machine. Their statistics, and the dHash level over all 581,002 images, are a GKE step ([gke-runbook.md](gke-runbook.md#15c-session-5-the-multi-source-jobs-on-the-full-set)), prepared and not run yet.
+
+## Gold, Feast and the data cards
+
+- **`gold.source_image_features`** has 581,002 rows, entity `source_image` (`<dataset>:<isic_id>`). It holds source, modality, licence, age, sex, site, Fitzpatrick type, TBP tile type, the number of sources, whether the lesion is shared, and the image statistics where they exist. It is a Feast view kept offline only, a training-set view: 581,002 entities would need about 400 MB in Valkey, whose local limit is 192 MB. Read back with `get_historical_features`.
+- **`gold.lesion_pair_features`** has 5,719 rows, entity `lesion`. It holds the statistics of the clinical and the dermoscopic image of a MILK10k pair, and their difference. It is an online view, materialised in 8.0 s.
+- **`gold.source_image_labels`** holds the class, label level, malignant flag and split group. Labels are never a feature view. A map change appends versions: the VASC fix added 180.
+- **No change to the existing views.** `image_features`, `lesion_features`, `patient_features` and `lesion_activity` keep their definitions. `feast plan` lists only the registry's own timestamps.
+- **Data cards.** `gold-sources` writes one card per source as JSON and Markdown under `DP_REPORTS_DIR/data-cards/`, and `make data-cards-docs` copies the Markdown to [data-cards/](data-cards/). The cards hold counts only: listed and primary images, lesions, patients, the published count and the difference, list mismatches, licence, modality, label levels, classes, Fitzpatrick types, missing values, duplicate pairs, shared lesions and pairs.
+
+| Card | Images | Notable |
+|---|---:|---|
+| [ham10000](data-cards/ham10000.md) | 11,720 | +1,705 against the published 10,015; all at label level 3 |
+| [milk10k](data-cards/milk10k.md) | 11,438 | 5,719 pairs; 985 lesions shared with HAM10000 |
+| [bcn20000](data-cards/bcn20000.md) | 18,946 | −478 against the paper |
+| [pad_ufes_20](data-cards/pad_ufes_20.md) | 2,298 | CC-BY; all clinical (smartphone) and all at label level 3 |
+| [isic2024](data-cards/isic2024.md) | 401,059 | three licences in one source; 400,066 at label level 1 |
+| [isic_other](data-cards/isic_other.md) | 135,541 | everything no chosen list names |
+
+## Where the build differs from the plan
+
+| Plan | Built | Why |
+|---|---|---|
+| lists through `isic-cli` | the public API, same CSV layout (`ingest/isic_api.py`) | `isic-cli` 12.8.0 refuses to run without an upgrade, and 13.0.0 cannot be installed. The sample download now falls back to the API in the same way |
+| `ham10000` from collection 66 (10,015) | collection 212 (11,720) | the source is HAM10000's own collection. The difference is in its card |
+| one bronze task per source | one bronze job for all | `isic_other` needs every other list |
+| dHash up to 7 bits | up to 3 bits, 4 bands | distance 7 matched many different lesions (above) |
+| both source views online | `source_image_features` offline only | Valkey's local memory limit |
+
+## Not done
+
+- **Derm7pt and PH2.** Derm7pt is excluded (CC BY-NC-ND 4.0), and its feature design stays in the plan. PH2 stays in the backlog until its terms are read on a primary page ([sources.md](sources.md)).
+- **The full set's images.** Statistics, dHash and the pair features of the non-MILK10k pairs need the images in the lake bucket. The GKE session is prepared, with manifests `deploy/k8s/batch/sources-*.yaml` checked by kubeconform and the steps, times and cost in the runbook, and has not run.
+- **Not measured or checked:**
+  - the precision of the dHash candidates;
+  - whether the MILK10k folder's files are byte-identical to the archive's [verify];
+  - the labels of the 958 MILK10k benchmark images.

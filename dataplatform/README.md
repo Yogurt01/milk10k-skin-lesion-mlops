@@ -15,6 +15,7 @@ A skin-lesion data platform that feeds the MILK10k model: object storage and lak
 | Feature store | Feast 0.69.0, offline store on the lake, Valkey online store (pinned by digest), a consumer that pushes stream windows | [docs/feature-store.md](docs/feature-store.md) |
 | Extensions | prediction drift view, training-set lineage in MLflow, Trivy image scan | [docs/extensions.md](docs/extensions.md) |
 | GKE | Terraform, the Spark and Flink operators, the Airflow chart; the full set on GCS | [docs/gke-design.md](docs/gke-design.md) |
+| Multi-source | the ISIC collections as six sources in one bronze table, a shared taxonomy with a gate, dedup across sources, a data card per source | [docs/multi-source.md](docs/multi-source.md) |
 
 ## Quick start
 
@@ -56,6 +57,7 @@ The time and memory of each stage on a fresh clone are in [docs/README.md](docs/
 | Spark on GKE | [gke-sessions.md](docs/gke-sessions.md): `gke-spark-silver.png`, `gke-spark-full.png` |
 | Airflow on GKE | [gke-sessions.md](docs/gke-sessions.md): `gke-airflow-dag-run.png` |
 | More than 100 GB | [gke-sessions.md](docs/gke-sessions.md): `gke-lake-size.png` (114.16 GB), `gke-unpack-check.png`, `gke-spark-full.png` (bronze and silver on 581,002 images) |
+| Several sources, one taxonomy | [multi-source.md](docs/multi-source.md): counts per source adding up to 581,002, the taxonomy gate stopping silver, dedup and shared lesions; [data cards](docs/data-cards/) |
 | Cost and teardown | [gke-sessions.md](docs/gke-sessions.md): one row per session with its destroy and leftover check, the budget and the billed cost |
 
 The feature store's evidence is in [feature-store.md](docs/feature-store.md#evidence), the extensions' in [extensions.md](docs/extensions.md#evidence).

@@ -1,0 +1,216 @@
+"""Multi-source rules on the host: the registry, the taxonomy map, modality, dHash bands, the collection-list
+fetcher, the MILK10k folder check, and the Feast views against the shared gold DDL (no Spark, no network)."""
+
+from __future__ import annotations
+
+import csv
+import itertools
+import random
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "spark" / "jobs"))
+sys.path.insert(0, str(ROOT / "ingest"))
+sys.path.insert(0, str(ROOT / "tools"))
+
+import check_milk10k  # noqa: E402
+import fetch_collections  # noqa: E402
+import isic_api  # noqa: E402
+import source_gold_ddl  # noqa: E402
+from sources import common, registry, taxonomy  # noqa: E402
+
+ISIC_IMAGE_TYPES = ["dermoscopic", "clinical: close-up", "clinical: overview", "TBP tile: close-up",
+                    "TBP tile: overview", "RCM: tile", "RCM: mosaic", "RCM: macroscopic", None, ""]  # fmt: skip
+
+
+def test_the_registry_follows_its_rules_and_runs_only_isic_sources_with_status_use():
+    sources = registry.load()
+    assert registry.problems(sources) == []
+    runnable = [s.dataset for s in registry.runnable(sources)]
+    assert runnable == ["ham10000", "milk10k", "bcn20000", "pad_ufes_20", "isic2024", "isic_other"]
+    status = {s.dataset: s.status for s in sources}
+    assert status["derm7pt"] == "excluded" and status["ddi"] == "excluded"
+    assert status["ph2"] == status["fitzpatrick17k"] == status["scin"] == "backlog"
+
+
+def test_an_adapter_refuses_a_source_whose_terms_do_not_allow_it():
+    sources = registry.load()
+    for name in ("derm7pt", "ph2", "ddi"):
+        with pytest.raises(SystemExit, match="not read"):
+            registry.require(sources, name)
+    assert registry.require(sources, "milk10k").collection_ids == (425, 424)
+
+
+def test_registry_problems_catch_a_runnable_external_source_and_a_shared_collection(tmp_path):
+    rows = list(csv.DictReader((ROOT / "reference" / "sources.csv").open()))
+    for row in rows:
+        if row["dataset"] == "ph2":
+            row["status"], row["adapter_version"] = "use", "1"
+        if row["dataset"] == "bcn20000":
+            row["collection_ids"] = "212"
+    path = tmp_path / "sources.csv"
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    found = registry.problems(registry.load(path))
+    assert any("ph2: no external adapter" in p for p in found)
+    assert any("a collection id belongs to two sources" in p for p in found)
+    with pytest.raises(SystemExit):
+        registry.runnable(registry.load(path))
+
+
+def test_every_term_link_names_a_section_of_the_sources_doc():
+    text = (ROOT / "docs" / "sources.md").read_text()
+    headings = {line[3:].strip().lower().replace(" ", "-") for line in text.splitlines() if line.startswith("## ")}
+    for source in registry.load():
+        assert source.terms.split("#")[1] in headings, source.dataset
+
+
+def test_the_taxonomy_map_is_valid_and_versioned():
+    rows = taxonomy.load()
+    assert rows and {r["map_version"] for r in rows} == {"2"}
+    assert taxonomy.problems(rows) == []
+    assert {r["shared_class"] for r in rows if r["shared_class"]} <= set(taxonomy.CLASSES)
+
+
+def test_the_v1_map_keeps_its_class_for_ham10000_in_v2():
+    v1 = list(csv.DictReader((ROOT / "reference" / "diagnosis_map.csv").open()))
+    rows = taxonomy.load()
+    for row in v1:
+        got = taxonomy.lookup(rows, "ham10000", row["diagnosis_1"], row["diagnosis_2"], row["diagnosis_3"])
+        assert got is not None and got["shared_class"] == row["diagnosis_milk11"], row
+
+
+def test_vascular_without_a_third_level_follows_each_source():
+    rows = taxonomy.load()
+    path = ("Benign", "Benign soft tissue proliferations - Vascular", "")
+    assert taxonomy.lookup(rows, "ham10000", *path)["shared_class"] == "VASC"  # HAM10000 vasc
+    assert taxonomy.lookup(rows, "milk10k", *path)["shared_class"] == "BEN_OTH"  # MILK10k's own labels
+
+
+def test_a_dataset_row_overrides_the_generic_row():
+    rows = taxonomy.load()
+    path = ("Malignant", "Malignant epidermal proliferations", "Squamous cell carcinoma, NOS")
+    assert taxonomy.lookup(rows, "ham10000", *path)["shared_class"] == "AKIEC"
+    assert taxonomy.lookup(rows, "bcn20000", *path)["shared_class"] == "SCCKA"
+    assert taxonomy.lookup(rows, "bcn20000", "Benign", "no such parent", "") is None
+
+
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        ({"shared_class": "XYZ"}, "is not one of the 11"),
+        ({"malignant": "true"}, "malignant must follow the class"),
+        ({"label_level": "1"}, "label_level 3 exactly when a class is set"),
+        ({"rationale": " "}, "no rationale"),
+    ],
+)
+def test_map_problems_catch_a_broken_row(change, message):
+    rows = taxonomy.load()
+    nevus = next(r for r in rows if r["diagnosis_3"] == "Nevus")
+    broken = [dict(r, **change) if r is nevus else r for r in rows]
+    assert any(message in p for p in taxonomy.problems(broken))
+    assert any("repeats" in p for p in taxonomy.problems(rows + [nevus]))
+
+
+def test_a_benign_diagnosis_never_maps_to_a_malignant_class():
+    for row in taxonomy.load():
+        if row["diagnosis_1"] == "Benign":
+            assert row["shared_class"] not in taxonomy.MALIGNANT, row
+
+
+def test_modality_covers_every_isic_image_type():
+    got = {t: common.modality(t) for t in ISIC_IMAGE_TYPES}
+    assert got["dermoscopic"] == "dermoscopic" and got["clinical: overview"] == "clinical"
+    assert got["TBP tile: close-up"] == "tbp_tile" and got["RCM: mosaic"] == "rcm"
+    assert got[None] == got[""] == "unknown"
+    assert set(got.values()) <= set(common.MODALITIES)
+
+
+@pytest.mark.parametrize("count", [4, 8])
+def test_banded_blocking_finds_every_pair_below_the_band_count(count):
+    rng = random.Random(7)
+    for _ in range(300):
+        a = rng.getrandbits(64)
+        bits = rng.sample(range(64), rng.randrange(count))
+        b = a
+        for bit in bits:
+            b ^= 1 << bit
+        ha, hb = f"{a:016x}", f"{b:016x}"
+        assert common.hamming(ha, hb) == len(bits)
+        assert set(common.bands(ha, count)) & set(common.bands(hb, count))
+
+
+def test_hamming_counts_bits():
+    assert common.hamming("0" * 16, "f" * 16) == 64
+    assert common.hamming("00000000000000ff", "0000000000000000") == 8
+
+
+def test_the_fetcher_reads_every_registry_collection_once_in_order():
+    assert fetch_collections.collection_ids(fetch_collections.REGISTRY) == [212, 425, 424, 249, 406, 390]
+
+
+def test_api_rows_follow_the_isic_cli_csv_layout(tmp_path):
+    image = {
+        "isic_id": "ISIC_0000001",
+        "attribution": "MILK study team",
+        "copyright_license": "CC-BY-NC",
+        "metadata": {
+            "acquisition": {"pixels_x": 600, "image_type": "dermoscopic"},
+            "clinical": {"diagnosis_1": "Benign", "age_approx": None, "lesion_id": "IL_0000001"},
+        },
+    }
+    target = tmp_path / "c.csv"
+    isic_api.write_csv([isic_api.flatten(image)], target)
+    header, row = list(csv.reader(target.open()))
+    assert header == ["isic_id", "attribution", "copyright_license", "age_approx", "diagnosis_1", "image_type",
+                      "lesion_id", "pixels_x"]  # fmt: skip
+    assert row[3] == "" and row[0] == "ISIC_0000001"
+    assert not list(tmp_path.glob("*.part*"))
+
+
+def test_the_api_url_splits_by_licence():
+    url = isic_api.search_url(390, "copyright_license:CC-BY")
+    assert "collections=390" in url and "query=copyright_license%3ACC-BY" in url and "limit=100" in url
+
+
+def test_the_milk10k_check_names_the_key_but_never_the_path(tmp_path, capsys):
+    env = tmp_path / ".env"
+    env.write_text("MILK10K_DATA_DIR=\n")
+    assert check_milk10k.main(["x", str(env)]) == 2
+    folder = tmp_path / "somewhere-private"
+    env.write_text(f"MILK10K_DATA_DIR={folder}\n")
+    assert check_milk10k.main(["x", str(env)]) == 2
+    (folder / "train" / "derm").mkdir(parents=True)
+    (folder / "train" / "clinical").mkdir(parents=True)
+    assert check_milk10k.main(["x", str(env)]) == 2
+    (folder / "train_metadata.csv").write_text("isic_id\n")
+    assert check_milk10k.main(["x", str(env)]) == 0
+    out = capsys.readouterr()
+    assert "somewhere-private" not in out.out + out.err and "MILK10K_DATA_DIR" in out.err
+
+
+def test_the_feast_views_read_only_columns_of_the_shared_gold_ddl():
+    sys.path.insert(0, str(ROOT / "feature_repo"))
+    pytest.importorskip("feast.feature_view")  # the job image has no Feast (its feast/ folder is no package)
+    import source_views
+
+    for view, table in ((source_views.source_image_features, "source_image_features"),
+                        (source_views.lesion_pair_features, "lesion_pair_features")):  # fmt: skip
+        columns = set(source_gold_ddl.column_names(table))
+        assert {f.name for f in view.schema} <= columns, table
+        assert view.batch_source.table == f"lake.gold.{table}"
+    assert source_views.STATS == source_gold_ddl.STATS and source_views.PAIR_STATS == source_gold_ddl.PAIR_STATS
+
+
+def test_gold_ddl_has_the_lake_convention_and_its_keys_first():
+    for name in source_gold_ddl.COLUMNS:
+        names = source_gold_ddl.column_names(name)
+        assert names[0] == source_gold_ddl.KEYS[name][0]
+        assert names[-3:] == ["event_timestamp", "record_hash", "ingested_at"]
+        assert "NOT NULL" in source_gold_ddl.ddl("lake.gold", name)
+    assert len(set(itertools.chain(*map(source_gold_ddl.column_names, source_gold_ddl.COLUMNS)))) > 30

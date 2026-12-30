@@ -86,3 +86,28 @@ def test_manifest_columns_and_licence_level(tmp_path):
     out = tmp_path / "manifest.csv"
     mod.write_manifest(out, rows)
     assert out.read_text().splitlines()[0] == ",".join(mod.MANIFEST_COLUMNS)
+
+
+def test_metadata_falls_back_to_the_api_when_isic_cli_cannot_run(tmp_path, monkeypatch):
+    import subprocess
+    import sys
+    import types
+
+    fis = mod
+    target = tmp_path / "isic_metadata_collection66.csv"
+    monkeypatch.setattr(fis.shutil, "which", lambda name: "/usr/bin/isic")
+    monkeypatch.setattr(fis.subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 1))
+    calls = []
+
+    def fake_fetch(collections, targets, workers=4, split_above=20000):
+        calls.append(collections)
+        targets[collections[0]].write_text("isic_id,attribution,copyright_license\nISIC_0000001,x,CC-BY-NC\n")
+        return {collections[0]: 1}
+
+    monkeypatch.setitem(sys.modules, "isic_api", types.SimpleNamespace(fetch_collections=fake_fetch))
+    rows = fis.load_licence_metadata(target)
+    assert calls == [[66]] and list(rows) == ["ISIC_0000001"]
+    assert fis.metadata_source(target) == fis.API_SOURCE
+    other = tmp_path / "kept.csv"
+    other.write_text("isic_id\n")
+    assert fis.metadata_source(other) == fis.ISIC_CLI_SOURCE  # an existing isic-cli download keeps its source

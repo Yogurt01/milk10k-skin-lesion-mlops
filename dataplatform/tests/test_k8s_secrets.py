@@ -209,7 +209,7 @@ def test_cluster_mode_spark_apps_repeat_the_image_spark_defaults(path):
 
 def test_full_set_executors_fit_one_spot_node():
     """node_plan full: one e2-standard-4 Spot node, about 3.92 vCPU and 13 GiB allocatable."""
-    for name in ("full-bronze.yaml", "full-silver.yaml"):
+    for name in ("full-bronze.yaml", "full-silver.yaml", *(p.name for p in (K8S / "batch").glob("sources-*.yaml"))):
         executor = yaml.safe_load((K8S / "batch" / name).read_text())["spec"]["executor"]
         gib = lambda v: float(v[:-1]) / (1024 if v.endswith("m") else 1)  # noqa: E731
         assert executor["instances"] * executor["cores"] <= 3
