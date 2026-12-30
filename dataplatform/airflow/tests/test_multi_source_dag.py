@@ -10,8 +10,8 @@ from dp_common import runner
 from dp_common.runner import LakeJobOperator
 
 SUBMIT = "/opt/spark/bin/spark-submit"
-ORDER = ["bronze_sources", "silver_sources", "gx_sources", "source_image_stats", "source_dedup", "gold_sources",
-         "feast_materialize_sources"]  # fmt: skip
+ORDER = ["bronze_sources", "silver_sources", "gx_sources", "source_image_stats", "source_image_hashes", "source_dedup",
+         "gold_sources", "feast_materialize_sources"]  # fmt: skip
 
 
 @pytest.fixture(scope="module")
@@ -34,16 +34,16 @@ def test_tasks_run_in_one_chain(dag):
 
 def test_both_gates_fail_without_retry_on_data_and_jobs_share_the_spark_pool(dag):
     jobs = [t for t in dag.tasks if isinstance(t, LakeJobOperator)]
-    assert len(jobs) == 7
+    assert len(jobs) == 8
     assert sorted(t.task_id for t in jobs if t.gate) == ["gx_sources", "silver_sources"]
     for task in jobs:
         assert task.pool == "spark" and task.retries == 2 and task.execution_timeout is not None
         assert task.mounts == [] and "AWS_SECRET_ACCESS_KEY" not in task.environment
 
 
-def test_only_silver_and_statistics_mount_the_milk10k_folder_read_only(dag):
+def test_only_silver_statistics_and_hashes_mount_the_milk10k_folder_read_only(dag):
     for task in dag.tasks:
-        if task.task_id in ("silver_sources", "source_image_stats"):
+        if task.task_id in ("silver_sources", "source_image_stats", "source_image_hashes"):
             assert task.bind_mounts["MILK10K_DATA_DIR"] == ("/milk10k", True)
         elif task.task_id == "feast_materialize_sources":
             assert task.bind_mounts == {} and task.secret_env == runner.FEAST_SECRET_ENV
@@ -61,6 +61,7 @@ def test_commands_are_the_make_targets_argv(dag):
                                       "/source/isic_collections"]  # fmt: skip
     assert argv("silver_sources")[-2:] == ["--milk10k-labels", "/milk10k/train_metadata.csv"]
     assert argv("source_image_stats")[:3] == [SUBMIT, "--master", "local[4]"]
+    assert argv("source_image_hashes")[-2:] == ["--milk10k-root", "/milk10k"]
     assert argv("gx_sources") == [SUBMIT, "/opt/dataplatform/quality/run_source_checks.py"]
     assert argv("feast_materialize_sources")[-2:] == ["--views", "sources"]
 

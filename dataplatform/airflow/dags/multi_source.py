@@ -65,6 +65,12 @@ if os.environ.get("DP_RUNNER", "docker") != "kubernetes":
             bind_mounts=WITH_MILK10K,
             execution_timeout=timedelta(minutes=45),
         )
+        image_hashes = lake_job(
+            "source_image_hashes",
+            spark_submit(f"{JOBS}/source_image_hashes.py", "--milk10k-root", "/milk10k", master="local[4]"),
+            bind_mounts=WITH_MILK10K,
+            execution_timeout=timedelta(minutes=30),
+        )
         dedup = lake_job(
             "source_dedup", spark_submit(f"{JOBS}/source_dedup.py"), execution_timeout=timedelta(minutes=30)
         )
@@ -80,4 +86,4 @@ if os.environ.get("DP_RUNNER", "docker") != "kubernetes":
             execution_timeout=timedelta(minutes=15),
         )
 
-        bronze >> silver >> gx_gate >> image_stats >> dedup >> gold >> feast_materialize
+        bronze >> silver >> gx_gate >> image_stats >> image_hashes >> dedup >> gold >> feast_materialize

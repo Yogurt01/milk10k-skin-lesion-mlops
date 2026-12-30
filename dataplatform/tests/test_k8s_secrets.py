@@ -145,7 +145,8 @@ def test_manifests_pin_images_and_follow_the_pod_rules(path):
         if doc["kind"] == "SparkApplication":
             images.append(doc["spec"]["image"])
             assert doc["spec"]["driver"]["nodeSelector"] == {"pool": "core"}
-            assert doc["spec"]["executor"]["nodeSelector"] == {"pool": "batch"}
+            if path.name not in SPREAD:  # Spot only; the spread ones are checked against the core budget below
+                assert doc["spec"]["executor"]["nodeSelector"] == {"pool": "batch"}
         if doc["kind"] == "FlinkDeployment":  # JobManager and TaskManager pods: the operator makes them, on core
             images.append(doc["spec"]["image"])
             assert doc["spec"]["podTemplate"]["spec"]["nodeSelector"] == {"pool": "core"}
@@ -209,13 +210,74 @@ def test_cluster_mode_spark_apps_repeat_the_image_spark_defaults(path):
     assert spec["driver"]["serviceAccount"] == spec["executor"]["serviceAccount"] == "lake-jobs"
 
 
+def _gib(value: str) -> float:
+    return float(value[:-1]) / (1024 if value.endswith("m") else 1)
+
+
 def test_full_set_executors_fit_one_spot_node():
     """node_plan full: one e2-standard-4 Spot node, about 3.92 vCPU and 13 GiB allocatable."""
     for name in ("full-bronze.yaml", "full-silver.yaml", *(p.name for p in (K8S / "batch").glob("sources-*.yaml"))):
         executor = yaml.safe_load((K8S / "batch" / name).read_text())["spec"]["executor"]
-        gib = lambda v: float(v[:-1]) / (1024 if v.endswith("m") else 1)  # noqa: E731
-        assert executor["instances"] * executor["cores"] <= 3
-        assert executor["instances"] * (gib(executor["memory"]) + gib(executor["memoryOverhead"])) <= 12
+        on_spot = min(executor["instances"], SPOT_EXECUTORS) if name in SPREAD else executor["instances"]
+        assert on_spot * executor["cores"] <= 3
+        assert on_spot * (_gib(executor["memory"]) + _gib(executor["memoryOverhead"])) <= 12
+
+
+# Executors that may also run on `core` (node_plan full: 2 x e2-standard-4, about 3.92 vCPU and 13 GiB allocatable
+# each). Spread evenly over the two pools (topology spread on the node label `pool`, max skew 1, min 2 domains),
+# so at most SPOT_EXECUTORS land on core, and only 1 while the Spot node is missing. What core keeps for its own
+# services at the peak of a batch session with Airflow (vCPU, GiB): requests where the manifests set them, budgets
+# where the charts set none, and a margin left free.
+SPREAD = {"sources-image-hashes.yaml"}
+SPOT_EXECUTORS = 3
+CORE_ALLOCATABLE = (2 * 3.92, 2 * 13.0)
+CORE_KEPT = {
+    "GKE system pods on two nodes (budget; read at pre-flight)": (0.8, 1.5),
+    "spark-operator controller and webhook (budget; the chart sets no requests)": (0.2, 0.5),
+    "Airflow scheduler, api-server, dag-processor, triggerer (budget; locally 842 MiB in all)": (1.0, 2.0),
+    "one small Job at a time (catalog-dump, fuse-check: requests)": (0.1, 0.25),
+    "margin left free for the services above": (1.0, 4.0),
+}
+CORE_SERVICES = ["lake/minio.yaml", "lake/catalog-db.yaml", "lake/valkey.yaml", "airflow/airflow-db.yaml"]
+
+
+def _requests(path: Path) -> tuple[float, float]:
+    cpu = mem = 0.0
+    for doc in yaml.safe_load_all(path.read_text()):
+        if doc and doc["kind"] in ("Deployment", "StatefulSet"):
+            for c in doc["spec"]["template"]["spec"]["containers"]:
+                r = c["resources"]["requests"]
+                cpu += float(r["cpu"][:-1]) / 1000 if r["cpu"].endswith("m") else float(r["cpu"])
+                mem += float(r["memory"][:-2]) / (1024 if r["memory"].endswith("Mi") else 1)
+    return cpu, mem
+
+
+@pytest.mark.parametrize("name", sorted(SPREAD))
+def test_spread_executors_have_fixed_limits_and_leave_core_its_budget(name):
+    spec = yaml.safe_load((K8S / "batch" / name).read_text())["spec"]
+    executor, driver = spec["executor"], spec["driver"]
+    assert "nodeSelector" not in executor
+    terms = executor["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
+    assert terms == [{"matchExpressions": [{"key": "pool", "operator": "In", "values": ["core", "batch"]}]}]
+    assert SPOT_TOLERATION in executor["tolerations"]
+    (spread,) = executor["template"]["spec"]["topologySpreadConstraints"]
+    assert spread["topologyKey"] == "pool" and spread["maxSkew"] == 1 and spread["minDomains"] == 2
+    assert spread["whenUnsatisfiable"] == "DoNotSchedule"
+    assert spread["labelSelector"]["matchLabels"] == {
+        "spark-role": "executor",
+        "sparkoperator.k8s.io/app-name": name[:-5],
+    }
+    # limits equal requests: an executor never takes more CPU or memory than it reserved on core
+    assert executor["coreRequest"] == executor["coreLimit"] == str(executor["cores"])
+    assert executor["instances"] <= 2 * SPOT_EXECUTORS
+    # max skew 1 over two pools: the Spot node takes at most half (rounded down) and at most SPOT_EXECUTORS
+    on_core = executor["instances"] - min(executor["instances"] // 2, SPOT_EXECUTORS)
+    assert on_core <= SPOT_EXECUTORS
+    per = (executor["cores"], _gib(executor["memory"]) + _gib(executor["memoryOverhead"]))
+    driver_mem = _gib(driver["memory"]) + max(0.375, 0.1 * _gib(driver["memory"]))  # Spark's default overhead
+    kept = [sum(v[i] for v in CORE_KEPT.values()) + sum(_requests(K8S / f)[i] for f in CORE_SERVICES) for i in (0, 1)]
+    used = (kept[0] + driver["cores"] + on_core * per[0], kept[1] + driver_mem + on_core * per[1])
+    assert used[0] <= CORE_ALLOCATABLE[0] and used[1] <= CORE_ALLOCATABLE[1], used
 
 
 def test_airflow_passwords_file_is_on_a_writable_volume():

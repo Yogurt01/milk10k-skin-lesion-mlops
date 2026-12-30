@@ -1,0 +1,107 @@
+# sha256 and reduced-decode dHash of every full-set image (spark/jobs/source_image_hashes.py), read from the lake
+# bucket with the pod's Workload Identity token and checked against bronze; written per chunk (64 chunks of
+# about 9,100 images), so a stopped run keeps its finished chunks and a new apply skips them. Six executors
+# spread over the two pools (3 on the Spot node, 3 on core) by a topology spread on the node label `pool`;
+# their limits equal their requests, inside the core budget of tests/test_k8s_secrets.py (docs/gke-runbook.md
+# step 15c).
+# The package spark/jobs/sources is imported on the driver only (from the main file's folder); the
+# executors get the single modules above, and the job's worker modules from its own addPyFile (listing them
+# here too fails: Spark refuses one file name registered from two paths). GKE_PROJECT is replaced when applied.
+apiVersion: sparkoperator.k8s.io/v1beta2
+kind: SparkApplication
+metadata:
+  name: sources-image-hashes
+  namespace: batch
+spec:
+  type: Python
+  pythonVersion: '3'
+  mode: cluster
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-3d12719
+  imagePullPolicy: IfNotPresent
+  mainApplicationFile: local:///opt/dataplatform/jobs/source_image_hashes.py
+  arguments:
+  - --images
+  - lakegcs.silver.source_images
+  - --namespace
+  - lakegcs.silver
+  - --chunks
+  - '64'
+  - --partitions
+  - '48'
+  deps:
+    pyFiles:
+    - local:///opt/dataplatform/jobs/catalog_session.py
+    - local:///opt/dataplatform/jobs/lake_merge.py
+    - local:///opt/dataplatform/jobs/lake_session.py
+    - local:///opt/dataplatform/jobs/watchdog.py
+  sparkVersion: 4.1.4
+  sparkConf:
+    spark.ui.enabled: 'false'
+    spark.sql.session.timeZone: UTC
+    spark.sql.extensions: org.apache.iceberg.spark.extensions.IcebergSparkSessionExtensions
+    spark.sql.defaultCatalog: lakegcs
+    spark.sql.catalog.lakegcs: org.apache.iceberg.spark.SparkCatalog
+    spark.sql.catalog.lakegcs.type: jdbc
+    spark.sql.catalog.lakegcs.uri: jdbc:postgresql://catalog-db:5432/iceberg_catalog
+    spark.sql.catalog.lakegcs.jdbc.schema-version: V1
+    spark.sql.catalog.lakegcs.warehouse: gs://GKE_PROJECT-dp-lake/warehouse
+    spark.sql.catalog.lakegcs.io-impl: org.apache.iceberg.gcp.gcs.GCSFileIO
+    spark.hadoop.fs.gs.impl: com.google.cloud.hadoop.fs.gcs.GoogleHadoopFileSystem
+    spark.hadoop.fs.AbstractFileSystem.gs.impl: com.google.cloud.hadoop.fs.gcs.GoogleHadoopFS
+    spark.hadoop.fs.gs.auth.type: APPLICATION_DEFAULT
+    spark.sql.shuffle.partitions: '48'
+  restartPolicy:
+    type: Never
+  timeToLiveSeconds: 7200
+  driver:
+    cores: 1
+    memory: 2g
+    serviceAccount: lake-jobs
+    nodeSelector:
+      pool: core
+    env:
+    - name: DP_WATCHDOG_SECONDS
+      value: '180'
+    envFrom:
+    - secretRef:
+        name: lake-job-credentials
+  executor:
+    instances: 6
+    cores: 1
+    coreRequest: '1'
+    coreLimit: '1'
+    memory: 1536m
+    memoryOverhead: 1536m
+    serviceAccount: lake-jobs
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+          - matchExpressions:
+            - key: pool
+              operator: In
+              values:
+              - core
+              - batch
+    tolerations:
+    - key: batch
+      operator: Equal
+      value: spot
+      effect: NoSchedule
+    template:
+      spec:
+        topologySpreadConstraints:
+        - maxSkew: 1
+          minDomains: 2
+          topologyKey: pool
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              spark-role: executor
+              sparkoperator.k8s.io/app-name: sources-image-hashes
+    envFrom:
+    - secretRef:
+        name: lake-job-credentials
+    env:
+    - name: DP_READ_THREADS
+      value: '8'
