@@ -13,5 +13,5 @@ What is planned or started but not finished, with the reason. The multi-source w
 | Alert rule on the drift PSI | not done | the dashboard shows PSI; the main project's alert rules were left unchanged ([drift-view.md](drift-view.md)) |
 | Hand-drawn overview diagram | optional | the Mermaid overview is in place; a hand-drawn version would only change the drawing ([diagrams/README.md](diagrams/README.md)) |
 | Derm7pt and PH2 adapters | not built | Derm7pt is excluded by its licence (CC BY-NC-ND 4.0) and PH2 waits until its terms can be read on a primary page ([sources.md](sources.md)); the ISIC sources are built ([multi-source.md](multi-source.md)) |
-| Multi-source image statistics and dHash dedup on the full set (GKE) | prepared, not run | needs the images in the lake bucket; the manifests and the session steps are ready ([gke-runbook.md](gke-runbook.md#15c-session-5-the-multi-source-jobs-on-the-full-set)) |
+| Multi-source image statistics and dHash dedup on the full set (GKE) | started | bronze, silver and the GX checks ran on the full set; the statistics were stopped at their time limit, as 3 executor cores need about 3.6 h for 581,002 images ([gke-runbook.md](gke-runbook.md#what-session-5-changed)) |
 | Fitzpatrick17k and SCIN | backlog | outside the time box; their terms are recorded in [sources.md](sources.md) |

@@ -26,6 +26,8 @@ Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
 | 2026-12-29 | preparation for session 4 (no cluster) | nothing in the cloud: the stream manifests, the Flink operator values and the session script (runbook step 15), tested on a local minikube cluster; the catalog dump of session 3b downloaded once to test the catalog reset on a local copy | clean at the end | none | none |
 | 2026-12-29 | session 4a: 09:55 to 10:42 UTC, about 0.77 cluster-hours, Spot 0 h, node plan `full` | cluster root: 4 resources, destroyed at the end; in the cluster: MinIO, Kafka, Apicurio, the Flink Kubernetes Operator 1.16.1, two FlinkDeployments, volumes of 20 and 10 GiB (deleted before the destroy); nothing written to the buckets | clean before the apply and after the destroy | none | partly in the December total below, to be completed; estimate about $0.3 for the cluster |
 | 2026-12-29 | session 4b: 14:22 to 15:48 UTC, about 1.44 cluster-hours, Spot about 0.3 h, node plan `full` | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey, clinic-db, Kafka, Apicurio, Debezium Connect, the Flink Kubernetes Operator, two FlinkDeployments, the writer and the freshen consumer, volumes of 20, 10 and 5 GiB (deleted before the destroy); in the catalog: the 12 `lake` rows of the deleted sample lake removed and the sample lake rebuilt; in the lake bucket: the fourth catalog dump | clean before the apply and after the destroy | none | partly in the December total below, to be completed; estimate about $0.6 for the cluster and the Spot node |
+| 2026-12-30 | preparation for session 5 (no cluster) | the 7 collection lists (93,651,830 bytes) in the landing bucket, downloaded back and sha256-checked; Spark image `b292b4a` | clean before the apply | 1 build, 1 min 27 s | about $0.01 (the download) |
+| 2026-12-30 | session 5: 10:33 to 12:15 UTC, about 1.69 cluster-hours, Spot about 1.4 h, node plan `full`; stopped at the image statistics by the 25 % rule | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey, volumes of 20 and 5 GiB (deleted before the destroy); in the catalog: `lakegcs.bronze.source_images` and the multi-source silver tables (581,002 images); in the lake bucket: the fifth catalog dump. About 122,000 image reads (Class B) for statistics that were not kept | clean before the apply and after the destroy | 2 builds in the session (`spark` `8e81340`, 1 min 36 s; `3d12719`, 1 min 31 s) | estimate about $0.8: cluster $0.68, Spot $0.08, reads $0.05, downloads $0.01; Billing to be read later |
 
 **Billing actuals so far.** Billing does not split the cost by session, so the rows are compared by day and in total (Reports, this project, gross cost, no savings; ₫25,850 to the dollar).
 
@@ -190,3 +192,28 @@ Nothing in this session ran on a VM, and no cluster existed.
 |---|---|
 | Terminal: `show_stream.py cdc`: the last change events of both CDC topics (operation, ids, event time, source time) and the window records they produced | [gke-cdc-events.png](images/gke-cdc-events.png) |
 | Terminal: `show_stream.py feast`: `feast-apply` with the push table and the 4 feature views, the freshen consumer's 4 pushes, and the lag of `feast-freshen` | [gke-feast-freshen.png](images/gke-feast-freshen.png) |
+
+### Session 5
+
+- **Scope:** the multi-source jobs on the full set (runbook step 15c): adapters, the taxonomy gate, the GX checks, image statistics for every image, dedup, a near-duplicate sample and gold.
+- **Before the cluster:** the six lists and their metadata uploaded in 27 s, downloaded back in 17 s; all 7 sha256 equal. Spark image `b292b4a` built in 1 min 27 s; offline checks passed.
+- **Pre-flight and cluster root:** the checks passed, `admin_cidrs` unchanged, leftover check clean; plan 4 to add, apply 6 min 24 s. Steps 2-10 took 3 min 22 s.
+- **Bronze, silver, GX:** `sources-bronze` 10 min 54 s: 581,002 rows, 581,002 distinct ids, every per-source count equal to the local run. `sources-silver` 7 min 0 s: gate passed, counts equal to the local run (the MILK10k label agreement needs the local folder and is not measured on GKE). `sources-gx` 2 min 23 s: 24 expectations, 0 failed, `expected_images` 581,002.
+- **Image statistics:** failed twice (a module shipped twice, then a scan of 301,989,888 pixels above Pillow's limit), each fixed (the second with image `3d12719`). The third attempt read about 114,000 images in 42.8 min (44.5 images/s on 3 executor cores) and was stopped at 44 min by the 25 % rule; the job writes at its end, so no statistics were kept. Dedup, the near-duplicate sample and gold did not run.
+- **Teardown:** 1 h 30 min after the apply. Catalog dump 19 s (three files); workloads and 2 volume claims deleted, `dp-catalog` Released, no `pvc-` disk. `terraform destroy`: 4 destroyed in 9 min 28 s, at 12:14:50 UTC. The leftover check is clean and the kubeconfig is deleted.
+
+| Step | Time | Cost estimate |
+|---|---:|---:|
+| pre-flight, lists check, image build (no cluster) | about 5 min | about $0.01 |
+| cluster apply | 6 min 24 s | $0.04 |
+| steps 2-10 | 3 min 22 s | $0.02 |
+| `sources-bronze` | 10 min 54 s | $0.08 |
+| `sources-silver` | 7 min 0 s | $0.05 |
+| `sources-gx` | 2 min 23 s | $0.02 |
+| image statistics, three attempts and two rebuilds | 55 min 52 s | $0.43 plus $0.05 of reads |
+| teardown and destroy | 10 min 56 s | $0.08 |
+| idle between steps | about 4 min | $0.03 |
+| total | about 1.69 cluster-hours | about $0.8 |
+
+The estimates use $0.40 per cluster-hour and $0.06 per Spot hour (runbook step 15c, Cost); Billing is read later.
+
