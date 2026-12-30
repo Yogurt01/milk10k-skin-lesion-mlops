@@ -70,7 +70,7 @@ spec:
     cores: 1
     coreRequest: '1'
     coreLimit: '1'
-    memory: 1536m
+    memory: 2560m
     memoryOverhead: 1536m
     serviceAccount: lake-jobs
     affinity:

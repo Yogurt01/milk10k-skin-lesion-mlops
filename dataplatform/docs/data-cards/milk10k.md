@@ -69,8 +69,8 @@ Counts from the lake (bronze, silver and gold of the multi-source jobs); no rows
 
 | Value | Pairs |
 |---|---:|
-| dhash milk10k/milk10k | 276 |
-| dhash ham10000/milk10k | 530 |
+| dhash milk10k/milk10k | 246 |
+| dhash ham10000/milk10k | 561 |
 
 **Lesions shared with other sources**
 

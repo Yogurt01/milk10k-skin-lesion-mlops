@@ -223,7 +223,7 @@ As built, one bronze job runs every adapter, because the `isic_other` adapter ne
 - **What it reads.** The full-set bronze in `lakegcs` (581,002 rows) and the images in the lake bucket.
 - **Metadata path.** Adapters, silver, the gate, dedup levels 1 and 2, pairs, gold and Feast: several short Spark jobs, about 0.5 cluster-hours of jobs.
 - **Image statistics on the full set.** These are needed for dedup level 3 and the pair features. They are the planned `full-image-stats` job of the reserve session ([gke-design.md](gke-design.md)).
-  - At the local rate of 8.9 ms per image on 4 threads, 581,002 images take about 1.4 hours. The rate on the Spot executors is not measured [verify].
+  - At the local rate of 8.9 ms per image on 4 threads, 581,002 images take about 1.4 hours. On the Spot executors it was 67.5 ms per image and core, about 3.6 h on 3 cores; the dedup now reads `source_image_hashes`, which is planned at 30-40 min ([gke-runbook.md](gke-runbook.md#plan-for-the-next-run)).
   - Reading 581,002 objects costs about $0.23 of Class B operations at $0.0004 per 1,000 ([gke-runbook.md](gke-runbook.md)).
 - **Cost.** About 2-3 cluster-hours in one session, at $0.40 an hour plus $0.06 an hour of Spot: about $1.0-1.5. That is inside the reserve session's planned "up to 3 h, up to $1.4", and the project total would stay near USD 12-13 of the USD 100 budget.
 - **Not worth a session on its own.** Without the image statistics, the metadata path gives the same answers locally, because the local metadata file is the full set's metadata.
