@@ -1,0 +1,177 @@
+"""Multi-source jobs on tiny frames (job image only): adapters and bronze checks, silver canonical rows, the map join
+with the dataset override, the gate's unmapped count, pairs, lesion overlap, the three dedup levels, and gold."""
+
+from __future__ import annotations
+
+import csv
+from datetime import datetime
+
+import pytest
+
+SNAPSHOT = [
+    # isic_id, attribution, licence, image_type, lesion, patient, d1, d2, d3, day
+    ("ISIC_0000001", "ViDIR Group", "CC-BY-NC", "dermoscopic", "IL_1", "IP_1", "Benign",
+     "Benign melanocytic proliferations", "Nevus", 0),
+    ("ISIC_0000002", "MILK study team", "CC-BY-NC", "dermoscopic", "IL_1", "IP_1", "Benign",
+     "Benign melanocytic proliferations", "Nevus", 0),
+    ("ISIC_0000003", "MILK study team", "CC-BY-NC", "clinical: close-up", "IL_1", "IP_1", "Benign",
+     "Benign melanocytic proliferations", "Nevus", 0),
+    ("ISIC_0000004", "Hospital Clinic de Barcelona", "CC-BY-NC", "dermoscopic", "IL_2", "IP_2", "Malignant",
+     "Malignant epidermal proliferations", "Squamous cell carcinoma, NOS", 0),
+    ("ISIC_0000005", "ViDIR Group", "CC-BY-NC", "dermoscopic", "IL_3", "IP_3", "Malignant",
+     "Malignant epidermal proliferations", "Squamous cell carcinoma, NOS", 0),
+    ("ISIC_0000006", "Memorial Sloan Kettering", "CC-BY", "TBP tile: close-up", "IL_4", "IP_4", "Benign",
+     None, None, None),
+    ("ISIC_0000007", "Somewhere", "CC-0", "clinical: overview", None, None, None, None, None, None),
+]  # fmt: skip
+
+
+@pytest.fixture
+def lake_inputs(spark, tmp_path):
+    from pyspark.sql import types as T
+
+    schema = T.StructType(
+        [T.StructField(n, T.StringType()) for n in ("isic_id", "attribution", "copyright_license", "image_type",
+                                                     "lesion_id", "patient_id", "diagnosis_1", "diagnosis_2",
+                                                     "diagnosis_3")]
+        + [T.StructField("acquisition_day", T.IntegerType())]
+    )  # fmt: skip
+    spark.createDataFrame(SNAPSHOT, schema).write.parquet(str(tmp_path / "meta.parquet"))
+    lists = tmp_path / "lists"
+    lists.mkdir()
+    members = {212: ["ISIC_0000001", "ISIC_0000005"], 425: ["ISIC_0000002", "ISIC_0000003"], 424: [],
+               249: ["ISIC_0000004", "ISIC_9999999"], 406: [], 390: ["ISIC_0000006"]}  # fmt: skip
+    attribution = {r[0]: r[1] for r in SNAPSHOT}
+    for cid, ids in members.items():
+        with (lists / f"collection_{cid}.csv").open("w", newline="") as handle:
+            w = csv.writer(handle)
+            w.writerow(["isic_id", "attribution", "copyright_license"])
+            for i in ids:
+                w.writerow([i, "MILK study team" if cid == 212 else attribution.get(i, "x"), "CC-BY-NC"])
+    return str(tmp_path / "meta.parquet"), str(lists)
+
+
+@pytest.fixture
+def bronze(spark, lake_inputs):
+    import bronze_sources
+    from pyspark.sql import functions as F
+    from sources import registry
+
+    rows, checks = bronze_sources.build(spark, registry.runnable(registry.load()), *lake_inputs, None)
+    return rows.withColumn("event_timestamp", F.lit(datetime(2026, 1, 1))), checks
+
+
+def test_modality_column_matches_the_host_rule(spark):
+    from sources import common, isic
+
+    values = ["dermoscopic", "clinical: close-up", "clinical: overview", "TBP tile: close-up", "RCM: tile", "", None]
+    frame = spark.createDataFrame([(v,) for v in values], "image_type string")
+    got = [r.m for r in frame.select(isic.modality_column().alias("m")).collect()]
+    assert got == [common.modality(v) for v in values]
+
+
+def test_the_adapters_cover_every_snapshot_row_once_or_more_and_report_mismatches(bronze):
+    import bronze_sources
+
+    rows, checks = bronze
+    assert checks["snapshot_rows"] == 7 and checks["distinct_isic_ids"] == 7
+    assert bronze_sources.problems(checks) == []
+    per = checks["sources"]
+    assert per["ham10000"]["rows"] == 2 and per["milk10k"]["rows"] == 2
+    assert per["bcn20000"]["list_rows_not_in_snapshot"] == 1  # ISIC_9999999 is listed but not in the snapshot
+    assert per["ham10000"]["attribution_differs_from_list"] == 2  # list says MILK study team, snapshot ViDIR
+    assert per["ham10000"]["rows_minus_published"] == 2 - 10015
+    assert per["isic_other"]["rows"] == 1 and per["isic_other"]["list_rows"] is None
+    other = rows.filter("dataset = 'isic_other'").first()
+    assert other.isic_id == "ISIC_0000007" and other.adapter == "isic_rest" and other.modality == "clinical"
+    assert rows.filter("dataset = 'isic2024'").first().modality == "tbp_tile"
+    assert rows.first().original_metadata["isic_id"] == rows.first().isic_id
+
+
+def test_silver_keeps_one_row_per_image_and_the_dataset_override_wins(spark, bronze):
+    import silver_sources
+    from sources import registry, taxonomy
+
+    rows, _ = bronze
+    order = [s.dataset for s in registry.runnable(registry.load())]
+    images = silver_sources.apply_map(silver_sources.canonical(rows, order),
+                                      silver_sources.map_frame(spark, taxonomy.load()))  # fmt: skip
+    assert images.count() == 7
+    by_id = {r.isic_id: r for r in images.collect()}
+    assert by_id["ISIC_0000005"].shared_class == "AKIEC" and by_id["ISIC_0000005"].map_scope == "ham10000"
+    assert by_id["ISIC_0000004"].shared_class == "SCCKA" and by_id["ISIC_0000004"].map_scope == "*"
+    assert by_id["ISIC_0000006"].label_level == 1 and by_id["ISIC_0000006"].shared_class is None
+    assert by_id["ISIC_0000007"].label_level == 0
+    assert all(r.label_level is not None for r in by_id.values())
+
+
+def test_an_unmapped_path_leaves_label_level_null(spark, bronze):
+    import silver_sources
+    from sources import taxonomy
+
+    rows, _ = bronze
+    mapping = [r for r in taxonomy.load() if r["diagnosis_3"] != "Nevus"]
+    images = silver_sources.apply_map(silver_sources.canonical(rows, ["ham10000", "milk10k"]),
+                                      silver_sources.map_frame(spark, mapping))  # fmt: skip
+    assert images.filter("label_level IS NULL").count() == 3
+
+
+def test_pairs_and_the_lesion_overlap(spark, bronze):
+    import silver_sources
+    from sources import registry, taxonomy
+
+    rows, _ = bronze
+    order = [s.dataset for s in registry.runnable(registry.load())]
+    images = silver_sources.apply_map(silver_sources.canonical(rows, order),
+                                      silver_sources.map_frame(spark, taxonomy.load()))  # fmt: skip
+    pairs = silver_sources.pairs(images).collect()
+    assert len(pairs) == 1 and pairs[0].clinical_isic_id == "ISIC_0000003"
+    # IL_1 has a HAM10000 and a MILK10k dermoscopic image: the MILK10k clinical image pairs with its own source's
+    assert pairs[0].dermoscopic_isic_id == "ISIC_0000002" and pairs[0].dataset == "milk10k"
+    assert pairs[0].pair_rule == "one_each" and pairs[0].day_gap == 0
+    overlap = silver_sources.overlap(images).collect()
+    assert [(r.lesion_id, r.datasets, r.images) for r in overlap] == [("IL_1", ["ham10000", "milk10k"], 3)]
+    assert overlap[0].split_group == "lesion:IL_1"
+
+
+def test_dedup_finds_each_level_and_banding_keeps_close_pairs(spark, bronze):
+    import silver_sources
+    import source_dedup
+    from sources import registry, taxonomy
+
+    rows, _ = bronze
+    order = [s.dataset for s in registry.runnable(registry.load())]
+    images = silver_sources.apply_map(silver_sources.canonical(rows, order),
+                                      silver_sources.map_frame(spark, taxonomy.load()))  # fmt: skip
+    a = "0123456789abcdef"
+    near = "0123456789abcdee"  # one bit from a
+    far = "fedcba9876543210"
+    stats = spark.createDataFrame(
+        [("ISIC_0000001", "lake_object", "s1", a), ("ISIC_0000002", "milk10k_folder", "s2", near),
+         ("ISIC_0000003", "milk10k_folder", "s3", a), ("ISIC_0000004", "lake_object", "s1", far),
+         ("ISIC_0000005", "lake_object", "s5", far)],
+        "isic_id string, image_origin string, sha256 string, dhash string",
+    )  # fmt: skip
+    listed = spark.createDataFrame(
+        [("ham10000", "ISIC_0000002", "ham10000:ISIC_0000002"), ("milk10k", "ISIC_0000002", "milk10k:ISIC_0000002")],
+        "dataset string, isic_id string, image_key string",
+    )
+    pairs, _, info = source_dedup.find(images, stats, listed, bands=8, max_distance=7, max_bucket=10)
+    got = {(r.level, r.isic_id_a, r.isic_id_b, r.distance) for r in pairs.collect()}
+    assert ("isic_id", "ISIC_0000002", "ISIC_0000002", None) in got
+    assert ("sha256", "ISIC_0000001", "ISIC_0000004", 0) in got
+    assert ("dhash", "ISIC_0000001", "ISIC_0000002", 1) in got
+    assert ("dhash", "ISIC_0000004", "ISIC_0000005", 0) in got
+    assert not any(r[0] == "dhash" and "ISIC_0000003" in r[1:3] for r in got)  # clinical: compared within its modality
+    assert info["skipped_buckets"]["buckets"] == 0
+
+
+def test_hamming_column_matches_the_host_rule(spark):
+    import source_dedup
+    from pyspark.sql import functions as F
+    from sources import common
+
+    values = [("0" * 16, "f" * 16), ("0123456789abcdef", "0123456789abcdee"), ("8000000000000000", "0" * 16)]
+    frame = spark.createDataFrame(values, "a string, b string")
+    got = [r.d for r in frame.select(source_dedup.hamming(F.col("a"), F.col("b")).alias("d")).collect()]
+    assert got == [common.hamming(a, b) for a, b in values]

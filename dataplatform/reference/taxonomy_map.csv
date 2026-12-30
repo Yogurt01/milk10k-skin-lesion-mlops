@@ -1,0 +1,78 @@
+map_version,scope,diagnosis_1,diagnosis_2,diagnosis_3,shared_class,label_level,malignant,rationale
+2,*,,,,,0,,no diagnosis
+2,*,Benign,,,,1,false,only diagnosis_1 is known
+2,*,Benign,Benign - Other,,BEN_OTH,3,false,MILK10k labels its 16 images of this path BEN_OTH
+2,*,Benign,Benign adnexal epithelial proliferations - Apocrine or Eccrine,Hidradenoma,BEN_OTH,3,false,"benign adnexal tumour; MILK10k puts the other benign adnexal tumours (supernumerary nipple, trichoblastoma, sebaceous hyperplasia) in BEN_OTH"
+2,*,Benign,Benign adnexal epithelial proliferations - Apocrine or Eccrine,Supernumerary nipple,BEN_OTH,3,false,MILK10k labels its 2 images of this path BEN_OTH
+2,*,Benign,Benign adnexal epithelial proliferations - Follicular,,BEN_OTH,3,false,benign follicular adnexal tumour without a subtype; as trichoblastoma in MILK10k
+2,*,Benign,Benign adnexal epithelial proliferations - Follicular,Trichoblastoma,BEN_OTH,3,false,MILK10k labels its 6 images of this path BEN_OTH
+2,*,Benign,Benign adnexal epithelial proliferations - Follicular,Tricholemmoma,BEN_OTH,3,false,benign follicular adnexal tumour; as trichoblastoma in MILK10k
+2,*,Benign,Benign adnexal epithelial proliferations - Follicular,Warty dyskeratoma,BEN_OTH,3,false,benign follicular lesion; as trichoblastoma in MILK10k
+2,*,Benign,Benign adnexal epithelial proliferations - Sebaceous,Sebaceous adenoma,BEN_OTH,3,false,benign sebaceous tumour; as sebaceous hyperplasia in MILK10k
+2,*,Benign,Benign adnexal epithelial proliferations - Sebaceous,Sebaceous hyperplasia,BEN_OTH,3,false,MILK10k labels its 4 images of this path BEN_OTH
+2,*,Benign,Benign epidermal proliferations,,BKL,3,false,benign epidermal proliferation without a subtype; MILK10k puts every benign epidermal subtype it has except porokeratosis in BKL
+2,*,Benign,Benign epidermal proliferations,Clear cell acanthoma,BKL,3,false,MILK10k labels its 8 images of this path BKL
+2,*,Benign,Benign epidermal proliferations,Epidermal nevus,BKL,3,false,benign keratinocytic hamartoma; as the benign epidermal subtypes in MILK10k [verify]
+2,*,Benign,Benign epidermal proliferations,Large cell acanthoma,BKL,3,false,benign keratinocytic lesion; MILK10k puts clear cell acanthoma in BKL
+2,*,Benign,Benign epidermal proliferations,Lichen planus like keratosis,BKL,3,false,MILK10k labels its 270 images of this path BKL
+2,*,Benign,Benign epidermal proliferations,Pigmented benign keratosis,BKL,3,false,map v1 row (HAM10000 bkl)
+2,*,Benign,Benign epidermal proliferations,Porokeratosis,INF,3,false,MILK10k labels its 6 images of this path INF
+2,*,Benign,Benign epidermal proliferations,Seborrheic keratosis,BKL,3,false,MILK10k labels its 680 images of this path BKL
+2,*,Benign,Benign epidermal proliferations,Solar lentigo,BKL,3,false,MILK10k labels its 126 images of this path BKL
+2,*,Benign,Benign melanocytic proliferations,Lentigo simplex,NV,3,false,ISIC places it under benign melanocytic proliferations; no MILK10k image [verify]
+2,*,Benign,Benign melanocytic proliferations,Nevus,NV,3,false,MILK10k labels its 1492 images of this path NV
+2,*,Benign,Benign soft tissue proliferations - Fibro-histiocytic,,BEN_OTH,3,false,MILK10k labels its 2 images of this path BEN_OTH
+2,*,Benign,Benign soft tissue proliferations - Fibro-histiocytic,Angiofibroma,BEN_OTH,3,false,benign fibrous lesion other than dermatofibroma; as juvenile xanthogranuloma in MILK10k
+2,*,Benign,Benign soft tissue proliferations - Fibro-histiocytic,Dermatofibroma,DF,3,false,MILK10k labels its 104 images of this path DF
+2,*,Benign,Benign soft tissue proliferations - Fibro-histiocytic,Fibroepithelial polyp,BEN_OTH,3,false,benign fibrous lesion other than dermatofibroma
+2,*,Benign,Benign soft tissue proliferations - Fibro-histiocytic,Juvenile xanthogranuloma,BEN_OTH,3,false,MILK10k labels its 6 images of this path BEN_OTH
+2,*,Benign,Benign soft tissue proliferations - Fibro-histiocytic,Scar,BEN_OTH,3,false,"benign, not a lesion class of its own"
+2,*,Benign,Benign soft tissue proliferations - Neural,Neurofibroma,BEN_OTH,3,false,benign neural tumour; no MILK10k class of its own
+2,*,Benign,Benign soft tissue proliferations - Vascular,,BEN_OTH,3,false,MILK10k labels its 4 images of this path BEN_OTH
+2,*,Benign,Benign soft tissue proliferations - Vascular,Angiokeratoma,VASC,3,false,MILK10k labels its 14 images of this path VASC
+2,*,Benign,Benign soft tissue proliferations - Vascular,Hemangioma,VASC,3,false,MILK10k labels its 68 images of this path VASC
+2,*,Benign,Benign soft tissue proliferations - Vascular,Lymphangioma,VASC,3,false,"benign vascular malformation; MILK10k puts angiokeratoma, hemangioma and pyogenic granuloma in VASC"
+2,*,Benign,Benign soft tissue proliferations - Vascular,Pyogenic granuloma,VASC,3,false,MILK10k labels its 12 images of this path VASC
+2,*,Benign,Benign soft tissue proliferations - Vascular,Vascular spider,VASC,3,false,"benign vascular lesion, as hemangioma"
+2,*,Benign,Collision - Only benign proliferations,,BEN_OTH,3,false,MILK10k labels its 14 images of this path BEN_OTH
+2,*,Benign,Cysts,,BEN_OTH,3,false,cyst without a subtype; MILK10k puts infundibular cysts in BEN_OTH
+2,*,Benign,Cysts,Infundibular or epidermal cyst,BEN_OTH,3,false,MILK10k labels its 4 images of this path BEN_OTH
+2,*,Benign,Cysts,Trichilemmal or isthmic-catagen or pilar cyst,BEN_OTH,3,false,cyst; as infundibular cysts in MILK10k
+2,*,Benign,Exogenous,,BEN_OTH,3,false,MILK10k labels its 12 images of this path BEN_OTH
+2,*,Benign,Exogenous,Foreign body granuloma,BEN_OTH,3,false,exogenous; MILK10k puts exogenous lesions without a subtype in BEN_OTH
+2,*,Benign,Exogenous,Tattoo,BEN_OTH,3,false,exogenous; as above
+2,*,Benign,Flat melanotic pigmentations - not melanocytic nevus,Cafe au lait macule or patch,BEN_OTH,3,false,"flat pigmentation, not a nevus; MILK10k puts mucosal melanotic macules in BEN_OTH"
+2,*,Benign,Flat melanotic pigmentations - not melanocytic nevus,Ink-spot lentigo,BKL,3,false,MILK10k labels its 4 images of this path BKL
+2,*,Benign,Flat melanotic pigmentations - not melanocytic nevus,Lentigo NOS,BKL,3,false,lentigo; MILK10k puts solar and ink-spot lentigo in BKL
+2,*,Benign,Flat melanotic pigmentations - not melanocytic nevus,Mucosal melanotic macule,BEN_OTH,3,false,MILK10k labels its 14 images of this path BEN_OTH
+2,*,Benign,Hemorrhagic lesions,,VASC,3,false,HAM10000 vasc includes haemorrhage (map v1 rationale)
+2,*,Benign,Hemorrhagic lesions,Hemorrhage,VASC,3,false,HAM10000 vasc includes haemorrhage (map v1 rationale)
+2,*,Benign,Inflammatory or infectious diseases,,INF,3,false,MILK10k labels its 92 images of this path INF
+2,*,Benign,Inflammatory or infectious diseases,Molluscum,INF,3,false,MILK10k labels its 2 images of this path INF
+2,*,Benign,Inflammatory or infectious diseases,Verruca,INF,3,false,viral infection; MILK10k puts molluscum in INF
+2,*,Benign,Mast cell proliferations,Mastocytosis,BEN_OTH,3,false,MILK10k labels its 4 images of this path BEN_OTH
+2,*,Indeterminate,,,,1,,only diagnosis_1 is known
+2,*,Indeterminate,Indeterminate epidermal proliferations,,,1,,indeterminate without a subtype: no class
+2,*,Indeterminate,Indeterminate epidermal proliferations,Solar or actinic keratosis,AKIEC,3,false,MILK10k labels its 246 images of this path AKIEC
+2,*,Indeterminate,Indeterminate melanocytic proliferations,Atypical Spitz tumor,,1,,indeterminate melanocytic: neither NV nor MEL; no MILK10k image
+2,*,Indeterminate,Indeterminate melanocytic proliferations,Atypical intraepithelial melanocytic proliferation,,1,,indeterminate melanocytic: neither NV nor MEL; no MILK10k image
+2,*,Indeterminate,Indeterminate melanocytic proliferations,Atypical melanocytic neoplasm,,1,,indeterminate melanocytic: neither NV nor MEL; no MILK10k image
+2,*,Indeterminate,Indeterminate melanocytic proliferations,Atypical proliferative nodules in congenital melanocytic nevus,,1,,indeterminate melanocytic: neither NV nor MEL; no MILK10k image
+2,*,Malignant,,,,1,true,only diagnosis_1 is known
+2,*,Malignant,Collision - At least one malignant proliferation,,MAL_OTH,3,true,MILK10k labels its 18 images of this path MAL_OTH
+2,*,Malignant,Malignant adnexal epithelial proliferations - Apocrine or Eccrine,Paget disease,MAL_OTH,3,true,"malignant, not BCC, SCC or melanoma"
+2,*,Malignant,Malignant adnexal epithelial proliferations - Follicular,Basal cell carcinoma,BCC,3,true,MILK10k labels its 5044 images of this path BCC
+2,*,Malignant,Malignant adnexal epithelial proliferations - Follicular,Baso-squamous carcinoma,BCC,3,true,a basal cell carcinoma variant under the same ISIC parent [verify]
+2,*,Malignant,Malignant epidermal proliferations,,,1,true,malignant epidermal without a subtype: in situ (AKIEC) or invasive (SCCKA) unknown
+2,*,Malignant,Malignant epidermal proliferations,Keratoacanthoma,SCCKA,3,true,MILK10k labels its 324 images of this path SCCKA
+2,*,Malignant,Malignant epidermal proliferations,Squamous cell carcinoma in situ,AKIEC,3,false,MILK10k labels its 360 images of this path AKIEC
+2,*,Malignant,Malignant epidermal proliferations,"Squamous cell carcinoma, Invasive",SCCKA,3,true,MILK10k labels its 622 images of this path SCCKA
+2,*,Malignant,Malignant epidermal proliferations,"Squamous cell carcinoma, NOS",SCCKA,3,true,"squamous cell carcinoma, invasion not stated; MILK10k puts invasive SCC in SCCKA and SCC in situ in AKIEC [verify]"
+2,*,Malignant,Malignant melanocytic proliferations (Melanoma),Melanoma Invasive,MEL,3,true,MILK10k labels its 510 images of this path MEL
+2,*,Malignant,Malignant melanocytic proliferations (Melanoma),Melanoma in situ,MEL,3,true,MILK10k labels its 362 images of this path MEL
+2,*,Malignant,Malignant melanocytic proliferations (Melanoma),Melanoma metastasis,MEL,3,true,MILK10k labels its 28 images of this path MEL
+2,*,Malignant,Malignant melanocytic proliferations (Melanoma),"Melanoma, NOS",MEL,3,true,map v1 row
+2,*,Malignant,Malignant soft tissue proliferations - Fibro-histiocytic,Dermatofibrosarcoma protuberans,MAL_OTH,3,true,"malignant, not BCC, SCC or melanoma"
+2,*,Malignant,Malignant soft tissue proliferations - Vascular,Kaposi sarcoma,MAL_OTH,3,true,"malignant, not BCC, SCC or melanoma"
+2,ham10000,Malignant,Malignant epidermal proliferations,"Squamous cell carcinoma, NOS",AKIEC,3,false,"HAM10000 groups Bowen's disease (intraepidermal carcinoma) with actinic keratosis as akiec: these 197 images are that group (map v1, decision of 2026-12-17)"
+2,ham10000,Benign,Benign soft tissue proliferations - Vascular,,VASC,3,false,"HAM10000 labels these images vasc and ISIC gives them no diagnosis_3 (map v1); the generic row follows MILK10k, whose 4 images of this path are BEN_OTH"

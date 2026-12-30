@@ -152,6 +152,21 @@ services:
           create_host_path: false
     mem_limit: 3g
 
+  # The multi-source jobs (docs/multi-source.md): the spark service plus the main project's MILK10k images, read in
+  # place and read-only (MILK10K_DATA_DIR; never copied into the repo or a bucket). A separate service, so that the
+  # other stages run without that folder; `make check-milk10k` checks the key before any run.
+  spark-sources:
+    extends:
+      service: spark
+    profiles: [lake-jobs]
+    volumes:
+      - type: bind
+        source: ${MILK10K_DATA_DIR:-./milk10k-data-dir-not-set}
+        target: /milk10k
+        read_only: true
+        bind:
+          create_host_path: false
+
   # ---------------------------------------------------------------- batch: synthetic OLTP source
   # SYNTHETIC outpatient records keyed to real ISIC ids (docs/batch-design.md, section 2). Logical replication is on
   # in every profile (docs/stream-design.md, section 2): wal_level=logical, slots and WAL senders for Debezium, and
@@ -489,6 +504,7 @@ services:
       REGISTRY_URL: http://schema-registry:8080/apis/ccompat/v7
     volumes:
       - ../feature_repo:/opt/dataplatform/feature_repo:ro
+      - ../spark/jobs/source_gold_ddl.py:/opt/dataplatform/jobs/source_gold_ddl.py:ro
     mem_limit: 3g
 
   # The training set with its lineage manifest (feature_repo/jobs/training_set.py): feast-tools plus a writable
@@ -500,6 +516,7 @@ services:
     environment: *feast-env
     volumes:
       - ../feature_repo:/opt/dataplatform/feature_repo:ro
+      - ../spark/jobs/source_gold_ddl.py:/opt/dataplatform/jobs/source_gold_ddl.py:ro
       - type: bind
         source: ${DP_REPORTS_DIR:-./dp-reports-dir-not-set}/training_sets
         target: /out
@@ -519,6 +536,7 @@ services:
       CLINIC_DB_PASSWORD: ${CLINIC_DB_PASSWORD:-}
     volumes:
       - ../feature_repo:/opt/dataplatform/feature_repo:ro
+      - ../spark/jobs/source_gold_ddl.py:/opt/dataplatform/jobs/source_gold_ddl.py:ro
     mem_limit: 1536m  # 827 MiB measured (a Spark driver for the offline check)
 
   # The freshen consumer (feature_repo/jobs/freshen.py): stream.lesion-activity -> Feast push to the online and the
@@ -531,6 +549,7 @@ services:
     environment: *feast-env
     volumes:
       - ../feature_repo:/opt/dataplatform/feature_repo:ro
+      - ../spark/jobs/source_gold_ddl.py:/opt/dataplatform/jobs/source_gold_ddl.py:ro
     mem_limit: 512m
     restart: unless-stopped
 
@@ -635,6 +654,7 @@ services:
       DP_RUNNER: docker
       DP_DATA_DIR: ${DP_DATA_DIR:-}
       DP_REPORTS_DIR: ${DP_REPORTS_DIR:-}
+      MILK10K_DATA_DIR: ${MILK10K_DATA_DIR:-}  # multi_source DAG only, mounted read-only
       LAKE_S3_ACCESS_KEY: ${LAKE_S3_ACCESS_KEY:-}
       LAKE_S3_SECRET_KEY: ${LAKE_S3_SECRET_KEY:-}
       CATALOG_DB_USER: ${CATALOG_DB_USER:-}
@@ -693,7 +713,8 @@ services:
 
   # Docker API proxy: the only way Airflow reaches Docker. Only the scheduler may connect (internal network docker-api,
   # never published); only the calls DockerOperator makes are allowed (ping/version, image list, create, attach, start,
-  # wait, inspect, stop, remove a container); bind mounts only from DP_DATA_DIR and DP_REPORTS_DIR. No exec, pull,
+  # wait, inspect, stop, remove a container); bind mounts only from DP_DATA_DIR, DP_REPORTS_DIR and MILK10K_DATA_DIR (the
+  # multi_source DAG's read-only MILK10k folder). No exec, pull,
   # build, volume or network call. It cannot filter a create request's body (e.g. a privileged flag): see
   # docs/orchestration-design.md, section 3. DOCKER_GID (group of the socket) is set by the Makefile.
   docker-api-proxy:
@@ -714,7 +735,7 @@ services:
       - -allowGET=^(/v[0-9.]+)?/(_ping|version|images/json|containers/[a-zA-Z0-9_.-]+/json)$$
       - -allowPOST=^(/v[0-9.]+)?/containers/(create|[a-zA-Z0-9_.-]+/(attach|start|wait|stop))$$
       - -allowDELETE=^(/v[0-9.]+)?/containers/[a-zA-Z0-9_.-]+$$
-      - -allowbindmountfrom=${DP_DATA_DIR:-/dp-data-dir-not-set},${DP_REPORTS_DIR:-/dp-reports-dir-not-set}
+      - -allowbindmountfrom=${DP_DATA_DIR:-/dp-data-dir-not-set},${DP_REPORTS_DIR:-/dp-reports-dir-not-set},${MILK10K_DATA_DIR:-/milk10k-data-dir-not-set}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [docker-api]
