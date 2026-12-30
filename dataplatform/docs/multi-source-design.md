@@ -1,6 +1,6 @@
 # Multi-source design: ISIC collections and external sets as separate sources
 
-The goal is several skin-lesion sources in one lake. Each source gets its own adapter, all of them share one diagnosis taxonomy, and some add features of their own. Nothing here is built yet: this note is the plan, with the facts it rests on. The terms of each source and the decision to use it are in [sources.md](sources.md).
+The goal is several skin-lesion sources in one lake. Each source gets its own adapter, all of them share one diagnosis taxonomy, and some add features of their own. This note is the design, with the facts it rests on. What was built, how to run it and what it measured are in [multi-source.md](multi-source.md), which also lists where the build differs from this plan. The terms of each source and the decision to use it are in [sources.md](sources.md).
 
 | Layer | What changes |
 |---|---|
@@ -63,7 +63,7 @@ Four findings shape the design:
 | `isic2024` | 390 (2024 training) | 401,059 TBP tiles | CC-BY 188,812, CC-0 28,665, CC-BY-NC 183,582 | TBP tiles | mixed licences inside one source; almost all benign (1,065 have `diagnosis_3`); full set on GKE only |
 | `isic_other` | none: what no chosen collection covers | the rest of 581,002 | per image | per image | per-source counts must add up to the snapshot |
 
-Membership lists come from `isic-cli metadata download --collections <id>`, the same tool and pin as the sample ([lake.md](lake.md#sample-download)). That is a metadata download only, and it is saved in the data folder with its sha256, like the sample's. Attribution and `image_type` rules stay as a cross-check: they reconcile for `milk10k`, `pad_ufes_20` and `isic2024`, and not for `ham10000` or `bcn20000`.
+Membership lists are a metadata download only, saved in the data folder with their sha256, like the sample's. The plan was `isic-cli metadata download --collections <id>`, as for the sample; `isic-cli` 12.8.0 now refuses to run until it is upgraded, and 13.0.0 cannot be installed (a dependency is missing from PyPI), so `make fetch-collections` reads the same lists from the public ISIC API ([sources.md](sources.md#isic-archive)). Attribution and `image_type` rules stay as a cross-check: they reconcile for `milk10k`, `pad_ufes_20` and `isic2024`, and not for `ham10000` or `bcn20000`.
 
 The smaller collections (MSK subsets, DERM12345, HIBA, MEL-SELF, the challenge sets) stay in `isic_other`. Each can become a source later by adding a row to the registry, with no new code.
 
@@ -101,8 +101,9 @@ The existing `bronze.isic_metadata` and `bronze.isic_image_objects` stay. The IS
 class Adapter(Protocol):
     dataset: str
     version: str
-    def expected_count(self) -> int: ...              # from the membership list or the source's own index
-    def read(self, spark) -> DataFrame: ...            # the source rows with their original columns
+
+    def expected_count(self) -> int: ...  # from the membership list or the source's own index
+    def read(self, spark) -> DataFrame: ...  # the source rows with their original columns
     def to_bronze(self, raw: DataFrame) -> DataFrame: ...  # the shared schema of section 3
 ```
 
@@ -200,10 +201,12 @@ An exit of 1 fails the run, as with the batch gate ([orchestration.md](orchestra
 New DAG `multi_source`, with the same runner as `lake_batch` (local Docker or GKE pods):
 
 ```text
-bronze_sources[dataset] (one mapped task per registry row with status use)
-  → reconcile_counts → silver_sources (taxonomy, modality) → gx_mapping (gate)
-  → dedup → pairs → gold_sources → data_cards → feast_apply → feast_materialize
+bronze_sources (every registry row with status use, counts reconciled in the same job)
+  → silver_sources (taxonomy gate, pairs, lesion overlap) → gx_sources (gate)
+  → source_image_stats → source_dedup → gold_sources (and the data cards) → feast_materialize_sources
 ```
+
+As built, one bronze job runs every adapter, because the `isic_other` adapter needs the lists of all the others; `feast apply` stays the existing make target.
 
 `lake_batch` stays as it is. Its task graph and the fault-run check are pinned by tests. The new DAG reads the same bronze and `silver.image_stats` and does not write them.
 

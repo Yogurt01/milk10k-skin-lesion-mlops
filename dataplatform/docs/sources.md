@@ -5,8 +5,8 @@ The sources the lake reads or could read, what their terms allow, and the decisi
 | Source | Licence or terms | Access | Size | Modality | Labels | Decision |
 |---|---|---|---|---|---|---|
 | ISIC Archive snapshot and its collections | per image: CC-0, CC-BY or CC-BY-NC, in the metadata; site terms | open, no registration | 581,002 images, 114 GB | dermoscopic, clinical, 3D total-body tiles, a few RCM | diagnosis levels 1-5, age, sex, site, Fitzpatrick type on 12,335 | **use** |
-| Derm7pt | CC BY-NC-ND 4.0 (download page) | password request form | 2,045 images | clinical and dermoscopic | diagnosis, seven-point checklist criteria | **excluded for now**: the licence does not allow sharing adapted material |
-| PH2 | **unverified**: the project page did not load | registration form (**unverified**) | 200 images (**unverified**) | dermoscopic (**unverified**) | masks, diagnosis, dermoscopic criteria (**unverified**) | **backlog**: terms not read on a primary page |
+| Derm7pt | CC BY-NC-ND 4.0 (download page) | password request form | 2,045 images | clinical and dermoscopic | diagnosis, seven-point checklist criteria | **excluded**: the licence does not allow sharing adapted material |
+| PH2 | **unverified**: the project page did not load | registration form (**unverified**) | 200 images (**unverified**) | dermoscopic (**unverified**) | masks, diagnosis, dermoscopic criteria (**unverified**) | **backlog**: no download until its terms are read on a primary page |
 | Fitzpatrick17k | CC BY-NC-SA 3.0 (README); the images belong to two third-party atlases | annotations in the repository; images from their original URLs, some broken, or a link on request | 16,577 images | clinical | 114 conditions, Fitzpatrick type | **backlog** |
 | SCIN | SCIN Data Use License | public Cloud Storage bucket | 10,000+ images from 5,000+ contributions | photos taken by the contributors | condition labels, estimated and self-reported Fitzpatrick type, estimated Monk skin tone | **backlog** |
 | DDI | Stanford research use agreement | registration and agreement | 656 images, 570 patients | clinical | biopsy-confirmed diagnosis, Fitzpatrick type | **excluded**: no derivative works |
@@ -45,9 +45,11 @@ CC-BY-NC 4.0 defines the limit in 1(i): "NonCommercial means not primarily inten
 | PAD-UFES-20 | "CC BY 4.0" for the Mendeley release; CC-BY on each of its images in the snapshot | <https://data.mendeley.com/datasets/zr7vgbcyr2/1> | "1,373 patients, 1,641 skin lesions, and 2,298 images" |
 | ISIC 2024 (SLICE-3D) | "CC-BY-NC" for the full set; "CC-BY" for the permissive subset | <https://challenge.isic-archive.com/data/> | "401,059 JPEG images"; permissive subset "217,477 JPEG images" |
 
-**Access:** open. The snapshot is on a public bucket, and the collection lists come from the public API through `isic-cli`, the same tool and pin as the sample ([lake.md](lake.md#sample-download)). Neither needs an account.
+**Access:** open. The snapshot is on a public bucket, and the image list of each collection (metadata only, no images) comes from the public API, <https://api.isic-archive.com/api/v2/images/search/>. Neither needs an account. `isic-cli` was the planned tool for the lists, but version 12.8.0 now stops with "There is a new major version of isic-cli available. You must upgrade before continuing", and 13.0.0 cannot be installed from PyPI, because its dependency `resonant-cli-oauth-client` is not published there. `make fetch-collections` therefore calls the same API endpoint and writes the same CSV layout ([multi-source.md](multi-source.md)).
 
 **Decision: use.** Each image keeps its own licence. Derived tables stay in the private lake. The repository holds only code, counts and the mapping table.
+
+**MILK10k images.** The main project's prepared MILK10k images (the 11,438 images of collections 425 and 424, from the same archive under the same CC-BY-NC terms) are read where they are, read-only, from the folder named by `MILK10K_DATA_DIR` in `dataplatform/.env`. They are never copied into the repository or the lake bucket; only statistics, hashes and the sha256 of each file are written. A job that needs the folder stops with a message naming the key when it is unset or missing.
 
 ## Derm7pt
 
@@ -62,7 +64,7 @@ Seven-point checklist dataset, Simon Fraser University.
 - **Size:** "Thumbnails of all the 2045 images" (download page). The download size and the number of cases are **unverified**.
 - **Modality:** "over 2000 clinical and dermoscopy color images" (<https://derm.cs.sfu.ca/Welcome.html>).
 - **Labels:** "composed of a diagnosis and seven-point checklist criteria labels" (repository README).
-- **Decision: excluded for now.** The licence lets the lake make adapted tables but not share them. The exclusion rule covers sources whose terms forbid sharing derived tables. A private-only use would fit the licence text, if every table, feature and image derived from it stays in the private lake and only counts are published. That is a decision still to be made, not taken here.
+- **Decision: excluded.** The licence lets the lake make adapted tables but not share them, and the exclusion rule covers sources whose terms forbid sharing derived tables. Nothing from Derm7pt is downloaded. Its feature design (the seven-point criteria as structured columns) stays in [multi-source-design.md](multi-source-design.md#8-gold-features-and-data-cards) only.
 
 ## PH2
 
