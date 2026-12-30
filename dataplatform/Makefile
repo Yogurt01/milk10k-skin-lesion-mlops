@@ -822,7 +822,7 @@ gke-helm-check: ## Render the Airflow and Flink operator charts with their value
 # Sources, adapters and the shared taxonomy: reference/sources.csv, reference/taxonomy_map.csv, spark/jobs/sources/.
 # The jobs run in service spark-sources: the spark service plus the main project's MILK10k folder, read-only. Inputs
 # under DP_DATA_DIR: the snapshot metadata (isic_archive_snapshot/ISIC_metadata.parquet) and the collection lists.
-.PHONY: check-milk10k check-sources-input fetch-collections bronze-sources silver-sources gx-sources source-image-stats \
+.PHONY: check-milk10k check-sources-input fetch-collections bronze-sources silver-sources gx-sources source-image-stats source-image-hashes \
 	source-dedup gold-sources feast-materialize-sources data-cards-docs demo-multi-source stop-multi-source
 # 2 GiB of driver heap (local mode: driver and executor in one JVM) inside the service's 3 GiB limit.
 SOURCES_RUN = $(COMPOSE) run --rm --no-deps spark-sources /opt/spark/bin/spark-submit --driver-memory 2g
@@ -849,6 +849,9 @@ gx-sources: reports-dir ## GX checkpoints of the taxonomy map and the multi-sour
 source-image-stats: check-milk10k reports-dir ## Image statistics and dHash: sample objects in MinIO, MILK10k folder in place
 	$(SOURCES_RUN) --master 'local[4]' /opt/dataplatform/jobs/source_image_stats.py --milk10k-root /milk10k
 
+source-image-hashes: check-milk10k reports-dir ## sha256 and reduced-decode dHash per chunk (the dedup input), same images
+	$(SOURCES_RUN) --master 'local[4]' /opt/dataplatform/jobs/source_image_hashes.py --milk10k-root /milk10k
+
 source-dedup: reports-dir ## Dedup by isic_id, sha256 and dHash (banded), with the known-pair and shared-lesion checks
 	$(SOURCES_RUN) /opt/dataplatform/jobs/source_dedup.py
 
@@ -873,6 +876,7 @@ demo-multi-source: ## Multi-source demo: adapters, taxonomy gate, GX, image stat
 	@$(MAKE) silver-sources
 	@$(MAKE) gx-sources
 	@$(MAKE) source-image-stats
+	@$(MAKE) source-image-hashes
 	@$(MAKE) source-dedup
 	@$(MAKE) gold-sources
 	@$(MAKE) feast-apply

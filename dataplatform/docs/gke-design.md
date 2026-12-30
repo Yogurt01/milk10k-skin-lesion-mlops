@@ -252,7 +252,7 @@ Swap stayed between 2.7 and 3.0 GiB throughout. Nothing changed touches phase 1.
 
 | Pool | Machines | What runs there | Why |
 |---|---|---|---|
-| `core` | 2 × e2-standard-4 (4 vCPU, 16 GB each), on demand, fixed | operators, MinIO, catalog-db, Valkey, Kafka and the CDC stack, Flink JobManager and TaskManager, Airflow and its task pods, Spark drivers | stateful or long-running work must not be preempted during a demo |
+| `core` | 2 × e2-standard-4 (4 vCPU, 16 GB each), on demand, fixed | operators, MinIO, catalog-db, Valkey, Kafka and the CDC stack, Flink JobManager and TaskManager, Airflow and its task pods, Spark drivers, and up to 3 executors of `sources-image-hashes` (limits equal to requests, inside a core budget that a test checks) | stateful or long-running work must not be preempted during a demo |
 | `batch` | 1 × e2-standard-4 Spot, autoscaling 0-1, tainted `batch=spot:NoSchedule` | Spark executors of the full-set jobs, the unpack job | executors are disposable (Spark retries lost tasks) and the unpack resumes from its markers; the pool scales to 0 when idle |
 
 - **Memory on `core`:** about 15 GB of the about 26 GB that two nodes offer to pods. That covers about 1.5 GB of GKE system pods and up to 3 GB for one task pod. The stream and batch stacks run in different sessions.

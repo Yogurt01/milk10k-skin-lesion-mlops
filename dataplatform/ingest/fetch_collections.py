@@ -55,10 +55,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--only", default="", help="comma-separated collection ids (default: every registry id)")
     parser.add_argument("--check", action="store_true", help="only check that the snapshot metadata and lists exist")
+    parser.add_argument(
+        "--subdir",
+        default=SUBDIR,
+        help=f"folder under DP_DATA_DIR (default {SUBDIR}; another one keeps lists the adapters do not read apart)",
+    )
     args = parser.parse_args(argv)
     ids = [int(x) for x in args.only.split(",") if x] or collection_ids(REGISTRY)
+    if "/" in args.subdir or args.subdir.startswith("."):
+        sys.exit("--subdir must be one folder name under DP_DATA_DIR")
     root = data_dir(HERE.parent / ".env")
-    base = root / SUBDIR
+    base = root / args.subdir
     if args.check:
         missing = [
             f"collection list {c} (make fetch-collections)" for c in ids if not (base / f"collection_{c}.csv").is_file()

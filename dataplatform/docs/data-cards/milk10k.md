@@ -1,6 +1,6 @@
 # Data card: milk10k
 
-Counts from the lake (bronze, silver and gold of the multi-source jobs); no rows or images. Terms: [isic-archive](../sources.md#isic-archive). Taxonomy map version 2. Catalog `lake` on the laptop: all 581,002 metadata rows; image statistics only for the images on this machine (the sample objects and the MILK10k folder).
+Counts from the lake (bronze, silver and gold of the multi-source jobs); no rows or images. Terms: [isic-archive](../sources.md#isic-archive). Taxonomy map version 2. Catalog `lake` on the laptop: all 581,002 metadata rows; image statistics only for the images on this machine (the sample objects and the MILK10k folder), and `has_image_stats` false for the others by design.
 
 | Count | Value |
 |---|---:|
@@ -69,8 +69,8 @@ Counts from the lake (bronze, silver and gold of the multi-source jobs); no rows
 
 | Value | Pairs |
 |---|---:|
-| dhash milk10k/milk10k | 276 |
-| dhash ham10000/milk10k | 530 |
+| dhash milk10k/milk10k | 256 |
+| dhash ham10000/milk10k | 516 |
 
 **Lesions shared with other sources**
 

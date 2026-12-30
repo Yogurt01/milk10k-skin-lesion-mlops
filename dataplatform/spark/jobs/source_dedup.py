@@ -3,7 +3,7 @@
 
 Levels:
     isic_id  the same ISIC image listed by two sources (bronze.source_images; metadata only)
-    sha256   two different images with the same file bytes (silver.source_image_stats)
+    sha256   two different images with the same file bytes (silver.source_image_hashes)
     dhash    two different images whose 64-bit dHash differ in at most --max-distance bits. Candidates are blocked:
              the hash is split into --bands bands, and only images sharing a band and a modality are compared,
              so no full cross product. With bands = max-distance + 1 every pair within the distance shares a band
@@ -157,6 +157,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--namespace", default="lake.silver")
     parser.add_argument("--bronze", default="lake.bronze.source_images")
+    parser.add_argument("--hashes", default="", help="sha256 and dHash table (default <namespace>.source_image_hashes)")
     parser.add_argument("--bands", type=int, default=4)
     parser.add_argument("--max-distance", type=int, default=3)
     parser.add_argument("--max-bucket", type=int, default=2000)
@@ -179,7 +180,8 @@ def main() -> int:
         images = spark.table(f"{ns}.source_images").select(
             "isic_id", "image_key", "primary_dataset", "modality", "lesion_id", "event_timestamp"
         )
-        stats = spark.table(f"{ns}.source_image_stats").select("isic_id", "image_origin", "sha256", "dhash")
+        hashes = args.hashes or f"{ns}.source_image_hashes"
+        stats = spark.table(hashes).select("isic_id", "image_origin", "sha256", "dhash")
         event = images.select(F.max("event_timestamp")).first()[0]
 
         bronze = spark.table(args.bronze).select("dataset", "isic_id", "image_key")
@@ -201,7 +203,7 @@ TBLPROPERTIES ('format-version' = '2', 'write.parquet.compression-codec' = 'zstd
         props = {
             "job": "source-dedup",
             "ingest-run-id": run_id,
-            "source-tables": lineage(spark, [f"{ns}.source_images", f"{ns}.source_image_stats", args.bronze]),
+            "source-tables": lineage(spark, [f"{ns}.source_images", hashes, args.bronze]),
         }
         result = upsert(spark, table, conform(spark, pairs, table), KEYS, run_id, delete_missing=True, properties=props)
         written = spark.table(table)

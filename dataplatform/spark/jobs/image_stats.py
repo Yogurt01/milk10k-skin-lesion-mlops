@@ -28,6 +28,8 @@ import numpy as np
 from PIL import Image
 
 STATS_VERSION = 1
+HASH_VERSION = 3  # reduced_dhash; version 1 is the dHash of compute_stats, 2 had no minimum decode side
+MIN_DECODE_SIDE = 64  # the reduced JPEG decode keeps at least this many pixels on its shorter side
 MAX_SIDE = 1024
 # The archive holds scans of 301,989,888 pixels, above Pillow's default bomb limit (178,956,970); JPEG draft
 # mode decodes them at a fraction of their size. The images come from the ISIC Archive and are sha256-checked.
@@ -64,9 +66,8 @@ def difference_hash(image: Image.Image) -> str:
     return f"{int(''.join('1' if b else '0' for b in bits), 2):016x}"
 
 
-def compute_stats(data: bytes) -> dict:
-    """All statistics of one encoded image (pure function: bytes in, numbers out)."""
-    image = Image.open(io.BytesIO(data))
+def decoded_rgb(image: Image.Image) -> Image.Image:
+    """The decode the statistics use: at most MAX_SIDE on the long side (JPEG draft mode, then a thumbnail), RGB."""
     width, height = image.size
     if max(width, height) > MAX_SIDE:
         image.draft("RGB", (MAX_SIDE, MAX_SIDE))
@@ -75,7 +76,35 @@ def compute_stats(data: bytes) -> dict:
         if image.mode not in ("L", "RGB"):
             image = image.convert("RGB")
         image.thumbnail((MAX_SIDE, MAX_SIDE))
-    rgb_image = image.convert("RGB")
+    return image.convert("RGB")
+
+
+def reduced_dhash(data: bytes) -> dict:
+    """Size and 64-bit dHash only (HASH_VERSION 3), from a reduced decode: a JPEG is decoded in greyscale at the
+    largest DCT reduction (up to 1/8) that keeps at least MIN_DECODE_SIDE pixels on both sides (an image smaller than
+    twice that is decoded at full size); other formats take the statistics' decode, so their hash equals the one of
+    compute_stats (version 1)."""
+    image = Image.open(io.BytesIO(data))
+    width, height = image.size
+    if image.format == "JPEG":
+        image.draft("L", (MIN_DECODE_SIDE, MIN_DECODE_SIDE))
+        small = image
+    else:
+        small = decoded_rgb(image)
+    return {
+        "width": width,
+        "height": height,
+        "decoded_width": small.size[0],
+        "decoded_height": small.size[1],
+        "dhash": difference_hash(small),
+    }
+
+
+def compute_stats(data: bytes) -> dict:
+    """All statistics of one encoded image (pure function: bytes in, numbers out)."""
+    image = Image.open(io.BytesIO(data))
+    width, height = image.size
+    rgb_image = decoded_rgb(image)
     rgb = np.asarray(rgb_image, dtype=np.float32)
     mean, std = rgb.mean(axis=(0, 1)), rgb.std(axis=(0, 1))
     luminance = rgb @ LUMA

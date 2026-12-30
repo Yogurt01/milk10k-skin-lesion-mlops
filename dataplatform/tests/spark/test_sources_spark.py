@@ -242,3 +242,35 @@ def test_hamming_column_matches_the_host_rule(spark):
     frame = spark.createDataFrame(values, "a string, b string")
     got = [r.d for r in frame.select(source_dedup.hamming(F.col("a"), F.col("b")).alias("d")).collect()]
     assert got == [common.hamming(a, b) for a, b in values]
+
+
+def test_hash_partition_checks_sha256_and_hashes_from_the_reduced_decode(spark, tmp_path):
+    import hashlib
+
+    import image_stats
+    import source_image_hashes
+    from PIL import Image
+
+    jobs = Path(source_image_hashes.__file__).parent
+    for module in ("image_stats.py", "source_image_stats.py", "source_image_hashes.py"):  # for the Python workers
+        spark.sparkContext.addPyFile(str(jobs / module))
+    rows = []
+    for i, colour in enumerate(["red", "navy"], start=1):
+        path = tmp_path / f"ISIC_000000{i}.jpg"
+        Image.new("RGB", (640, 480), colour).save(path)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        rows.append((f"ISIC_000000{i}", "lake_object", f"file://{path}", digest, i % 2))
+    todo = spark.createDataFrame(
+        rows, "isic_id string, image_origin string, uri string, expected_sha256 string, chunk int"
+    )
+    schema = "isic_id string, image_origin string, chunk int, sha256 string, file_bytes long, " + ", ".join(
+        f"{n} {k}" for n, k in source_image_hashes.HASH_COLUMNS
+    )
+    got = {r.isic_id: r for r in todo.mapInPandas(source_image_hashes.hash_partition, schema).collect()}
+    assert got["ISIC_0000001"].sha256 == rows[0][3] and got["ISIC_0000002"].chunk == 0
+    assert (got["ISIC_0000001"].decoded_width, got["ISIC_0000001"].decoded_height) == (160, 120)
+    data = (tmp_path / "ISIC_0000001.jpg").read_bytes()
+    assert got["ISIC_0000001"].dhash == image_stats.reduced_dhash(data)["dhash"]
+    bad = spark.createDataFrame([(*rows[0][:3], "0" * 64, 1)], todo.schema)
+    with pytest.raises(Exception, match="sha256 differs from bronze"):
+        bad.mapInPandas(source_image_hashes.hash_partition, schema).collect()

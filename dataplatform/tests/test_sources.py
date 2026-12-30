@@ -278,3 +278,8 @@ def test_gke_cards_render_from_the_gold_log_with_notes_and_the_labelled_sample(t
     assert "not labelled yet." in (out / "ham10000.md").read_text()
     assert render_data_cards.main(["--gold-log", str(tmp_path / "none.log"), "--bronze", str(bronze),
                                    "--out", str(out)]) == 2  # fmt: skip
+
+
+def test_the_fetcher_keeps_other_lists_in_one_named_folder():
+    with pytest.raises(SystemExit):
+        fetch_collections.main(["--only", "67", "--subdir", "../elsewhere"])
