@@ -44,7 +44,7 @@ Sources are rows of [`reference/sources.csv`](../reference/sources.csv). Only ro
 
 - **The totals add up.** The rows sum to 581,002, the snapshot's rows, with 581,002 distinct ids. No image is in two lists.
 - **Published counts differ for two sources.** These differences are recorded in the data cards and in `bronze-counts.json`, not corrected:
-  - HAM10000's collection 212 lists 11,720 images, not the 10,015 of the 2018 training set;
+  - HAM10000's collection 212 lists 11,720 images, not the 10,015 of the 2018 training set. The other 1,705 are the challenge's test (1,512, collection 67) and validation (193, collection 73) images, matched id by id; a model scored on that test set must leave them out of training;
   - BCN20000's collection 249 lists 18,946 images, not the paper's 19,424.
 - **Attribution differs from the lists.** On all 11,720 `ham10000` rows the list's attribution differs from the snapshot's, and on 65,218 `isic2024` rows. The licence differs on none.
 - **One list held line breaks.** Two free-text fields of collection 390 contain line breaks inside quotes. The lists are read in multi-line mode, which a first run showed is needed (401,061 rows, 2 of them not ISIC ids, until it was set).
