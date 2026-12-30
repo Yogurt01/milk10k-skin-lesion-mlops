@@ -6,10 +6,26 @@ A card is the dict that gold_sources.card() returns, optionally with `notes` (re
 
 from __future__ import annotations
 
+import csv
+from pathlib import Path
+
+NOTES = Path(__file__).resolve().parents[2] / "reference" / "card_notes.csv"
+IMAGE_NOTES = Path("/opt/dataplatform/reference/card_notes.csv")
 CATALOGS = {
-    "lake": "Catalog `lake`: the local sample; image statistics only for the images on this machine.",
+    "lake": "Catalog `lake` on the laptop: all 581,002 metadata rows; image statistics only for the images on this "
+    "machine (the sample objects and the MILK10k folder).",
     "lakegcs": "Catalog `lakegcs`: the full set on GKE, with image statistics for every image.",
 }
+
+
+def notes(path: Path | None = None) -> dict[str, list[str]]:
+    """dataset -> its notes (reference/card_notes.csv; the image's copy when the job runs in the image)."""
+    path = path or (IMAGE_NOTES if IMAGE_NOTES.is_file() else NOTES)
+    found: dict[str, list[str]] = {}
+    with path.open(newline="", encoding="utf-8") as handle:
+        for row in csv.DictReader(handle):
+            found.setdefault(row["dataset"], []).append(row["note"])
+    return found
 
 
 def markdown(c: dict) -> str:

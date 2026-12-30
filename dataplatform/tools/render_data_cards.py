@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "spark" / "jobs"))
 
-from source_cards import markdown  # noqa: E402
+from source_cards import markdown, notes  # noqa: E402
 
 PREFIX = "DATA_CARD "
 LABELS = ("same", "different")
@@ -26,14 +26,6 @@ LABELS = ("same", "different")
 
 def cards_from_log(text: str) -> list[dict]:
     return [json.loads(line[line.index(PREFIX) + len(PREFIX) :]) for line in text.splitlines() if PREFIX in line]
-
-
-def notes(path: Path) -> dict[str, list[str]]:
-    found: dict[str, list[str]] = {}
-    with path.open(newline="", encoding="utf-8") as handle:
-        for row in csv.DictReader(handle):
-            found.setdefault(row["dataset"], []).append(row["note"])
-    return found
 
 
 def sample_summary(report: dict, labels: Path | None) -> dict:

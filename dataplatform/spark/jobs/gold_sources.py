@@ -28,7 +28,7 @@ from catalog_session import catalog_session
 from lake_merge import append_versions, conform, lineage, record_hash
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
-from source_cards import markdown
+from source_cards import markdown, notes
 from source_gold_ddl import KEYS, PAIR_STATS, STATS, column_names, ddl
 from sources import registry
 
@@ -164,6 +164,7 @@ def card(spark, silver: str, gold: str, source, reports: dict) -> dict:
         "pairs": counts(pairs, "pair_rule"),
         "images_with_statistics": stats.count(),
         "map_version": reports.get("silver", {}).get("map_version"),
+        "notes": notes().get(source.dataset, []),
     }
 
 
