@@ -90,6 +90,8 @@ spec:
       effect: NoSchedule
     template:
       spec:
+        containers:
+        - name: spark-kubernetes-executor
         topologySpreadConstraints:
         - maxSkew: 1
           minDomains: 2

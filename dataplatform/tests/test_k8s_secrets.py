@@ -260,6 +260,8 @@ def test_spread_executors_have_fixed_limits_and_leave_core_its_budget(name):
     terms = executor["affinity"]["nodeAffinity"]["requiredDuringSchedulingIgnoredDuringExecution"]["nodeSelectorTerms"]
     assert terms == [{"matchExpressions": [{"key": "pool", "operator": "In", "values": ["core", "batch"]}]}]
     assert SPOT_TOLERATION in executor["tolerations"]
+    # Spark loads the template's container list (a NullPointerException without it) and uses its first entry
+    assert executor["template"]["spec"]["containers"] == [{"name": "spark-kubernetes-executor"}]
     (spread,) = executor["template"]["spec"]["topologySpreadConstraints"]
     assert spread["topologyKey"] == "pool" and spread["maxSkew"] == 1 and spread["minDomains"] == 2
     assert spread["whenUnsatisfiable"] == "DoNotSchedule"
