@@ -19,7 +19,7 @@ spec:
   - --namespace
   - lakegcs.silver
   - --out
-  - gs://GKE_PROJECT-dp-lake/reports/session-5/near-dup-sample
+  - gs://GKE_PROJECT-dp-lake/reports/session-6/near-dup-sample
   - --count
   - '30'
   - --seed
