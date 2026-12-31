@@ -795,6 +795,8 @@ Session 7 ran steps 0-10, step 14, its second apply and step 15. Step 15 stopped
 
 **Why step 15 stopped.** Not known. The driver log at the default log level does not name the stage that ran after the blocking: the write of the pairs (the 1.69 million close pairs joined twice to the image table, then the merge). The exact-duplicate join is not the cause: read offline from the table files, the 581,002 files have 581,002 different sha256 values, and the largest group of equal dHash values holds 160 images. The 1.69 million close pairs are themselves a finding: on the full set, 3 bits of a 64-bit dHash do not pick out near duplicates, and the skipped buckets mean the count is not complete.
 
+After the session the candidates were computed offline from the hashes table, with no bucket skipped: 5,287,887 pairs within 3 bits ([multi-source.md](multi-source.md#full-set-computed-offline-from-the-hashes-table)).
+
 **Cluster-hours.** Measured: about 0.75 cluster-hours (apply 07:25:05 to destroy 08:10:16 UTC) and about 0.6 Spot hours (the batch node from the first executors to the destroy, not from Billing).
 
 ## End of the block

@@ -1,6 +1,6 @@
 # Data card: isic_other
 
-Counts from the lake (bronze, silver and gold of the multi-source jobs); no rows or images. Terms: [isic-archive](../sources.md#isic-archive). Taxonomy map version 2. Catalog `lake` on the laptop: all 581,002 metadata rows; image statistics only for the images on this machine (the sample objects and the MILK10k folder), and `has_image_stats` false for the others by design. Duplicate pairs are counted on these images only: the dedup, the near-duplicate sample and gold on the full set are postponed ([postponed.md](../postponed.md)).
+Counts from the lake (bronze, silver and gold of the multi-source jobs); no rows or images. Terms: [isic-archive](../sources.md#isic-archive). Taxonomy map version 2. Catalog `lake` on the laptop: all 581,002 metadata rows; image statistics only for the images on this machine (the sample objects and the MILK10k folder), and `has_image_stats` false for the others by design. Duplicate pairs are counted on these images only; the full-set near-duplicate candidates below were computed offline from the hashes table, and gold on the full set is postponed ([postponed.md](../postponed.md)).
 
 | Count | Value |
 |---|---:|
@@ -94,3 +94,16 @@ Counts from the lake (bronze, silver and gold of the multi-source jobs); no rows
 |---|---:|
 | nearest_day | 1,257 |
 | one_each | 283 |
+
+**Near-duplicate candidates on the full set (computed offline from the hashes table)**
+
+Pairs of images of one modality whose 64-bit dHash differ by at most the given bits, over all 581,002 images, with no bucket skipped; candidates to review, not confirmed duplicates.
+
+| Other source | distance 0 | at most 1 bit | at most 3 bits |
+|---|---:|---:|---:|
+| bcn20000 | 242 | 1,248 | 14,660 |
+| ham10000 | 2,265 | 20,702 | 368,801 |
+| isic2024 | 0 | 2 | 469 |
+| isic_other (within the source) | 39,370 | 263,742 | 4,785,409 |
+| milk10k | 22 | 410 | 15,252 |
+| pad_ufes_20 | 1 | 11 | 123 |
