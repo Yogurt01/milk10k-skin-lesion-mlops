@@ -60,6 +60,7 @@ spec:
     envFrom:
     - secretRef:
         name: lake-job-credentials
+    memoryOverhead: 2g
   executor:
     instances: 3
     cores: 1

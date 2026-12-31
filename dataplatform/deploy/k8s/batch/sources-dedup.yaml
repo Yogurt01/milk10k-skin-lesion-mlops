@@ -52,7 +52,7 @@ spec:
   timeToLiveSeconds: 7200
   driver:
     cores: 1
-    memory: 3g
+    memory: 4g
     serviceAccount: lake-jobs
     nodeSelector:
       pool: core
@@ -62,11 +62,12 @@ spec:
     envFrom:
     - secretRef:
         name: lake-job-credentials
+    memoryOverhead: 1g
   executor:
-    instances: 3
-    cores: 1
-    memory: 2560m
-    memoryOverhead: 1536m
+    instances: 1
+    cores: 3
+    memory: 6g
+    memoryOverhead: 2g
     serviceAccount: lake-jobs
     nodeSelector:
       pool: batch
