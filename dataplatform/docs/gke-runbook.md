@@ -760,7 +760,7 @@ Session 6 ran the plan above: steps 0-10, then step 14. Step 14 failed on its th
 
 ### Plan for session 7
 
-Session 7 runs steps 0-10, then the 10 missing chunks of step 14, a second apply of step 14 that must write nothing, and steps 15-22.
+Session 7 runs on image `spark:4.1.4-iceberg1.12.0-py3.12-7b7e3a0` (built in 2 min 11 s): steps 0-10, then the 10 missing chunks of step 14, a second apply of step 14 that must write nothing, and steps 15-22.
 
 **What changed since session 6.**
 
