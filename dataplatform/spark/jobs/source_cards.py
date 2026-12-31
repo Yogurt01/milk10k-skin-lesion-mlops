@@ -15,11 +15,11 @@ CATALOGS = {
     "lake": "Catalog `lake` on the laptop: all 581,002 metadata rows; image statistics only for the images on this "
     "machine (the sample objects and the MILK10k folder), and `has_image_stats` false for the others by design. "
     "Duplicate pairs are counted on these images only; the full-set near-duplicate candidates below were computed "
-    "offline from the hashes table, and gold on the full set is postponed ([postponed.md](../postponed.md)).",
-    "lakegcs": "Catalog `lakegcs`: the full set on GKE. Image statistics exist for the local sample only, so "
-    "`has_image_stats` is false on the full set by design; sha256 and dHash cover every image "
-    "(`source_image_hashes`); the near-duplicate candidates were computed offline from them, and gold on the full "
-    "set is postponed ([postponed.md](../postponed.md)).",
+    "offline from the hashes table; the cards of the full set come from the GKE run.",
+    "lakegcs": "Catalog `lakegcs`: the full set on GKE. sha256 and dHash cover every image "
+    "(`source_image_hashes`), and the duplicate pairs are the full set's, dHash within 1 bit. Image statistics "
+    "exist for 344,723 of the 581,002 images: the job wrote 38 of its 64 chunks before its time limit, so "
+    "`has_image_stats` is false for the others ([postponed.md](../postponed.md)).",
 }
 
 
@@ -76,10 +76,12 @@ def markdown(c: dict) -> str:
     ]
     sample = c.get("dhash_sample")
     if sample:
+        k = sample["max_distance"]
+        scope = "from two different sources" if sample.get("cross_source") else "over all sources"
         lines += [
             "**Near-duplicate candidates checked by hand**",
             "",
-            f"{sample['pairs']} random dHash pairs at most {sample['max_distance']} bits apart, over all sources "
+            f"{sample['pairs']} random dHash pairs at most {k} bit{'s' * (k != 1)} apart, {scope} "
             f"(seed {sample['seed']}), were labelled by eye without the lesion ids: "
             + (
                 f"{sample['same']} of {sample['labelled']} show the same picture, a precision of "

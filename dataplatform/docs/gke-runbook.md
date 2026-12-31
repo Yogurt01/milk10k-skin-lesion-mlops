@@ -851,6 +851,25 @@ The download was 75.7 MB of internet egress, about $0.01.
 
 **Cluster-hours and cost.** Expected about 2.7 cluster-hours and 2.4 Spot hours: about $1.07 and $0.14, plus 581,002 image reads (about $0.23), so about $1.45. With every step at its limit, about 3.5 cluster-hours and $1.85; at the 4 h box, about $2.05. The estimates use $0.40 per cluster-hour, $0.06 per Spot hour and $0.0004 per 1,000 reads; Billing is read later.
 
+### What session 8 changed
+
+Session 8 ran steps 0-10, the dedup, the sample, the statistics up to their limit, gold and the export, then the teardown. Every step but the statistics finished inside its limit.
+
+| Step | What happened | Time (limit) |
+|---:|---|---|
+| before | ISIC 2018 lists uploaded, sha256 equal after a download; Cloud Build of `spark:4.1.4-iceberg1.12.0-py3.12-2d4abc0` | build 2 min 6 s |
+| 0-10 | pre-flight and leftover check clean; plan 4 to add; apply 6 min 24 s; steps 2-10 3 min 26 s; the core nodes had the same free room as in session 7 (2.27 vCPU and 9.15 GiB after the statistics driver and 3 executors) | 10 min 38 s (15 min) |
+| 15 | dedup: 6,998,126 band comparisons, largest bucket 992, no bucket skipped, 299,811 pairs inserted. Per source pair, the counts and the same-lesion split equal the offline search (15 source pairs, no difference). No sha256 pair | 5 min 15 s (15 min) |
+| 16 | 30 cross-source pairs within 1 bit (27 `ham10000`/`isic_other`, 3 `bcn20000`/`isic_other`; 26 at 1 bit, 4 at 0), copied out of the lake bucket with `pairs.csv`; `key.csv` kept in a separate folder; the copy in the bucket removed | 1 min 45 s (6 min 15 s) |
+| 17a | statistics: 38 of 64 chunks, 344,723 images, 204-236 s per chunk, then stopped at the limit; the chunks stay. 142.7 ms per image and core, against 67.5 planned; executors at 0.5-0.98 of a core each | 2 h 18 min 26 s (2 h 18 min) |
+| 17b | gold on the full set: COMPLETED, three tables, one card line per source | 7 min 55 s (12 min 30 s) |
+| 17c | export `gold-935e104fdb37`: 7 Parquet files and the manifest; `source_image_features` and `source_image_labels` 581,002 rows each, `lesion_pair_features` 2,601. Read back with boto3 (the bucket's XML API) and pyarrow: every sha256, size and row count equal to the manifest | 1 min 55 s (10 min) |
+| 18-22 | catalog dump 25 s; volumes off; destroy 9 min 30 s; leftover check clean; kubeconfig removed | 11 min 25 s |
+
+**Why the statistics were slower than planned.** Not known. The hashes job, with the same reads and little compute, took about 60 ms per image and core in session 7. If the reads cost the same here, the statistics themselves took about 80 ms per image on a GKE core, about 3.5 times this machine's one-core time; the plan had assumed at most 81 ms in all [verify]. The 26 chunks left (236,279 images) would take about 1 h 32 min at the measured rate, and a new apply skips the 38 that are written. `has_image_stats` is false for those images, and `lesion_pair_features` has a row only where both images of a pair have statistics: 2,601 of the 5,719 MILK10k lesions on the full set, all 5,719 in the local catalog, which has the MILK10k folder.
+
+**Cluster-hours.** Measured: about 2.95 cluster-hours (apply 10:23:07 to destroy 13:20:06 UTC) and about 2.77 Spot hours (the batch node from the dedup's executor to the destroy, not from Billing).
+
 ## End of the block
 
 ```bash
