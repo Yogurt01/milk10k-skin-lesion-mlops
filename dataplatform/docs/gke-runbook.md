@@ -799,6 +799,58 @@ After the session the candidates were computed offline from the hashes table, wi
 
 **Cluster-hours.** Measured: about 0.75 cluster-hours (apply 07:25:05 to destroy 08:10:16 UTC) and about 0.6 Spot hours (the batch node from the first executors to the destroy, not from Billing).
 
+### Plan for session 8
+
+Session 8 runs steps 0-10, then the dedup, the near-duplicate sample, the image statistics, gold and its export on the full set, then the teardown (18-22). A step that fails or runs over its limit is stopped; what it finished stays.
+
+**Before the session (no cluster).**
+
+1. The two ISIC 2018 Task 3 lists (test, collection 67, 1,512 images; validation, collection 73, 193 images) in the landing bucket, for the `isic2018_split` flag of gold (3 objects, metadata only):
+
+   ```bash
+   r gcloud storage cp "$DP_DATA_DIR"/isic_collections_ham_splits/collection_67.csv "$DP_DATA_DIR"/isic_collections_ham_splits/collection_73.csv \
+     "$DP_DATA_DIR/isic_collections_ham_splits/collections.meta.json" "gs://$GKE_PROJECT-dp-landing/isic_collections_ham_splits/"
+   ```
+
+2. The Spark image with the jobs below: build as in item 2 of *Before the session*, set the new tag in the nine `sources-*.yaml` manifests, then the offline checks of item 3.
+
+**What changed since session 7.**
+
+- *Dedup:* 2 bands of 32 bits and at most 1 bit, chosen from the full-set counts ([multi-source.md](multi-source.md#threshold-for-the-full-set-job)). Locally on the copied tables: 44 s, 6,998,126 band comparisons, largest bucket 992, no bucket skipped, 299,811 pairs, equal to the offline search.
+- *Watchdog:* the multi-source manifests set `DP_WATCHDOG_SECONDS=600`. Progress is a change in the active jobs, the active stages, the finished tasks, or the bytes the active stages read, write and shuffle. The driver gets a task's byte counts when the task ends (measured locally: a 30 s task showed 0 bytes until it ended), so one task longer than the limit still counts as a stall. 600 s is about 20 times the longest local dedup task (30.5 s). The stop line names the active stages: with a 2 s limit, the local dedup stopped with exit 4 and named stage 73 (`localCheckpoint`).
+- *Statistics:* `source_image_stats.py` writes per chunk like the hashes (64 chunks, one commit each; a new apply skips the finished ones) from pinned snapshots, on 6 executors (3 on the Spot node, 3 on `core`) with 32 reads in flight and at most 1.5 GiB of image bytes held per executor. The decode runs one image at a time per executor.
+- *Sample:* 30 pairs from two different sources within 1 bit (22,446 candidates), seed 30, written to `reports/session-8/near-dup-sample`.
+- *Gold:* the columns for the model and the export ([multi-source.md](multi-source.md#gold-feast-and-the-data-cards)); `sources-gold-export.yaml` writes `gs://$GKE_PROJECT-dp-lake/exports/gold/<version>/`.
+
+**Statistics benchmark with real reads.** 500 full-set images in a seeded draw (354 `isic2024`, 111 `isic_other`, 12 `ham10000`, 12 `milk10k`, 11 `bcn20000`; 75,656,751 bytes), read from the lake bucket on this machine with the job's reader, one HTTPS request per object:
+
+| Measure | Value |
+|---|---:|
+| read, one at a time (median), from outside the bucket's region | 1,119 ms |
+| read, 32 in flight, per image | 40.6 ms |
+| statistics on one core, the draw | 22.2 ms per image |
+| statistics per source: `isic2024`, `ham10000`, `milk10k`, `isic_other`, `bcn20000` | 1.3, 18.3, 18.7, 82.1, 97.9 ms |
+| statistics, weighted by the full set's sources (`pad_ufes_20` at 53.0 ms from the earlier benchmark) | 24.2 ms per image |
+| reduced dHash on one core | 1.9 ms per image |
+
+The download was 75.7 MB of internet egress, about $0.01.
+
+**Projection for GKE.** The reads on GKE stay inside the region, so the read times above do not carry over; the session runs give the time per image and core instead. The hashes job (the same read loop, little compute) took about 60 ms per image and core in session 7. The old statistics job took 67.5 ms in session 5, CPU-bound, on the 200,000 lowest ids, whose mix costs 30.8 ms on one core here against 24.2 ms for the full set. So the statistics should take 60-81 ms per image and core: 60 if the compute hides under the reads, 81 if it adds to the hashes job's time at this machine's core speed [assumption]. At 67.5 ms, 581,002 images on 6 cores take about 1 h 49 min (range 1 h 37 min to 2 h 11 min). Planned at 1 h 50 min; limit 2 h 18 min.
+
+| # | Step | Expected | Limit |
+|---:|---|---|---|
+| 0-10 | as in session 7, with the core reading at step 10 | about 10 min | 15 min |
+| 15 | `sources-dedup.yaml` | about 5 min: `dedup_blocking` with 6,998,126 band comparisons, largest bucket 992, `skipped_buckets` 0, 299,811 close pairs; then COMPLETED | 15 min |
+| 16 | `sources-dup-sample.yaml`; copy `reports/session-8/near-dup-sample` as in step 16 of session 5 | 5 min: `drawn` 30, `cross_source` true | 6.25 min |
+| 17a | `sources-image-stats.yaml` | 1 h 50 min: 64 `STATS_CHUNK` lines, `remaining` 0, `table_rows` 581,002 | 2 h 18 min |
+| 17b | `sources-gold.yaml` | 10 min (locally 67 s): COMPLETED, three tables, one card line per source | 12.5 min |
+| 17c | `sources-gold-export.yaml`; copy `manifest.json` into `DP_REPORTS_DIR/gke/session-8/` | 5 min (locally 20 s): `gold_export` with the version and the row counts | 10 min |
+| 18-22 | evidence, catalog dump, volumes off, destroy, leftover check | about 15 min | none |
+
+**Guard.** As in session 7: a supervisor runs steps 15-17c in order, each under its limit, and checks that the Spot node stays while an app runs; each driver runs the no-progress watchdog. A failure or an overrun deletes that app and keeps its finished work. If the dedup fails, the sample, gold and the export are skipped and the statistics still run. If the statistics stop, gold and the export run on the chunks that exist, and `has_image_stats` is false for the other images. A lost Spot node starts the teardown. A separate watchdog starts the teardown at 3 h 40 min after the apply at the latest, so the destroy ends inside the 4 h box. Both are started before step 15.
+
+**Cluster-hours and cost.** Expected about 2.7 cluster-hours and 2.4 Spot hours: about $1.07 and $0.14, plus 581,002 image reads (about $0.23), so about $1.45. With every step at its limit, about 3.5 cluster-hours and $1.85; at the 4 h box, about $2.05. The estimates use $0.40 per cluster-hour, $0.06 per Spot hour and $0.0004 per 1,000 reads; Billing is read later.
+
 ## End of the block
 
 ```bash
