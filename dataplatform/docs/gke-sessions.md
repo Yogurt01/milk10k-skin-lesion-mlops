@@ -28,6 +28,8 @@ Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
 | 2026-12-29 | session 4b: 14:22 to 15:48 UTC, about 1.44 cluster-hours, Spot about 0.3 h, node plan `full` | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey, clinic-db, Kafka, Apicurio, Debezium Connect, the Flink Kubernetes Operator, two FlinkDeployments, the writer and the freshen consumer, volumes of 20, 10 and 5 GiB (deleted before the destroy); in the catalog: the 12 `lake` rows of the deleted sample lake removed and the sample lake rebuilt; in the lake bucket: the fourth catalog dump | clean before the apply and after the destroy | none | partly in the December total below, to be completed; estimate about $0.6 for the cluster and the Spot node |
 | 2026-12-30 | preparation for session 5 (no cluster) | the 7 collection lists (93,651,830 bytes) in the landing bucket, downloaded back and sha256-checked; Spark image `b292b4a` | clean before the apply | 1 build, 1 min 27 s | about $0.01 (the download) |
 | 2026-12-30 | session 5: 10:33 to 12:15 UTC, about 1.69 cluster-hours, Spot about 1.4 h, node plan `full`; stopped at the image statistics by the 25 % rule | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey, volumes of 20 and 5 GiB (deleted before the destroy); in the catalog: `lakegcs.bronze.source_images` and the multi-source silver tables (581,002 images); in the lake bucket: the fifth catalog dump. About 122,000 image reads (Class B) for statistics that were not kept | clean before the apply and after the destroy | 2 builds in the session (`spark` `8e81340`, 1 min 36 s; `3d12719`, 1 min 31 s) | estimate about $0.8: cluster $0.68, Spot $0.08, reads $0.05, downloads $0.01; Billing to be read later |
+| 2026-12-30 | preparation for session 6 (no cluster) | a listing of the 581,002 image objects with their sizes (847 s) and a download of 2,000 of them, 1,562,446,526 bytes (731 s), for the benchmark; Spark image `0c28432` | clean before the apply | 1 build, 1 min 53 s | about $0.19 (the download) |
+| 2026-12-30 | session 6: 19:27 to 21:14 UTC, about 1.76 cluster-hours, Spot about 1.4 h, node plan `full`; stopped at the image hashes when an executor ran out of memory | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey (volumes deleted before the destroy); in the catalog: `lakegcs.silver.source_image_hashes` with 490,341 rows (54 of 64 chunks); in the lake bucket: the sixth catalog dump. About 500,000 image reads (Class B) | clean before the apply and after the destroy | none in the session | estimate about $1.0: cluster $0.70, Spot $0.08, reads $0.20; Billing to be read later |
 
 **Billing actuals so far.** Billing does not split the cost by session, so the rows are compared by day and in total (Reports, this project, gross cost, no savings; ₫25,850 to the dollar).
 
@@ -214,6 +216,25 @@ Nothing in this session ran on a VM, and no cluster existed.
 | teardown and destroy | 10 min 56 s | $0.08 |
 | idle between steps | about 4 min | $0.03 |
 | total | about 1.69 cluster-hours | about $0.8 |
+
+The estimates use $0.40 per cluster-hour and $0.06 per Spot hour (runbook step 15c, Cost); Billing is read later.
+
+### Session 6
+
+- **Scope:** the image hashes on the full set, then dedup, the near-duplicate sample and gold (runbook step 15c, *Plan for the next run*). Bronze, silver and GX were kept in the catalog from session 5.
+- **Before the cluster:** Spark image `0c28432` built in 1 min 53 s, with the hashes job; offline checks passed; the pre-flight and leftover check were clean.
+- **Cluster root and placement:** plan 4 to add, apply 6 min 32 s; steps 2-10 3 min 25 s. On the core nodes 1.57 vCPU and 3.11 GiB of 7.84 vCPU and 26.65 GiB were requested, so the driver and 3 executors left 2.27 vCPU and 9.17 GiB free: 3 executors ran on `core` and 3 on the Spot node.
+- **Image hashes:** the first attempt failed at the start (an executor pod template without a container list). The second ran 4 chunks at 63.3 ms per image and core and was stopped to raise the reads in flight from 8 to 32. The third ran 50 chunks at 54.8 ms per image and core, then one executor was `OOMKilled` at its 4 GiB limit; the job's local checkpoint went with it and the job failed. 54 of 64 chunks were kept: 490,341 of 581,002 images. Dedup, the sample and gold did not run.
+- **Teardown:** started at once, 1 h 35 min after the apply. Catalog dump 18 s (three files); workloads and volume claims deleted, `dp-catalog` Released, no `pvc-` disk. `terraform destroy`: 4 destroyed at 21:13:27 UTC. The leftover check is clean and the kubeconfig is deleted.
+
+| Step | Time | Cost estimate |
+|---|---:|---:|
+| pre-flight, image build (no cluster) | about 5 min | free tier |
+| cluster apply | 6 min 32 s | $0.04 |
+| steps 2-10 and the core reading | 3 min 56 s | $0.03 |
+| image hashes, three attempts | 1 h 23 min 58 s | $0.56 plus $0.08 Spot and $0.20 of reads |
+| teardown and destroy | 10 min 58 s | $0.07 |
+| total | about 1.76 cluster-hours | about $1.0 |
 
 The estimates use $0.40 per cluster-hour and $0.06 per Spot hour (runbook step 15c, Cost); Billing is read later.
 

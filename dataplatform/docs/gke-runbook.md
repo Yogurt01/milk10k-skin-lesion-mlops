@@ -642,7 +642,7 @@ Goal: the multi-source jobs of [multi-source.md](multi-source.md) COMPLETED on t
 - a blind sample of 30 near-duplicate candidates as thumbnails, to measure the precision of the dHash level;
 - `sources-gold`.
 
-Time box: 4 h from the cluster apply; at 3.5 h stop new work, collect evidence and tear down. A step that runs more than 25 % over its time is stopped and reported. The session ran once and stopped at step 14 by that rule (below, *What session 5 changed*); times marked *measured* come from it, the others are estimates from the local runs, sessions 3b and 4b, and the benchmark under *Plan for the next run*.
+Time box: 4 h from the cluster apply; at 3.5 h stop new work, collect evidence and tear down. A step that runs more than 25 % over its time is stopped and reported. Session 5 stopped at step 14 by that rule (below, *What session 5 changed*), and session 6 at step 14 when an executor ran out of memory (*What session 6 changed*); times marked *measured* come from it, the others are estimates from the local runs, sessions 3b and 4b, and the benchmark under *Plan for the next run*.
 
 ### Before the session (no cluster)
 
@@ -660,7 +660,7 @@ Nothing billed per hour runs until these are done.
 
 2. **Spark image with the multi-source jobs.** The manifests `deploy/k8s/batch/sources-*.yaml` pinned `spark:4.1.4-iceberg1.12.0-py3.12-91e6a1d`, which has none of these jobs. Build the committed tree with Cloud Build, Spark only (step 9, about 2.5 min): `r make -C dataplatform cloud-build IMAGES=spark`. Then set the new tag in the seven `sources-*.yaml` manifests and commit (built: `spark:4.1.4-iceberg1.12.0-py3.12-b292b4a`, 1 min 27 s, then `-8e81340`, 1 min 36 s, when the gold job learnt to print the cards, and `-3d12719`, 1 min 31 s, when the statistics met a scan above Pillow's pixel limit; steps 11-12 ran on the first, step 13 on the second, the rest on the third). The same tag goes into `SOURCES_IMAGE` in `deploy/scripts/k8s_secrets.py`, which a test compares with the manifests. `IMAGES` there keeps its tag: it is the Airflow runner's image, and Airflow is not part of this session.
 3. **Offline checks pass:** `r make -C dataplatform test`, `r make -C dataplatform test-image`, and kubeconform over the rendered `sources-*.yaml` with the SparkApplication schema from the Spark Operator chart 2.6.1 (`-strict`).
-4. **Image with the hashes job.** `3d12719` has no `source_image_hashes.py`: rebuild as in item 2 and set the new tag in the `sources-*.yaml` manifests and `SOURCES_IMAGE`.
+4. **Image with the hashes job.** `3d12719` has no `source_image_hashes.py`: rebuild as in item 2 and set the new tag in the `sources-*.yaml` manifests and `SOURCES_IMAGE` (built: `spark:4.1.4-iceberg1.12.0-py3.12-0c28432`, 1 min 53 s).
 5. **The full-set tables are still in the catalog:** step 12 of session 4b lists the 6 `lakegcs` tables as `keep`; `lakegcs.bronze.isic_image_objects` (581,002 rows) is the input of `sources-bronze`.
 
 ### Steps
@@ -674,7 +674,7 @@ The session shell is the one of step 13; `R=deploy/scripts/k8s_render.py`. Every
 | 11 | **sources-bronze** | `sources-bronze.yaml` | 10 min 54 s *measured* | COMPLETED; driver log: `snapshot_rows` and `distinct_isic_ids` 581,002, `problems` empty; per source `list_rows`, `rows`, `rows_minus_published` as in the local run |
 | 12 | **sources-silver** | `sources-silver.yaml` | 7 min 0 s *measured* | COMPLETED (exit 0 = the taxonomy gate passed: 0 unmapped images); `source_images` 581,002 rows |
 | 13 | **GX** | `sources-gx.yaml` | 2 min 23 s *measured* | COMPLETED (exit 0); log: 4 suites, 24 expectations, 0 failed; `expected_images` 581,002 |
-| 14 | **image hashes** | `sources-image-hashes.yaml`: 6 executors of 1 core and 4 GiB, 3 on the Spot node and 3 on `core` (topology spread on `pool`); then `r kubectl get pods -n batch -l spark-role=executor -o wide` | 30-40 min, at most 75 min (*Plan for the next run*) | `HASH_CHUNK` lines, 64 in all; at the end `remaining` 0, `chunks_left` 0, `rows_by_origin` `lake_object` 581,002. Executors: 3 per pool; one that stays `Pending` on `core` means the core budget is smaller than planned (read `r kubectl describe nodes -l pool=core`, *Allocated resources*): the job goes on with the others |
+| 14 | **image hashes** | `sources-image-hashes.yaml`: 6 executors of 1 core and 4 GiB, 3 on the Spot node and 3 on `core` (topology spread on `pool`); then `r kubectl get pods -n batch -l spark-role=executor -o wide` | 30-40 min, at most 75 min (*Plan for the next run*); 54 chunks in 1 h 20 min *measured* in session 6, then an executor ran out of memory (*What session 6 changed*) | `HASH_CHUNK` lines, 64 in all; at the end `remaining` 0, `chunks_left` 0, `rows_by_origin` `lake_object` 581,002. Executors: 3 per pool; one that stays `Pending` on `core` means the core budget is smaller than planned (read `r kubectl describe nodes -l pool=core`, *Allocated resources*): the job goes on with the others |
 | 15 | **sources-dedup** | `sources-dedup.yaml` (reads `source_image_hashes`) | 10-30 min [verify]: locally 30 s for 21,453 images and 1.08 million comparisons; comparisons grow with the square of the images that share a band | the log's first JSON line `dedup_blocking` gives `band_comparisons`, `largest_bucket`, `close_pairs` and `skipped_buckets` before the write; then COMPLETED with `pairs_by_level_and_sources` and `pairs_same_lesion_or_other`. Not COMPLETED after 30 min: delete it and apply it again with `--max-bucket 500` added to its arguments (the skipped buckets are counted in the report) |
 | 16 | **near-duplicate sample** | `sources-dup-sample.yaml`; then `r gcloud storage cp -r "gs://$GKE_PROJECT-dp-lake/reports/session-5/near-dup-sample" "$DP_REPORTS_DIR/gke/session-5/"` and `r gcloud storage rm -r "gs://$GKE_PROJECT-dp-lake/reports/"` | 5 min | log: `drawn` 30; 32 files copied: `pair-01.jpg` to `pair-30.jpg`, `pairs.csv` (to label `same` or `different`), `key.csv` (same lesion id, kept apart so the labels are blind) |
 | 17 | **sources-gold** | `sources-gold.yaml` | 10 min | COMPLETED; log: the three tables and one card summary per source |
@@ -735,6 +735,28 @@ Measured in session 5 (stopped at step 14): about 1.69 cluster-hours (apply 10:3
 - *Image build:* about 2.5 build-minutes, inside the free tier.
 - *Storage:* the new tables hold hashes and metadata, no images: well under 1 GB [verify after step 18], under $0.02 a month.
 - *Total:* about $0.9-1.2 for the session, at most about $1.4.
+
+### What session 6 changed
+
+Session 6 ran the plan above: steps 0-10, then step 14. Step 14 failed on its third attempt after 54 of the 64 chunks; the teardown ran at once, so steps 15-17 did not run.
+
+| Step | What happened | Fix or result |
+|---:|---|---|
+| 0-10 | pre-flight clean; apply 6 min 32 s; steps 2-10 3 min 25 s | at step 10 the core nodes had 7.84 vCPU and 26.65 GiB allocatable and 1.57 vCPU and 3.11 GiB requested: the driver and 3 executors left 2.27 vCPU and 9.17 GiB free, so 3 executors ran on `core` as planned |
+| 14 | first attempt: the driver could not load the executor pod template (`NullPointerException` in `loadPodFromTemplate`): the template held only the topology spread, and Spark reads its container list | the template names the executor container (`spark-kubernetes-executor`), which Spark fills in (`dba810c`); a test checks it |
+| 14 | second attempt: 6 executors, 3 on the Spot node and 3 on `core`; chunks of about 9,100 images in 83-107 s, about 0.4-0.7 core per executor | slower than planned. Each object read opens its own HTTPS connection, so the executors waited on the network; stopped after 4 chunks, applied again with 32 reads in flight (`a3a77f1`) |
+| 14 | third attempt: 50 more chunks in 76-107 s each (54.8 ms per image and core; 63.3 ms with 8 threads). One Spot-node executor was CPU-throttled in 40 % of its CFS periods. At 21:02 UTC that executor was `OOMKilled` (4 GiB limit): 32 threads keep up to 128 images in memory per batch, and the archive holds scans of 269-280 MiB. The job lost its local checkpoint blocks with the executor (`CHECKPOINT_RDD_BLOCK_ID_NOT_FOUND`) and failed | 54 chunks kept (490,341 images); 10 chunks (90,661 images) left. Teardown at once |
+
+**Measured against the plan.** The benchmark put the job at 15-18 ms per image and core on GKE, 39.5 ms at worst. It took 54.8 ms: almost all of the time goes to reading (one TLS connection per object, in Python) and Spark, and the decode is a small part. The plan's worst case assumed the session-5 overhead per image; it was higher.
+
+**Before the next run of step 14** (decisions, not made here):
+
+- Memory: bound the bytes in flight per task, not the number of images, or go back to 8 threads.
+- Fault tolerance: the job keeps its image list in a local checkpoint, which dies with an executor; computing it again per apply, or checkpointing it to the lake bucket, would let Spark retry a lost executor.
+- Speed: reuse connections per read thread (keep-alive). Not measured.
+- The 10 chunks left take about 14 min at the session-6 rate, plus the start.
+
+**Cluster-hours.** Measured in session 6: about 1.76 cluster-hours (apply 19:27:54 to destroy 21:13:27 UTC) and about 1.4 Spot hours (the batch node from the first executors to the destroy, not from Billing).
 
 ## End of the block
 

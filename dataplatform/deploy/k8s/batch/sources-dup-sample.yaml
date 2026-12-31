@@ -12,14 +12,14 @@ spec:
   type: Python
   pythonVersion: '3'
   mode: cluster
-  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-3d12719
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-0c28432
   imagePullPolicy: IfNotPresent
   mainApplicationFile: local:///opt/dataplatform/jobs/source_dup_sample.py
   arguments:
   - --namespace
   - lakegcs.silver
   - --out
-  - gs://GKE_PROJECT-dp-lake/reports/session-5/near-dup-sample
+  - gs://GKE_PROJECT-dp-lake/reports/session-6/near-dup-sample
   - --count
   - '30'
   - --seed
