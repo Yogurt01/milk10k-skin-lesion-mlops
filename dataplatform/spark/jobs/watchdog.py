@@ -30,15 +30,22 @@ class Progress:
         return now - self.changed_at > self.seconds
 
 
-def watch(snapshot: Callable[[], tuple], seconds: float, clock=time.monotonic, sleep=time.sleep, stop=os._exit) -> None:
+def watch(
+    snapshot: Callable[[], tuple],
+    seconds: float,
+    clock=time.monotonic,
+    sleep=time.sleep,
+    stop=os._exit,
+    describe: Callable[[], list] = list,
+) -> None:
+    """Stops the process with STALLED once nothing changed for `seconds`; the stop line names the active stages
+    (describe(): their id, name and task counts), so a log at the default level shows where it hung."""
     progress = Progress(seconds, clock())
     while True:
         sleep(min(15.0, seconds / 4))
         if progress.stalled(snapshot(), clock()):
-            print(
-                json.dumps({"watchdog": "no Spark progress", "idle_seconds": round(seconds), "exit": STALLED}),
-                flush=True,
-            )
+            line = {"watchdog": "no Spark progress", "idle_seconds": round(seconds), "exit": STALLED}
+            print(json.dumps(line | {"active_stages": describe()}), flush=True)
             stop(STALLED)
             return
 
@@ -56,4 +63,22 @@ def spark_watchdog(spark, seconds: float) -> None:
                 finished += info.numCompletedTasks + info.numFailedTasks
         return tuple(sorted(tracker.getActiveJobsIds())), (tuple(stages), finished)
 
-    threading.Thread(target=watch, args=(snapshot, seconds), name="spark-watchdog", daemon=True).start()
+    def describe() -> list:
+        out = []
+        for stage in sorted(tracker.getActiveStageIds()):
+            info = tracker.getStageInfo(stage)
+            if info:
+                out.append(
+                    {
+                        "stage": stage,
+                        "name": info.name,
+                        "tasks": info.numTasks,
+                        "active": info.numActiveTasks,
+                        "completed": info.numCompletedTasks,
+                    }
+                )
+        return out
+
+    threading.Thread(
+        target=watch, args=(snapshot, seconds), kwargs={"describe": describe}, name="spark-watchdog", daemon=True
+    ).start()

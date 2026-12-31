@@ -311,3 +311,31 @@ def test_hashes_plan_is_recomputed_from_pinned_snapshots_without_a_checkpoint(sp
     plan_text = todo._jdf.queryExecution().optimizedPlan().toString()
     assert "LogicalRDD" not in plan_text and "Checkpoint" not in plan_text  # nothing that a lost executor takes along
     assert {r.chunk for r in todo.collect()} <= {0, 1, 2, 3}
+
+
+def test_stats_plan_skips_the_current_version_and_reads_pinned_snapshots(spark):
+    import source_image_stats
+    from image_stats import STATS_VERSION
+
+    spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.splan")
+    spark.sql("CREATE TABLE lake.splan.images (isic_id string, object_uri string, sha256 string) USING iceberg")
+    spark.sql(
+        "INSERT INTO lake.splan.images VALUES ('ISIC_0000001', 'gs://b/1.jpg', 'a'),"
+        " ('ISIC_0000002', 'gs://b/2.jpg', 'b')"
+    )
+    table = "lake.splan.source_image_stats"
+    spark.sql(source_image_stats.ddl(table))
+    schema = spark.table(table).schema
+    from datetime import datetime
+
+    sample = {f.name: None for f in schema.fields}
+    day = datetime(2026, 1, 1)
+    sample |= {"isic_id": "ISIC_0000001", "image_origin": "lake_object", "sha256": "s", "file_bytes": 1,
+               "stats_version": STATS_VERSION, "event_timestamp": day, "ingested_at": day,
+               "ingest_run_id": "r", "record_hash": "h"}  # fmt: skip
+    spark.createDataFrame([sample], schema).writeTo(table).append()
+    wanted, todo, _, snaps = source_image_stats.plan(spark, "lake.splan.images", table, None, 8)
+    assert [r.isic_id for r in todo.collect()] == ["ISIC_0000002"] and wanted.count() == 2
+    spark.sql("INSERT INTO lake.splan.images VALUES ('ISIC_0000003', 'gs://b/3.jpg', 'c')")
+    assert [r.isic_id for r in todo.collect()] == ["ISIC_0000002"]  # pinned: a later commit does not change the plan
+    assert snaps["stats"] is not None and {r.chunk for r in wanted.collect()} <= set(range(8))
