@@ -228,7 +228,7 @@ def test_full_set_executors_fit_one_spot_node():
 # so at most SPOT_EXECUTORS land on core, and only 1 while the Spot node is missing. What core keeps for its own
 # services at the peak of a batch session with Airflow (vCPU, GiB): requests where the manifests set them, budgets
 # where the charts set none, and a margin left free.
-SPREAD = {"sources-image-hashes.yaml"}
+SPREAD = {"sources-image-hashes.yaml", "sources-image-stats.yaml"}  # one at a time, each inside the core budget
 SPOT_EXECUTORS = 3
 CORE_ALLOCATABLE = (2 * 3.92, 2 * 13.0)
 CORE_KEPT = {

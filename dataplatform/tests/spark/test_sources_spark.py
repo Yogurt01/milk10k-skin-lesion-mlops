@@ -221,6 +221,8 @@ def test_dup_sample_draws_close_pairs_with_objects_and_writes_blind_files(spark,
     assert {(r.isic_id_a, r.isic_id_b) for r in rows} == {("ISIC_0000001", "ISIC_0000002"),
                                                            ("ISIC_0000001", "ISIC_0000003")}  # fmt: skip
     assert rows == source_dup_sample.sample(duplicates, images, count=10, seed=30, max_distance=3)
+    cross = source_dup_sample.sample(duplicates, images, count=10, seed=30, max_distance=3, cross_source=True)
+    assert {(r.isic_id_a, r.isic_id_b) for r in cross} == {("ISIC_0000001", "ISIC_0000002")}
 
     image = source_dup_sample.side_by_side(Path(uris["ISIC_0000001"][7:]).read_bytes(),
                                            Path(uris["ISIC_0000002"][7:]).read_bytes(), "pair 01", side=64)  # fmt: skip

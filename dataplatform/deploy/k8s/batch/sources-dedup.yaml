@@ -1,6 +1,7 @@
-# Dedup of the full set (spark/jobs/source_dedup.py): isic_id, sha256 and dHash with banded blocking
-# (4 bands, distance 3, buckets above 2000 skipped and counted; the distance is filtered inside the join)
-# (docs/gke-runbook.md step 15c).
+# Dedup of the full set (spark/jobs/source_dedup.py): isic_id, sha256 and dHash with banded blocking. Distance 1
+# with 2 bands of 32 bits: chosen from the counts measured on the full hashes table (299,811 pairs within 1
+# bit, 5,287,887 within 3), no bucket above 2000 (largest 992), equal to the numpy check; the distance is
+# filtered inside the join (docs/gke-runbook.md step 15c).
 # The package spark/jobs/sources is imported on the driver only (from the main file's folder); the
 # executors get the single modules above. GKE_PROJECT is replaced when applied.
 apiVersion: sparkoperator.k8s.io/v1beta2
@@ -20,6 +21,10 @@ spec:
   - lakegcs.silver
   - --bronze
   - lakegcs.bronze.source_images
+  - --bands
+  - '2'
+  - --max-distance
+  - '1'
   deps:
     pyFiles:
     - local:///opt/dataplatform/jobs/catalog_session.py
@@ -53,7 +58,7 @@ spec:
       pool: core
     env:
     - name: DP_WATCHDOG_SECONDS
-      value: '180'
+      value: '600'
     envFrom:
     - secretRef:
         name: lake-job-credentials
