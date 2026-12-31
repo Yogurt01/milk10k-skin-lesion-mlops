@@ -269,6 +269,9 @@ def test_spread_executors_have_fixed_limits_and_leave_core_its_budget(name):
         "spark-role": "executor",
         "sparkoperator.k8s.io/app-name": name[:-5],
     }
+    # the image bytes a worker may hold (DP_READ_BYTES) fit in the executor's overhead, where the Python worker lives
+    env = {e["name"]: e["value"] for e in executor["env"]}
+    assert int(env["DP_READ_BYTES"]) <= _gib(executor["memoryOverhead"]) * 1024**3
     # limits equal requests: an executor never takes more CPU or memory than it reserved on core
     assert executor["coreRequest"] == executor["coreLimit"] == str(executor["cores"])
     assert executor["instances"] <= 2 * SPOT_EXECUTORS

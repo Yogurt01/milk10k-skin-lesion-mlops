@@ -274,3 +274,40 @@ def test_hash_partition_checks_sha256_and_hashes_from_the_reduced_decode(spark, 
     bad = spark.createDataFrame([(*rows[0][:3], "0" * 64, 1)], todo.schema)
     with pytest.raises(Exception, match="sha256 differs from bronze"):
         bad.mapInPandas(source_image_hashes.hash_partition, schema).collect()
+
+
+def test_hashes_plan_is_recomputed_from_pinned_snapshots_without_a_checkpoint(spark):
+    import source_image_hashes
+
+    spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.hplan")
+    spark.sql("CREATE TABLE lake.hplan.images (isic_id string, object_uri string, sha256 string) USING iceberg")
+    spark.sql(
+        "INSERT INTO lake.hplan.images VALUES ('ISIC_0000001', 'gs://b/1.jpg', 'a'),"
+        " ('ISIC_0000002', 'gs://b/2.jpg', 'b'), ('ISIC_0000003', 'gs://b/3.jpg', 'c'), ('ISIC_0000004', NULL, NULL)"
+    )
+    table = "lake.hplan.source_image_hashes"
+    spark.sql(source_image_hashes.ddl(table))
+
+    def hashed(isic_id, version):
+        spark.sql(
+            f"INSERT INTO {table} VALUES ('{isic_id}', 'lake_object', 0, 's', 1, 1, 1, 1, 1, 'd', {version}, "
+            "TIMESTAMP '2026-01-01 00:00:00', TIMESTAMP '2026-01-01 00:00:00', 'r', 'h')"
+        )
+
+    _, todo, _, snaps = source_image_hashes.plan(spark, "lake.hplan.images", table, None, 4)
+    assert snaps["hashes"] is None and sorted(r.isic_id for r in todo.collect()) == [
+        "ISIC_0000001",
+        "ISIC_0000002",
+        "ISIC_0000003",
+    ]
+    hashed("ISIC_0000001", source_image_hashes.HASH_VERSION)
+    hashed("ISIC_0000002", source_image_hashes.HASH_VERSION - 1)  # an older version is hashed again
+    wanted, todo, _, snaps = source_image_hashes.plan(spark, "lake.hplan.images", table, None, 4)
+    first = sorted(r.isic_id for r in todo.collect())
+    assert first == ["ISIC_0000002", "ISIC_0000003"] and wanted.count() == 3
+    hashed("ISIC_0000003", source_image_hashes.HASH_VERSION)  # a commit after the plan was made
+    spark.sql("INSERT INTO lake.hplan.images VALUES ('ISIC_0000005', 'gs://b/5.jpg', 'e')")
+    assert sorted(r.isic_id for r in todo.collect()) == first  # same rows when recomputed: pinned snapshots
+    plan_text = todo._jdf.queryExecution().optimizedPlan().toString()
+    assert "LogicalRDD" not in plan_text and "Checkpoint" not in plan_text  # nothing that a lost executor takes along
+    assert {r.chunk for r in todo.collect()} <= {0, 1, 2, 3}

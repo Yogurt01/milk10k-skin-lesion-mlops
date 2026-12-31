@@ -8,8 +8,9 @@ as the statistics).
 Written per chunk: every image has a fixed chunk (a hash of its isic_id modulo --chunks), and each chunk is merged
 and committed on its own, so a stopped run keeps its finished chunks and a rerun computes only what is missing
 (images already in the table with the current HASH_VERSION are skipped; a complete chunk is not read at all; a new
-HASH_VERSION recomputes every image). Rows of images that left
-silver.source_images are deleted once no chunk is left. A rerun on unchanged input reads no image and writes nothing.
+HASH_VERSION recomputes every image). The plan is recomputed from the tables' snapshots at the start, with no
+checkpoint, so Spark retries the work of a lost executor. Rows of images that left silver.source_images are deleted
+once no chunk is left. A rerun on unchanged input reads no image and writes nothing.
 
 Image origins as in source_image_stats.py: lake_object (s3:// MinIO or gs:// on GKE, sha256 checked against bronze)
 and milk10k_folder (the MILK10k folder mounted read-only at --milk10k-root, local only).
@@ -42,40 +43,50 @@ HASH_COLUMNS = [
 
 
 def hash_partition(batches):
-    """mapInPandas body: read (thread pool, in chunks), verify the sha256 when bronze has one, hash."""
-    from concurrent.futures import ThreadPoolExecutor
+    """mapInPandas body: read in a thread pool under a byte budget, verify the sha256 when bronze has one, hash.
+
+    At most read_bytes_cap() image bytes are held at once, whatever the thread count: a read takes its object's size
+    from the budget before it reads the body, and the bytes are given back once hashed. Results are taken in the
+    order they finish, so a read waiting for budget never blocks the hashing that frees it."""
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 
     import pandas as pd
-    from source_image_stats import Reader, read_threads
+    from source_image_stats import ByteBudget, Reader, read_bytes_cap, read_threads
 
-    reader = Reader()
+    reader, budget = Reader(), ByteBudget(read_bytes_cap())
     names = ["isic_id", "image_origin", "chunk", "sha256", "file_bytes", *[n for n, _ in HASH_COLUMNS]]
 
     def fetch(record):
-        data = reader.read(record.uri)
-        digest = hashlib.sha256(data).hexdigest()
-        if record.expected_sha256 and digest != record.expected_sha256:
-            raise ValueError(f"{record.isic_id}: sha256 differs from bronze")
-        return record, data, digest
+        return record, reader.read(record.uri, budget)
+
+    def hashed(record, data):
+        try:
+            digest = hashlib.sha256(data).hexdigest()
+            if record.expected_sha256 and digest != record.expected_sha256:
+                raise ValueError(f"{record.isic_id}: sha256 differs from bronze")
+            return {
+                "isic_id": record.isic_id,
+                "image_origin": record.image_origin,
+                "chunk": record.chunk,
+                "sha256": digest,
+                "file_bytes": len(data),
+                **reduced_dhash(data),
+            }
+        finally:
+            budget.release(len(data))
 
     threads = read_threads()
     with ThreadPoolExecutor(max_workers=threads) as pool:
         for batch in batches:
             records = list(batch.itertuples(index=False))
-            rows = []
-            step = 4 * threads  # bounded bytes in memory, as in source_image_stats.py
-            for start in range(0, len(records), step):
-                for record, data, digest in pool.map(fetch, records[start : start + step]):
-                    rows.append(
-                        {
-                            "isic_id": record.isic_id,
-                            "image_origin": record.image_origin,
-                            "chunk": record.chunk,
-                            "sha256": digest,
-                            "file_bytes": len(data),
-                            **reduced_dhash(data),
-                        }
-                    )
+            pending, rows, nxt = set(), [], 0
+            while nxt < len(records) or pending:
+                while nxt < len(records) and len(pending) < 4 * threads:  # a bounded queue of reads
+                    pending.add(pool.submit(fetch, records[nxt]))
+                    nxt += 1
+                done, pending = wait(pending, return_when=FIRST_COMPLETED)
+                for future in done:
+                    rows.append(hashed(*future.result()))
             yield pd.DataFrame(rows, columns=names)
 
 
@@ -98,7 +109,7 @@ def wanted_images(spark, images_table: str, milk10k_root: Path | None, chunks: i
     from pyspark.sql import functions as F
     from source_image_stats import milk10k_index
 
-    images = spark.table(images_table).select("isic_id", "object_uri", "sha256")
+    images = pinned(spark, images_table)[0].select("isic_id", "object_uri", "sha256")
     wanted = images.filter(F.col("object_uri").isNotNull()).select(
         "isic_id",
         F.lit("lake_object").alias("image_origin"),
@@ -119,6 +130,29 @@ def wanted_images(spark, images_table: str, milk10k_root: Path | None, chunks: i
             )
         )
     return wanted.withColumn("chunk", F.pmod(F.xxhash64("isic_id"), F.lit(chunks)).cast("int")), folder_images
+
+
+def pinned(spark, table: str):
+    """(DataFrame, snapshot id) of an Iceberg table at its current snapshot, so every recomputation of a plan built
+    on it reads the same rows, whatever is committed meanwhile; a table without a snapshot is read as it is (empty)."""
+    refs = spark.sql(f"SELECT snapshot_id FROM {table}.refs WHERE name = 'main'").collect()
+    if not refs:
+        return spark.table(table), None
+    sid = refs[0].snapshot_id
+    return spark.sql(f"SELECT * FROM {table} VERSION AS OF {sid}"), sid
+
+
+def plan(spark, images_table: str, table: str, milk10k_root: Path | None, chunks: int):
+    """(wanted, todo, folder images, snapshots): every image to hash, and those not yet in `table` with the current
+    HASH_VERSION. No checkpoint: both are recomputed from pinned snapshots, so Spark can retry a lost executor's work
+    and get the same rows; chunks committed by this run are not in the pinned hashes, but each chunk is read once."""
+    from pyspark.sql import functions as F
+
+    wanted, folder_images = wanted_images(spark, images_table, milk10k_root, chunks)
+    hashes, hashes_sid = pinned(spark, table)
+    current = hashes.filter(F.col("hash_version") == HASH_VERSION).select(*KEYS)
+    todo = wanted.join(current, KEYS, "left_anti")
+    return wanted, todo, folder_images, {"images": pinned(spark, images_table)[1], "hashes": hashes_sid}
 
 
 def main() -> int:
@@ -145,10 +179,7 @@ def main() -> int:
             spark.sparkContext.addPyFile(str(here.with_name(module)))
         spark.sql(ddl(table))
         event = spark.table(args.images).select(F.max("event_timestamp")).first()[0]
-        wanted, folder_images = wanted_images(spark, args.images, args.milk10k_root, args.chunks)
-        wanted = wanted.localCheckpoint(eager=True)
-        current = spark.table(table).filter(F.col("hash_version") == HASH_VERSION).select(*KEYS)
-        todo = wanted.join(current, KEYS, "left_anti").localCheckpoint(eager=True)
+        wanted, todo, folder_images, snapshots = plan(spark, args.images, table, args.milk10k_root, args.chunks)
         per_chunk = {r.chunk: r["count"] for r in todo.groupBy("chunk").count().collect()}
         order = sorted(per_chunk)
         if args.max_chunks:
@@ -186,10 +217,11 @@ def main() -> int:
         remaining = sum(per_chunk.values()) - images_done
         pruned = 0
         if remaining == 0:
-            gone = spark.table(table).join(wanted.select(*KEYS), KEYS, "left_anti").select(*KEYS)
-            pruned = gone.count()
-            if pruned:
-                gone.localCheckpoint(eager=True).createOrReplaceTempView("hashes_gone")
+            gone = spark.table(table).join(wanted.select(*KEYS), KEYS, "left_anti").select(*KEYS).collect()
+            pruned = len(gone)
+            if pruned:  # a few rows at most (images that left silver): kept on the driver, not in a checkpoint
+                gone_frame = spark.createDataFrame(gone, "isic_id string, image_origin string")
+                gone_frame.createOrReplaceTempView("hashes_gone")
                 spark.sql(
                     f"DELETE FROM {table} t WHERE EXISTS (SELECT 1 FROM hashes_gone g "
                     "WHERE g.isic_id = t.isic_id AND g.image_origin = t.image_origin)"
@@ -199,6 +231,7 @@ def main() -> int:
             "job": "source-image-hashes",
             "run_id": run_id,
             "hash_version": HASH_VERSION,
+            "snapshots": snapshots,
             "chunks": args.chunks,
             "chunks_written": len(done),
             "chunks_left": len(per_chunk) - len(done),

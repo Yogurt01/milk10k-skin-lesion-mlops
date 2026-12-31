@@ -4,7 +4,8 @@
 # spread over the two pools (3 on the Spot node, 3 on core) by a topology spread on the node label `pool`;
 # their limits equal their requests, inside the core budget of tests/test_k8s_secrets.py (docs/gke-runbook.md
 # step 15c). 32 reads in flight per executor: each object read opens its own HTTPS connection, so 8 left the
-# executors waiting on the network at about 0.5 core.
+# executors waiting on the network at about 0.5 core. At most 1.5 GiB of image bytes held at once per executor
+# (DP_READ_BYTES), whatever the thread count: the archive holds scans of up to 280 MiB.
 # The package spark/jobs/sources is imported on the driver only (from the main file's folder); the
 # executors get the single modules above, and the job's worker modules from its own addPyFile (listing them
 # here too fails: Spark refuses one file name registered from two paths). GKE_PROJECT is replaced when applied.
@@ -17,7 +18,7 @@ spec:
   type: Python
   pythonVersion: '3'
   mode: cluster
-  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-0c28432
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-7b7e3a0
   imagePullPolicy: IfNotPresent
   mainApplicationFile: local:///opt/dataplatform/jobs/source_image_hashes.py
   arguments:
@@ -108,3 +109,5 @@ spec:
     env:
     - name: DP_READ_THREADS
       value: '32'
+    - name: DP_READ_BYTES
+      value: '1610612736'

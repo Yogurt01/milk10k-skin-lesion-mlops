@@ -738,14 +738,14 @@ Measured in session 5 (stopped at step 14): about 1.69 cluster-hours (apply 10:3
 
 ### What session 6 changed
 
-Session 6 ran the plan above: steps 0-10, then step 14. Step 14 failed on its third attempt after 54 of the 64 chunks; the teardown ran at once, so steps 15-17 did not run.
+Session 6 ran the plan above: steps 0-10, then step 14. Step 14 failed on its third attempt after 55 of the 64 chunks were committed; the teardown ran at once, so steps 15-17 did not run.
 
 | Step | What happened | Fix or result |
 |---:|---|---|
 | 0-10 | pre-flight clean; apply 6 min 32 s; steps 2-10 3 min 25 s | at step 10 the core nodes had 7.84 vCPU and 26.65 GiB allocatable and 1.57 vCPU and 3.11 GiB requested: the driver and 3 executors left 2.27 vCPU and 9.17 GiB free, so 3 executors ran on `core` as planned |
 | 14 | first attempt: the driver could not load the executor pod template (`NullPointerException` in `loadPodFromTemplate`): the template held only the topology spread, and Spark reads its container list | the template names the executor container (`spark-kubernetes-executor`), which Spark fills in (`dba810c`); a test checks it |
 | 14 | second attempt: 6 executors, 3 on the Spot node and 3 on `core`; chunks of about 9,100 images in 83-107 s, about 0.4-0.7 core per executor | slower than planned. Each object read opens its own HTTPS connection, so the executors waited on the network; stopped after 4 chunks, applied again with 32 reads in flight (`a3a77f1`) |
-| 14 | third attempt: 50 more chunks in 76-107 s each (54.8 ms per image and core; 63.3 ms with 8 threads). One Spot-node executor was CPU-throttled in 40 % of its CFS periods. At 21:02 UTC that executor was `OOMKilled` (4 GiB limit): 32 threads keep up to 128 images in memory per batch, and the archive holds scans of 269-280 MiB. The job lost its local checkpoint blocks with the executor (`CHECKPOINT_RDD_BLOCK_ID_NOT_FOUND`) and failed | 54 chunks kept (490,341 images); 10 chunks (90,661 images) left. Teardown at once |
+| 14 | third attempt: 50 more chunks in 76-107 s each (54.8 ms per image and core; 63.3 ms with 8 threads). One Spot-node executor was CPU-throttled in 40 % of its CFS periods. At 21:02 UTC that executor was `OOMKilled` (4 GiB limit): 32 threads keep up to 128 images in memory per batch, and the archive holds scans of 269-280 MiB. The job lost its local checkpoint blocks with the executor (`CHECKPOINT_RDD_BLOCK_ID_NOT_FOUND`) and failed | 55 chunks kept (499,304 images); 9 chunks (81,698 images) left. The log shows 54 chunk lines: chunk 54 was committed, and the row count that runs after the commit (`lake_merge.py`) is what hit the lost blocks, so its line was never printed (found in session 7). Teardown at once |
 
 **Measured against the plan.** The benchmark put the job at 15-18 ms per image and core on GKE, 39.5 ms at worst. It took 54.8 ms: almost all of the time goes to reading (one TLS connection per object, in Python) and Spark, and the decode is a small part. The plan's worst case assumed the session-5 overhead per image; it was higher.
 
@@ -754,9 +754,48 @@ Session 6 ran the plan above: steps 0-10, then step 14. Step 14 failed on its th
 - Memory: bound the bytes in flight per task, not the number of images, or go back to 8 threads.
 - Fault tolerance: the job keeps its image list in a local checkpoint, which dies with an executor; computing it again per apply, or checkpointing it to the lake bucket, would let Spark retry a lost executor.
 - Speed: reuse connections per read thread (keep-alive). Not measured.
-- The 10 chunks left take about 14 min at the session-6 rate, plus the start.
+- The chunks left take about 14 min at the session-6 rate, plus the start (counted as 10 at the time; 9 in fact).
 
 **Cluster-hours.** Measured in session 6: about 1.76 cluster-hours (apply 19:27:54 to destroy 21:13:27 UTC) and about 1.4 Spot hours (the batch node from the first executors to the destroy, not from Billing).
+
+### Plan for session 7
+
+Session 7 runs on image `spark:4.1.4-iceberg1.12.0-py3.12-7b7e3a0` (built in 2 min 11 s): steps 0-10, then the missing chunks of step 14 (counted as 10 when planned), a second apply of step 14 that must write nothing, and steps 15-22.
+
+**What changed since session 6.**
+
+- *Memory:* a worker holds at most 1.5 GiB of image bytes at once (`DP_READ_BYTES`), whatever the thread count. A read takes its object's size from a shared budget before it reads the body, and gives it back once the image is hashed; an object larger than the cap is read alone. A test with fake 20 MiB and 100 MiB objects checks the peak at 4 and 32 threads. The 32 threads stay.
+- *Recovery:* the job no longer keeps its image list in a local checkpoint. It pins `silver.source_images` and the hashes table to their snapshots at the start and computes the list again from them when Spark needs it, so the work of a lost executor is retried and gives the same rows; finished chunks are still skipped. The merge of each chunk still checkpoints its own input, as Spark 4.1 cannot plan a MERGE whose source still reads the target: an executor lost during a chunk's merge fails the run, and the chunks committed before it stay. Locally, 3 deleted chunks (1,025 images) were computed again with the same sha256 and dHash, and the next run wrote nothing.
+- Connection reuse is not part of it.
+
+| # | Step | Expected | Limit |
+|---:|---|---|---|
+| 0-10 | as in session 6, with the core reading at step 10 | about 11 min | as before |
+| 14 | `sources-image-hashes.yaml`: the chunks left (planned as 10 chunks, 90,661 images) | about 14 min at the session-6 rate, plus the start | 40 min |
+| 14b | delete the SparkApplication and apply it again | about 5 min: `chunks_written` 0, `computed` 0, `remaining` 0, `table_rows` 581,002 | 10 min |
+| 15-17 | dedup, the near-duplicate sample, gold, as in the step table | 25-45 min | 37.5, 6.25 and 12.5 min |
+| 18-22 | evidence, catalog dump, volumes off, destroy, leftover check | about 15 min | none |
+
+**Guard.** A supervisor runs steps 14-17 in order, each under its limit, and checks that the Spot node stays while an app runs. Any failure, overrun or lost Spot node means the app is deleted, the finished chunks stay, and the teardown starts at once. A separate watchdog starts the teardown at 2 h 15 min after the apply at the latest, so the destroy ends inside 2.5 h. Both are started before step 14.
+
+**Cluster-hours and cost.** About 1.2-1.9 cluster-hours and 0.8-1.5 Spot hours: about $0.55-0.85, plus 90,661 image reads (about $0.04). If this session fails too, the missing parts are postponed and the data cards say so.
+
+### What session 7 changed
+
+Session 7 ran steps 0-10, step 14, its second apply and step 15. Step 15 stopped after 5 min; the teardown ran at once, so steps 16 and 17 did not run, and no further session is planned.
+
+| Step | What happened | Time (limit) |
+|---:|---|---|
+| image | Cloud Build of `spark:4.1.4-iceberg1.12.0-py3.12-7b7e3a0` | 2 min 11 s |
+| 0-10 | pre-flight and leftover check clean; apply 6 min 2 s; steps 2-10 3 min 4 s; at step 10 the core nodes had 7.84 vCPU and 26.65 GiB allocatable and 1.57 vCPU and 3.11 GiB requested, so the driver and 3 executors left 2.27 vCPU and 9.17 GiB: 3 executors on `core`, 3 on the Spot node | 9 min 6 s (about 11 min) |
+| 14 | 9 chunks, 81,698 images, in 822 s of chunk work (83-114 s per chunk, 10.1 ms per image with 6 executors, so about 60 ms per image and core). Executors at about 2.0-2.1 GiB of 4 GiB at mid-run. `table_rows` 581,002, `chunks_left` 0, `remaining` 0 | 16 min 29 s (40 min) |
+| 14b | second apply: `chunks_written` 0, `computed` 0, `table_rows` 581,002 | 1 min 55 s (10 min) |
+| 15 | dedup: the blocking finished (115,387,740 band comparisons, largest bucket 1,892, 1,691,860 pairs within 3 bits, 27 buckets of more than 2,000 images skipped, 114,387 images in them). Then no Spark task finished for 180 s and the job's no-progress watchdog stopped it (exit 4) | 5 min 5 s (37.5 min) |
+| 18-22 | catalog dump 21 s; volumes off; destroy 9 min 58 s; leftover check clean; kubeconfig removed | 11 min 46 s |
+
+**Why step 15 stopped.** Not known. The driver log at the default log level does not name the stage that ran after the blocking: the write of the pairs (the 1.69 million close pairs joined twice to the image table, then the merge). The exact-duplicate join is not the cause: read offline from the table files, the 581,002 files have 581,002 different sha256 values, and the largest group of equal dHash values holds 160 images. The 1.69 million close pairs are themselves a finding: on the full set, 3 bits of a 64-bit dHash do not pick out near duplicates, and the skipped buckets mean the count is not complete.
+
+**Cluster-hours.** Measured: about 0.75 cluster-hours (apply 07:25:05 to destroy 08:10:16 UTC) and about 0.6 Spot hours (the batch node from the first executors to the destroy, not from Billing).
 
 ## End of the block
 

@@ -13,10 +13,12 @@ NOTES = Path(__file__).resolve().parents[2] / "reference" / "card_notes.csv"
 IMAGE_NOTES = Path("/opt/dataplatform/reference/card_notes.csv")
 CATALOGS = {
     "lake": "Catalog `lake` on the laptop: all 581,002 metadata rows; image statistics only for the images on this "
-    "machine (the sample objects and the MILK10k folder), and `has_image_stats` false for the others by design.",
+    "machine (the sample objects and the MILK10k folder), and `has_image_stats` false for the others by design. "
+    "Duplicate pairs are counted on these images only: the dedup, the near-duplicate sample and gold on the full "
+    "set are postponed ([postponed.md](../postponed.md)).",
     "lakegcs": "Catalog `lakegcs`: the full set on GKE. Image statistics exist for the local sample only, so "
-    "`has_image_stats` is false on the full set by design; sha256 and dHash for the dedup cover every image "
-    "(`source_image_hashes`).",
+    "`has_image_stats` is false on the full set by design; sha256 and dHash cover every image "
+    "(`source_image_hashes`), and the dedup on them is postponed ([postponed.md](../postponed.md)).",
 }
 
 
