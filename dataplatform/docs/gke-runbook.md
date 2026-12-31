@@ -758,6 +758,28 @@ Session 6 ran the plan above: steps 0-10, then step 14. Step 14 failed on its th
 
 **Cluster-hours.** Measured in session 6: about 1.76 cluster-hours (apply 19:27:54 to destroy 21:13:27 UTC) and about 1.4 Spot hours (the batch node from the first executors to the destroy, not from Billing).
 
+### Plan for session 7
+
+Session 7 runs steps 0-10, then the 10 missing chunks of step 14, a second apply of step 14 that must write nothing, and steps 15-22.
+
+**What changed since session 6.**
+
+- *Memory:* a worker holds at most 1.5 GiB of image bytes at once (`DP_READ_BYTES`), whatever the thread count. A read takes its object's size from a shared budget before it reads the body, and gives it back once the image is hashed; an object larger than the cap is read alone. A test with fake 20 MiB and 100 MiB objects checks the peak at 4 and 32 threads. The 32 threads stay.
+- *Recovery:* the job no longer keeps its image list in a local checkpoint. It pins `silver.source_images` and the hashes table to their snapshots at the start and computes the list again from them when Spark needs it, so the work of a lost executor is retried and gives the same rows; finished chunks are still skipped. Locally, 3 deleted chunks (1,025 images) were computed again with the same sha256 and dHash, and the next run wrote nothing.
+- Connection reuse is not part of it.
+
+| # | Step | Expected | Limit |
+|---:|---|---|---|
+| 0-10 | as in session 6, with the core reading at step 10 | about 11 min | as before |
+| 14 | `sources-image-hashes.yaml`: the 10 chunks left (90,661 images) | about 14 min at the session-6 rate, plus the start | 40 min |
+| 14b | delete the SparkApplication and apply it again | about 5 min: `chunks_written` 0, `computed` 0, `remaining` 0, `table_rows` 581,002 | 10 min |
+| 15-17 | dedup, the near-duplicate sample, gold, as in the step table | 25-45 min | 37.5, 6.25 and 12.5 min |
+| 18-22 | evidence, catalog dump, volumes off, destroy, leftover check | about 15 min | none |
+
+**Guard.** A supervisor runs steps 14-17 in order, each under its limit, and checks that the Spot node stays while an app runs. Any failure, overrun or lost Spot node means the app is deleted, the finished chunks stay, and the teardown starts at once. A separate watchdog starts the teardown at 2 h 15 min after the apply at the latest, so the destroy ends inside 2.5 h. Both are started before step 14.
+
+**Cluster-hours and cost.** About 1.2-1.9 cluster-hours and 0.8-1.5 Spot hours: about $0.55-0.85, plus 90,661 image reads (about $0.04). If this session fails too, the missing parts are postponed and the data cards say so.
+
 ## End of the block
 
 ```bash

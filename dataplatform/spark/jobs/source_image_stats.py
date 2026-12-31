@@ -59,6 +59,39 @@ def gcs_token() -> str:
         return json.load(response)["access_token"]
 
 
+READ_BYTES = 1536 * 1024 * 1024  # default cap on image bytes held at once per Python worker (DP_READ_BYTES)
+
+
+def read_bytes_cap() -> int:
+    """Image bytes a Python worker may hold at once (DP_READ_BYTES, default 1.5 GiB): read but not yet hashed. With
+    one core per executor a worker runs one task at a time, so this is the cap per executor."""
+    return max(1, int(os.environ.get("DP_READ_BYTES", str(READ_BYTES))))
+
+
+class ByteBudget:
+    """A counting budget of bytes shared by the read threads of one worker. A read takes its object's size before it
+    reads the body and the consumer gives it back once the bytes are dropped. An object larger than the whole cap is
+    let through alone, when nothing else is held."""
+
+    def __init__(self, cap: int) -> None:
+        import threading
+
+        self.cap, self.held, self.peak = cap, 0, 0
+        self._cond = threading.Condition()
+
+    def acquire(self, n: int) -> None:
+        with self._cond:
+            while self.held > 0 and self.held + n > self.cap:
+                self._cond.wait()
+            self.held += n
+            self.peak = max(self.peak, self.held)
+
+    def release(self, n: int) -> None:
+        with self._cond:
+            self.held -= n
+            self._cond.notify_all()
+
+
 class Reader:
     """Reads one image's bytes by URI; one S3 client and one GCS token per Python worker, shared by its threads
     (boto3 clients are thread-safe; the lock only guards their lazy creation and the token refresh)."""
@@ -70,7 +103,9 @@ class Reader:
         self._token, self._token_at = None, 0.0
         self._lock = threading.Lock()
 
-    def read(self, uri: str) -> bytes:
+    def read(self, uri: str, budget: ByteBudget | None = None) -> bytes:
+        """The object's bytes. With a budget, its size is taken from the budget before the body is read (the caller
+        gives back len(data) when it drops them); the size comes from the object store's length or the file's."""
         scheme, _, rest = uri.partition("://")
         bucket, _, key = rest.partition("/")
         if scheme == "s3":
@@ -85,7 +120,8 @@ class Reader:
                         region_name=os.environ.get("AWS_REGION", "us-east-1"),
                         config=Config(s3={"addressing_style": "path"}, retries={"max_attempts": 5, "mode": "standard"}),
                     )
-            return self._s3.get_object(Bucket=bucket, Key=key)["Body"].read()
+            obj = self._s3.get_object(Bucket=bucket, Key=key)
+            return _held_read(obj["Body"].read, obj.get("ContentLength"), budget)
         if scheme == "gs":
             with self._lock:
                 if self._token is None or time.time() - self._token_at > 1800:
@@ -98,13 +134,15 @@ class Reader:
             for attempt in range(5):
                 try:
                     with urllib.request.urlopen(request, timeout=120) as response:
-                        return response.read()
+                        length = response.headers.get("Content-Length")
+                        return _held_read(response.read, int(length) if length else None, budget)
                 except OSError:
                     if attempt == 4:
                         raise
                     time.sleep(2**attempt)
         if scheme == "file":
-            return Path("/" + rest.lstrip("/")).read_bytes()
+            path = Path("/" + rest.lstrip("/"))
+            return _held_read(path.read_bytes, path.stat().st_size, budget)
         raise ValueError(f"unsupported image URI scheme {scheme!r}")
 
 
@@ -112,6 +150,27 @@ def read_threads() -> int:
     """Reads in flight per Python worker (DP_READ_THREADS, default 8): an object read waits on the network, so a few
     threads keep one core busy decoding; on the local folder and MinIO the reads are fast and the pool costs little."""
     return max(1, int(os.environ.get("DP_READ_THREADS", "8")))
+
+
+def _held_read(read, length: int | None, budget: ByteBudget | None) -> bytes:
+    """read() under the budget: take `length` first (after the read when the store gave none), give it back if the
+    read fails, and correct it to the real size."""
+    if budget is None:
+        return read()
+    taken = length or 0
+    if taken:
+        budget.acquire(taken)
+    try:
+        data = read()
+    except BaseException:
+        if taken:
+            budget.release(taken)
+        raise
+    if len(data) != taken:
+        if taken:
+            budget.release(taken)
+        budget.acquire(len(data))
+    return data
 
 
 def stats_partition(batches):
