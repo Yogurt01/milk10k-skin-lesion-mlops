@@ -63,7 +63,7 @@ spec:
       pool: core
     env:
     - name: DP_WATCHDOG_SECONDS
-      value: '180'
+      value: '600'
     envFrom:
     - secretRef:
         name: lake-job-credentials

@@ -221,6 +221,8 @@ def test_dup_sample_draws_close_pairs_with_objects_and_writes_blind_files(spark,
     assert {(r.isic_id_a, r.isic_id_b) for r in rows} == {("ISIC_0000001", "ISIC_0000002"),
                                                            ("ISIC_0000001", "ISIC_0000003")}  # fmt: skip
     assert rows == source_dup_sample.sample(duplicates, images, count=10, seed=30, max_distance=3)
+    cross = source_dup_sample.sample(duplicates, images, count=10, seed=30, max_distance=3, cross_source=True)
+    assert {(r.isic_id_a, r.isic_id_b) for r in cross} == {("ISIC_0000001", "ISIC_0000002")}
 
     image = source_dup_sample.side_by_side(Path(uris["ISIC_0000001"][7:]).read_bytes(),
                                            Path(uris["ISIC_0000002"][7:]).read_bytes(), "pair 01", side=64)  # fmt: skip
@@ -311,3 +313,105 @@ def test_hashes_plan_is_recomputed_from_pinned_snapshots_without_a_checkpoint(sp
     plan_text = todo._jdf.queryExecution().optimizedPlan().toString()
     assert "LogicalRDD" not in plan_text and "Checkpoint" not in plan_text  # nothing that a lost executor takes along
     assert {r.chunk for r in todo.collect()} <= {0, 1, 2, 3}
+
+
+def test_stats_plan_skips_the_current_version_and_reads_pinned_snapshots(spark):
+    import source_image_stats
+    from image_stats import STATS_VERSION
+
+    spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.splan")
+    spark.sql("CREATE TABLE lake.splan.images (isic_id string, object_uri string, sha256 string) USING iceberg")
+    spark.sql(
+        "INSERT INTO lake.splan.images VALUES ('ISIC_0000001', 'gs://b/1.jpg', 'a'),"
+        " ('ISIC_0000002', 'gs://b/2.jpg', 'b')"
+    )
+    table = "lake.splan.source_image_stats"
+    spark.sql(source_image_stats.ddl(table))
+    schema = spark.table(table).schema
+    from datetime import datetime
+
+    sample = {f.name: None for f in schema.fields}
+    day = datetime(2026, 1, 1)
+    sample |= {"isic_id": "ISIC_0000001", "image_origin": "lake_object", "sha256": "s", "file_bytes": 1,
+               "stats_version": STATS_VERSION, "event_timestamp": day, "ingested_at": day,
+               "ingest_run_id": "r", "record_hash": "h"}  # fmt: skip
+    spark.createDataFrame([sample], schema).writeTo(table).append()
+    wanted, todo, _, snaps = source_image_stats.plan(spark, "lake.splan.images", table, None, 8)
+    assert [r.isic_id for r in todo.collect()] == ["ISIC_0000002"] and wanted.count() == 2
+    spark.sql("INSERT INTO lake.splan.images VALUES ('ISIC_0000003', 'gs://b/3.jpg', 'c')")
+    assert [r.isic_id for r in todo.collect()] == ["ISIC_0000002"]  # pinned: a later commit does not change the plan
+    assert snaps["stats"] is not None and {r.chunk for r in wanted.collect()} <= set(range(8))
+
+
+def test_gold_has_the_new_columns_and_the_export_is_readable_without_the_catalog(spark, bronze, tmp_path):
+    import hashlib
+    import json
+
+    import gold_export
+    import gold_sources
+    import pyarrow.parquet as pq
+    import silver_sources
+    from pyspark.sql import functions as F
+    from source_gold_ddl import COLUMNS, ROLES, STATS
+    from sources import registry, taxonomy
+
+    rows, _ = bronze
+    order = [s.dataset for s in registry.runnable(registry.load())]
+    images = silver_sources.apply_map(silver_sources.canonical(rows, order),
+                                      silver_sources.map_frame(spark, taxonomy.load()))  # fmt: skip
+    ns, gold = "lake.gsilver", "lake.ggold"
+    spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {ns}")
+    images.writeTo(f"{ns}.source_images").createOrReplace()
+    silver_sources.pairs(images).withColumn("event_timestamp", F.lit(datetime(2026, 1, 1))).writeTo(
+        f"{ns}.lesion_image_pairs").createOrReplace()  # fmt: skip
+    silver_sources.overlap(images).writeTo(f"{ns}.source_lesion_overlap").createOrReplace()
+    ids = [r.isic_id for r in images.select("isic_id").collect()]
+    spark.createDataFrame(
+        [(i, "lake_object", 1000, 1.25, *[float(k)] * len(STATS)) for k, i in enumerate(ids)],
+        "isic_id string, image_origin string, file_bytes bigint, aspect_ratio double, "
+        + ", ".join(f"{n} double" for n in STATS),
+    ).writeTo(f"{ns}.source_image_stats").createOrReplace()
+    spark.createDataFrame(
+        [("sha256", "ISIC_0000001", "ISIC_0000005", "ham10000", "ham10000", 0),
+         ("dhash", "ISIC_0000001", "ISIC_0000005", "ham10000", "ham10000", 0),
+         ("dhash", "ISIC_0000002", "ISIC_0000004", "milk10k", "bcn20000", 1)],
+        "level string, isic_id_a string, isic_id_b string, dataset_a string, dataset_b string, distance int",
+    ).writeTo(f"{ns}.source_duplicates").createOrReplace()  # fmt: skip
+    lists = tmp_path / "ham_splits"
+    lists.mkdir()
+    (lists / "collection_67.csv").write_text("isic_id,attribution\nISIC_0000005,x\n")
+    (lists / "collection_73.csv").write_text("isic_id,attribution\nISIC_0000001,x\n")
+
+    spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {gold}")
+    gold_sources.write(spark, gold_sources.build(spark, ns, str(lists)), gold, datetime(2026, 1, 2), {})
+    labels = {r.isic_id: r for r in spark.table(f"{gold}.source_image_labels").collect()}
+    assert labels["ISIC_0000005"].isic2018_split == "test" and labels["ISIC_0000001"].isic2018_split == "validation"
+    assert labels["ISIC_0000001"].exact_duplicate and labels["ISIC_0000001"].near_dup_min_distance == 0
+    assert not labels["ISIC_0000001"].near_dup_cross_source and labels["ISIC_0000002"].near_dup_cross_source
+    assert labels["ISIC_0000003"].near_dup_min_distance is None and labels["ISIC_0000003"].exact_duplicate is False
+    assert labels["ISIC_0000004"].diagnosis_3 == "Squamous cell carcinoma, NOS"
+    features = {r.isic_id: r for r in spark.table(f"{gold}.source_image_features").collect()}
+    assert features["ISIC_0000002"].lesion_id == "IL_1" and "object_uri" in features["ISIC_0000002"].asDict()
+    pair = spark.table(f"{gold}.lesion_pair_features").first()
+    assert (pair.clinical_isic_id, pair.dermoscopic_isic_id) == ("ISIC_0000003", "ISIC_0000002")
+
+    out = tmp_path / "exports"
+    first = gold_export.export(spark, gold, f"file://{out}", rows_per_file=3)
+    assert first["written"] and gold_export.export(spark, gold, f"file://{out}", 3)["written"] is False
+    folder = out / first["version"]
+    manifest = json.loads((folder / "manifest.json").read_text())
+    for name, table in manifest["tables"].items():
+        assert [c["name"] for c in table["schema"]][: len(COLUMNS[name])] == [c.split()[0] for c in COLUMNS[name]]
+        assert all(c["role"] in ROLES for c in table["schema"])
+        read = 0
+        for f in table["files"]:
+            data = (folder / f["path"]).read_bytes()
+            assert hashlib.sha256(data).hexdigest() == f["sha256"] and len(data) == f["bytes"]
+            read += pq.read_table(folder / f["path"]).num_rows
+        assert read == table["rows"] == spark.table(f"{gold}.{name}").count()
+        assert table["source_snapshot"]["snapshot_id"]
+    features = manifest["tables"]["source_image_features"]
+    assert len(features["files"]) == 3  # 7 rows, 3 per file
+    assert features["non_null_by_dataset"]["milk10k"]["fitzpatrick_skin_type"] == 0
+    roles = {c["name"]: c["role"] for c in features["schema"]}
+    assert roles["lesion_id"] == "key" and roles["dataset"] == roles["dark_border_ratio"] == "not_a_feature"

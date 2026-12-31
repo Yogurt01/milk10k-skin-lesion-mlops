@@ -1,7 +1,8 @@
 # Image statistics and dHash of every full-set image (spark/jobs/source_image_stats.py), read from the lake
-# bucket with the JSON API and the pod's Workload Identity token, sha256 checked against bronze; incremental,
-# so each apply computes at most 200,000 images not yet in the table and writes them at its end; apply it
-# again until the driver log says 0 new images (three applies for 581,002) (docs/gke-runbook.md step 15c).
+# bucket with the pod's Workload Identity token and checked against bronze; written per chunk like the hashes
+# (64 chunks), so a stopped run keeps its finished chunks and a new apply skips them. Executors as for the
+# hashes: six, 3 on the Spot node and 3 on core, limits equal to requests; 32 reads in flight and at most
+# 1.5 GiB of image bytes held at once per executor (DP_READ_BYTES) (docs/gke-runbook.md step 15c).
 # The package spark/jobs/sources is imported on the driver only (from the main file's folder); the
 # executors get the single modules above, and the job's worker modules from its own addPyFile (listing them
 # here too fails: Spark refuses one file name registered from two paths). GKE_PROJECT is replaced when applied.
@@ -22,15 +23,16 @@ spec:
   - lakegcs.silver.source_images
   - --namespace
   - lakegcs.silver
+  - --chunks
+  - '64'
   - --partitions
-  - '240'
-  - --limit
-  - '200000'
+  - '48'
   deps:
     pyFiles:
     - local:///opt/dataplatform/jobs/catalog_session.py
     - local:///opt/dataplatform/jobs/lake_merge.py
     - local:///opt/dataplatform/jobs/lake_session.py
+    - local:///opt/dataplatform/jobs/source_image_hashes.py
     - local:///opt/dataplatform/jobs/watchdog.py
   sparkVersion: 4.1.4
   sparkConf:
@@ -53,32 +55,57 @@ spec:
   timeToLiveSeconds: 7200
   driver:
     cores: 1
-    memory: 3g
+    memory: 2g
     serviceAccount: lake-jobs
     nodeSelector:
       pool: core
     env:
     - name: DP_WATCHDOG_SECONDS
-      value: '180'
+      value: '600'
     envFrom:
     - secretRef:
         name: lake-job-credentials
   executor:
-    instances: 3
+    instances: 6
     cores: 1
+    coreRequest: '1'
+    coreLimit: '1'
     memory: 2560m
     memoryOverhead: 1536m
     serviceAccount: lake-jobs
-    nodeSelector:
-      pool: batch
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+          - matchExpressions:
+            - key: pool
+              operator: In
+              values:
+              - core
+              - batch
     tolerations:
     - key: batch
       operator: Equal
       value: spot
       effect: NoSchedule
+    template:
+      spec:
+        containers:
+        - name: spark-kubernetes-executor
+        topologySpreadConstraints:
+        - maxSkew: 1
+          minDomains: 2
+          topologyKey: pool
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              spark-role: executor
+              sparkoperator.k8s.io/app-name: sources-image-stats
     envFrom:
     - secretRef:
         name: lake-job-credentials
     env:
     - name: DP_READ_THREADS
-      value: '8'
+      value: '32'
+    - name: DP_READ_BYTES
+      value: '1610612736'

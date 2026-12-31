@@ -1,4 +1,4 @@
-# 30 random near-duplicate candidates (dHash, at most 3 bits) as side-by-side thumbnails, with pairs.csv to
+# 30 random cross-source near-duplicate candidates (dHash, at most 1 bit) as side-by-side thumbnails, with pairs.csv to
 # label and key.csv apart (spark/jobs/source_dup_sample.py); written to the lake bucket under reports/, then
 # copied to the reports folder on the laptop (docs/gke-runbook.md step 15c).
 # The package spark/jobs/sources is imported on the driver only (from the main file's folder); the
@@ -19,19 +19,21 @@ spec:
   - --namespace
   - lakegcs.silver
   - --out
-  - gs://GKE_PROJECT-dp-lake/reports/session-7/near-dup-sample
+  - gs://GKE_PROJECT-dp-lake/reports/session-8/near-dup-sample
   - --count
   - '30'
   - --seed
   - '30'
   - --max-distance
-  - '3'
+  - '1'
+  - --cross-source
   deps:
     pyFiles:
     - local:///opt/dataplatform/jobs/catalog_session.py
     - local:///opt/dataplatform/jobs/image_stats.py
     - local:///opt/dataplatform/jobs/lake_merge.py
     - local:///opt/dataplatform/jobs/lake_session.py
+    - local:///opt/dataplatform/jobs/source_image_hashes.py
     - local:///opt/dataplatform/jobs/source_image_stats.py
     - local:///opt/dataplatform/jobs/watchdog.py
   sparkVersion: 4.1.4
@@ -61,7 +63,7 @@ spec:
       pool: core
     env:
     - name: DP_WATCHDOG_SECONDS
-      value: '180'
+      value: '600'
     envFrom:
     - secretRef:
         name: lake-job-credentials

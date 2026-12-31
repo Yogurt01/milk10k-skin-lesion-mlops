@@ -1,6 +1,6 @@
-# Gold of the multi-source stage on the full set (spark/jobs/gold_sources.py): source features, labels, pair
-# features; the data cards are printed in the driver log (no reports folder on GKE) (docs/gke-runbook.md
-# step 15c).
+# Gold of the multi-source stage on the full set (spark/jobs/gold_sources.py): source features, labels with the
+# ISIC 2018 test and validation flag and the duplicate flags, pair features; the data cards are printed in
+# the driver log (no reports folder on GKE) (docs/gke-runbook.md step 15c).
 # The package spark/jobs/sources is imported on the driver only (from the main file's folder); the
 # executors get the single modules above. GKE_PROJECT is replaced when applied.
 apiVersion: sparkoperator.k8s.io/v1beta2
@@ -20,6 +20,8 @@ spec:
   - lakegcs.silver
   - --namespace
   - lakegcs.gold
+  - --isic2018
+  - gs://GKE_PROJECT-dp-landing/isic_collections_ham_splits
   deps:
     pyFiles:
     - local:///opt/dataplatform/jobs/catalog_session.py
@@ -55,7 +57,7 @@ spec:
       pool: core
     env:
     - name: DP_WATCHDOG_SECONDS
-      value: '180'
+      value: '600'
     envFrom:
     - secretRef:
         name: lake-job-credentials

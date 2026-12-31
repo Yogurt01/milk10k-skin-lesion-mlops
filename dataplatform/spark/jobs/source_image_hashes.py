@@ -22,7 +22,6 @@ Usage (job image): spark-submit source_image_hashes.py [--images lake.silver.sou
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 import time
@@ -43,51 +42,23 @@ HASH_COLUMNS = [
 
 
 def hash_partition(batches):
-    """mapInPandas body: read in a thread pool under a byte budget, verify the sha256 when bronze has one, hash.
+    """mapInPandas body: sha256 and the reduced-decode dHash of each image, read under the byte budget
+    (source_image_stats.budgeted_partition: at most read_bytes_cap() image bytes held at once)."""
+    from source_image_stats import budgeted_partition
 
-    At most read_bytes_cap() image bytes are held at once, whatever the thread count: a read takes its object's size
-    from the budget before it reads the body, and the bytes are given back once hashed. Results are taken in the
-    order they finish, so a read waiting for budget never blocks the hashing that frees it."""
-    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
-
-    import pandas as pd
-    from source_image_stats import ByteBudget, Reader, read_bytes_cap, read_threads
-
-    reader, budget = Reader(), ByteBudget(read_bytes_cap())
     names = ["isic_id", "image_origin", "chunk", "sha256", "file_bytes", *[n for n, _ in HASH_COLUMNS]]
 
-    def fetch(record):
-        return record, reader.read(record.uri, budget)
+    def compute(record, data, digest):
+        return {
+            "isic_id": record.isic_id,
+            "image_origin": record.image_origin,
+            "chunk": record.chunk,
+            "sha256": digest,
+            "file_bytes": len(data),
+            **reduced_dhash(data),
+        }
 
-    def hashed(record, data):
-        try:
-            digest = hashlib.sha256(data).hexdigest()
-            if record.expected_sha256 and digest != record.expected_sha256:
-                raise ValueError(f"{record.isic_id}: sha256 differs from bronze")
-            return {
-                "isic_id": record.isic_id,
-                "image_origin": record.image_origin,
-                "chunk": record.chunk,
-                "sha256": digest,
-                "file_bytes": len(data),
-                **reduced_dhash(data),
-            }
-        finally:
-            budget.release(len(data))
-
-    threads = read_threads()
-    with ThreadPoolExecutor(max_workers=threads) as pool:
-        for batch in batches:
-            records = list(batch.itertuples(index=False))
-            pending, rows, nxt = set(), [], 0
-            while nxt < len(records) or pending:
-                while nxt < len(records) and len(pending) < 4 * threads:  # a bounded queue of reads
-                    pending.add(pool.submit(fetch, records[nxt]))
-                    nxt += 1
-                done, pending = wait(pending, return_when=FIRST_COMPLETED)
-                for future in done:
-                    rows.append(hashed(*future.result()))
-            yield pd.DataFrame(rows, columns=names)
+    yield from budgeted_partition(batches, names, compute)
 
 
 def ddl(table: str) -> str:

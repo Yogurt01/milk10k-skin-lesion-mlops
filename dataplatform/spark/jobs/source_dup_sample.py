@@ -10,7 +10,7 @@ Only images with an object in the lake are drawn (on GKE every image; locally th
 --seed (a hash of the pair and the seed). Nothing is written to the lake tables.
 
 Usage (job image): spark-submit source_dup_sample.py --namespace lakegcs.silver --out gs://<bucket>/<prefix>
-    [--count 30 --seed 30 --max-distance 3 --side 256]
+    [--count 30 --seed 30 --max-distance 3 --side 256 --cross-source]
 """
 
 from __future__ import annotations
@@ -78,10 +78,13 @@ def put(out: str, name: str, data: bytes, content_type: str, token=None) -> str:
     return f"gs://{bucket}/{key}"
 
 
-def sample(duplicates, images, count: int, seed: int, max_distance: int):
-    """count random dHash pairs within max_distance whose two images both have a lake object (a list of Rows)."""
+def sample(duplicates, images, count: int, seed: int, max_distance: int, cross_source: bool = False):
+    """count random dHash pairs within max_distance whose two images both have a lake object (a list of Rows);
+    with cross_source, only pairs whose images come from two different sources."""
     from pyspark.sql import functions as F
 
+    if cross_source:
+        duplicates = duplicates.filter(F.col("dataset_a") != F.col("dataset_b"))
     cols = ("isic_id", "object_uri", "lesion_id", "modality")
     ia = images.select(*[F.col(c).alias(c + "_a") for c in cols])
     ib = images.select(*[F.col(c).alias(c + "_b") for c in cols])
@@ -119,6 +122,7 @@ def main() -> int:
     parser.add_argument("--seed", type=int, default=30)
     parser.add_argument("--max-distance", type=int, default=3)
     parser.add_argument("--side", type=int, default=256)
+    parser.add_argument("--cross-source", action="store_true", help="only pairs from two different sources")
     args = parser.parse_args()
 
     from catalog_session import catalog_session
@@ -129,8 +133,11 @@ def main() -> int:
     try:
         duplicates = spark.table(f"{ns}.source_duplicates")
         images = spark.table(f"{ns}.source_images").select("isic_id", "object_uri", "lesion_id", "modality")
-        total = duplicates.filter(f"level = 'dhash' AND distance <= {int(args.max_distance)}").count()
-        rows = sample(duplicates, images, args.count, args.seed, args.max_distance)
+        within = f"level = 'dhash' AND distance <= {int(args.max_distance)}"
+        if args.cross_source:
+            within += " AND dataset_a != dataset_b"
+        total = duplicates.filter(within).count()
+        rows = sample(duplicates, images, args.count, args.seed, args.max_distance, args.cross_source)
     finally:
         spark.stop()
 
@@ -169,6 +176,7 @@ def main() -> int:
         "drawn": len(rows),
         "seed": args.seed,
         "max_distance": args.max_distance,
+        "cross_source": args.cross_source,
         "by_sources": {},
         "files": len(rows) + 2,
     }

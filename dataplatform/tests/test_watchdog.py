@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -37,3 +38,26 @@ def test_watch_stops_with_exit_4():
     exits = []
     watchdog.watch(lambda: RUNNING, 180, clock=lambda: next(clock), sleep=lambda s: None, stop=exits.append)
     assert exits == [watchdog.STALLED]
+
+
+def test_the_stop_line_names_the_active_stages(capsys):
+    clock = iter(range(0, 10_000, 15))
+    stages = [{"stage": 7, "name": "save at MERGE", "tasks": 1, "active": 1, "completed": 0}]
+    watchdog.watch(
+        lambda: RUNNING,
+        180,
+        clock=lambda: next(clock),
+        sleep=lambda s: None,
+        stop=lambda c: None,
+        describe=lambda: stages,
+    )
+    line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert line["exit"] == 4 and line["active_stages"] == stages
+
+
+def test_bytes_written_count_as_progress():
+    p = watchdog.Progress(600, now=0)
+    for k, now in enumerate(range(0, 3000, 300)):  # no task finishes, but the stages write more bytes each time
+        assert not p.stalled(((1,), ((3,), 0, 1000 * k)), now)
+    assert not p.stalled(((1,), ((3,), 0, 9000)), 3300)
+    assert p.stalled(((1,), ((3,), 0, 9000)), 3901)  # then 601 s with nothing new

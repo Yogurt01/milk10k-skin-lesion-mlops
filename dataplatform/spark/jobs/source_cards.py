@@ -14,11 +14,12 @@ IMAGE_NOTES = Path("/opt/dataplatform/reference/card_notes.csv")
 CATALOGS = {
     "lake": "Catalog `lake` on the laptop: all 581,002 metadata rows; image statistics only for the images on this "
     "machine (the sample objects and the MILK10k folder), and `has_image_stats` false for the others by design. "
-    "Duplicate pairs are counted on these images only: the dedup, the near-duplicate sample and gold on the full "
-    "set are postponed ([postponed.md](../postponed.md)).",
+    "Duplicate pairs are counted on these images only; the full-set near-duplicate candidates below were computed "
+    "offline from the hashes table, and gold on the full set is postponed ([postponed.md](../postponed.md)).",
     "lakegcs": "Catalog `lakegcs`: the full set on GKE. Image statistics exist for the local sample only, so "
     "`has_image_stats` is false on the full set by design; sha256 and dHash cover every image "
-    "(`source_image_hashes`), and the dedup on them is postponed ([postponed.md](../postponed.md)).",
+    "(`source_image_hashes`); the near-duplicate candidates were computed offline from them, and gold on the full "
+    "set is postponed ([postponed.md](../postponed.md)).",
 }
 
 
@@ -85,6 +86,29 @@ def markdown(c: dict) -> str:
                 f"{sample['same'] / sample['labelled']:.0%}."
                 if sample.get("labelled")
                 else "not labelled yet."
+            ),
+            "",
+        ]
+    offline = c.get("offline_dedup")
+    if offline:
+        limits = sorted({0, 1, offline["max_distance"]})
+        head = " | ".join(f"distance {k}" if k == 0 else f"at most {k} bit{'s' * (k > 1)}" for k in limits)
+        rows = [
+            f"| {other}{' (within the source)' * (other == c['dataset'])} | "
+            + " | ".join(f"{v[f'd<={k}']:,}" for k in limits)
+            + " |"
+            for other, v in offline["by_source"].items()
+        ]
+        lines += [
+            f"**Near-duplicate candidates on the full set ({offline['note']})**",
+            "",
+            "Pairs of images of one modality whose 64-bit dHash differ by at most the given bits, over all 581,002 "
+            "images, with no bucket skipped; candidates to review, not confirmed duplicates.",
+            "",
+            *(
+                [f"| Other source | {head} |", "|---|" + "---:|" * len(limits), *rows]
+                if rows
+                else ["No pair within the distance."]
             ),
             "",
         ]

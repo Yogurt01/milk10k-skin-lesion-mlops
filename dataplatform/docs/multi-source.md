@@ -78,13 +78,61 @@ Sources are rows of [`reference/sources.csv`](../reference/sources.csv). Only ro
 - **The first threshold was too loose.** Distance 7 with 8 bands gave 155,520 pairs and 17.5 million candidates. Even at distance 0, 44 HAM10000 pairs are different lesions: a 9×8 dHash collides on dermoscopic images. So this level is a list of candidates to review. No image is dropped, and its precision was not measured.
 - **Shared lesions.** Of the 859 MILK10k dermoscopic images on lesions shared with HAM10000, 65 are within 3 bits of a HAM10000 image of the same lesion, which suggests the same picture in both sets. Another 584 are 4-16 bits away and 210 are further. No clinical image is within 3 bits.
 
-Image statistics exist for 21,453 images: the 10,015 sample objects in MinIO (sha256 checked against bronze) and the 11,438 images of the MILK10k folder. They took 7.5 ms per image on 4 cores. They stay limited to these images: on the full set `has_image_stats` is false by design, for the images of every other source, and the gold image features are empty there. The dHash level over all 581,002 images is a GKE step ([gke-runbook.md](gke-runbook.md#15c-session-5-the-multi-source-jobs-on-the-full-set)). The first GKE run of it read about 114,000 images at 44.5 images per second on 3 executor cores (67.5 ms per image and core, against 30 ms locally) and was stopped at its time limit before it wrote anything. The dedup now reads the hashes job instead, which writes per chunk. Its first GKE run, on 6 executor cores (3 on the Spot node, 3 on `core`), committed 55 of the 64 chunks (499,304 images) at 54.8 ms per image and core, about three times the planned time per image, before one executor ran out of memory ([gke-runbook.md](gke-runbook.md#what-session-6-changed)). The second run hashed the other 81,698 images, so `silver.source_image_hashes` covers all 581,002, and a rerun wrote nothing ([gke-runbook.md](gke-runbook.md#what-session-7-changed)). Read offline from the table's files, no two of the 581,002 files share a sha256. The full-set dedup was stopped by its no-progress watchdog after the blocking, which found 1,691,860 pairs within 3 bits and skipped 27 buckets of more than 2,000 images; no pair was written. The full-set dedup, the near-duplicate sample and the full-set gold are postponed ([postponed.md](postponed.md)): the duplicate counts above and in the data cards are those of the local images. On the full set the bronze and silver tables equal the local ones source by source, and the GX checks pass.
+Image statistics exist for 21,453 images: the 10,015 sample objects in MinIO (sha256 checked against bronze) and the 11,438 images of the MILK10k folder. They took 7.5 ms per image on 4 cores. They stay limited to these images: on the full set `has_image_stats` is false by design, for the images of every other source, and the gold image features are empty there. The dHash level over all 581,002 images is a GKE step ([gke-runbook.md](gke-runbook.md#15c-session-5-the-multi-source-jobs-on-the-full-set)). The first GKE run of it read about 114,000 images at 44.5 images per second on 3 executor cores (67.5 ms per image and core, against 30 ms locally) and was stopped at its time limit before it wrote anything. The dedup now reads the hashes job instead, which writes per chunk. Its first GKE run, on 6 executor cores (3 on the Spot node, 3 on `core`), committed 55 of the 64 chunks (499,304 images) at 54.8 ms per image and core, about three times the planned time per image, before one executor ran out of memory ([gke-runbook.md](gke-runbook.md#what-session-6-changed)). The second run hashed the other 81,698 images, so `silver.source_image_hashes` covers all 581,002, and a rerun wrote nothing ([gke-runbook.md](gke-runbook.md#what-session-7-changed)). The full-set dedup job was stopped by its no-progress watchdog after the blocking, which skipped 27 buckets of more than 2,000 images; no pair was written. The full-set candidates were then computed offline from the hashes table (below). On the full set the bronze and silver tables equal the local ones source by source, and the GX checks pass.
+
+### Full set, computed offline from the hashes table
+
+`tools/offline_dedup.py` reads the Parquet data files of `silver.source_image_hashes` and `silver.source_images`, copied out of the lake bucket, and writes its report and the pairs to the reports folder; it writes nothing to the lake. It is the independent check of the Spark dedup job. The search uses the same bands as the job but compares every bucket in full, so no pair within the distance is lost, and a test checks it against a brute-force search. For 581,002 images it took 22 s and 1.7 GB of memory on the laptop.
+
+```bash
+python3 -I tools/offline_dedup.py --export <export folder> --out <reports folder> [--cards <data-cards folder>]
+```
+
+It found 5,287,887 pairs within 3 bits: 44,309 at distance 0, 255,502 at 1, 1,162,225 at 2 and 3,825,851 at 3. The job's blocking found 1,691,860, without the skipped buckets. Pairs of one modality, by source pair; "same" counts the pairs whose two images carry one lesion id.
+
+| Cross-source pairs (no `isic2024`) | Distance 0 (same) | At most 1 bit (same) | At most 3 bits (same) |
+|---|---:|---:|---:|
+| `ham10000`/`milk10k` | 9 (8) | 47 (28) | 605 (80) |
+| `ham10000`/`isic_other` | 2,265 (0) | 20,702 (0) | 368,801 (0) |
+| `isic_other`/`milk10k` | 22 (0) | 410 (0) | 15,252 (0) |
+| `bcn20000`/`isic_other` | 242 (6) | 1,248 (10) | 14,660 (18) |
+| `bcn20000`/`ham10000` | 1 (0) | 11 (0) | 429 (0) |
+| `milk10k`/`pad_ufes_20` | 1 (0) | 14 (0) | 156 (0) |
+| `isic_other`/`pad_ufes_20` | 1 (0) | 11 (0) | 123 (0) |
+| `bcn20000`/`milk10k` | 0 | 1 (0) | 63 (0) |
+
+| Within one source (no `isic2024`) | Distance 0 (same) | At most 1 bit (same) | At most 3 bits (same) |
+|---|---:|---:|---:|
+| `isic_other` | 39,370 (2,028) | 263,742 (2,437) | 4,785,409 (5,016) |
+| `bcn20000` | 2,144 (100) | 11,895 (268) | 80,382 (813) |
+| `ham10000` | 63 (10) | 599 (28) | 9,050 (73) |
+| `milk10k` | 11 (0) | 39 (0) | 256 (0) |
+| `pad_ufes_20` | 26 (0) | 42 (0) | 124 (0) |
+
+| Pairs with an `isic2024` image | Distance 0 (same) | At most 1 bit (same) | At most 3 bits (same) |
+|---|---:|---:|---:|
+| `isic2024`/`isic2024` | 154 (0) | 1,048 (0) | 12,108 (0) |
+| `isic2024`/`isic_other` | 0 | 2 (0) | 469 (0) |
+
+- **Where the pairs are.** `isic_other` holds 4.79 million of the 5.29 million pairs within 3 bits, and `isic2024` few: its tiles are not the source of the volume. At 3 bits the level is a list to review, not a duplicate count; distance 0 and 1 are the levels to look at first.
+- **HAM10000 and MILK10k.** At distance 0, 8 of the 9 pairs are on one lesion; at 1 bit, 28 of 47. Locally (the HAM10000 download and the MILK10k folder) the same rule gave 516 pairs within 3 bits, 65 on one lesion; on the archive's copies it gives 605, 80 on one lesion.
+- **No exact duplicate by sha256.** No two of the 581,002 archive files share a sha256, while the local run found 2 pairs. Both are HAM10000 images that exist under two ids (`ISIC_0024777`/`ISIC_0029938` and `ISIC_0024366`/`ISIC_0029861`), not MILK10k copies. The HAM10000 download stores each pair as two byte-identical files without metadata (218,552 and 255,190 bytes). The archive re-encodes the image (25,222 and 25,591 bytes), so its pixels differ from the download's, and writes each id into its own XMP metadata. The two archive objects of a pair therefore differ in 8 and 6 bytes and decode to identical pixels. On the archive these pairs are found at dHash distance 0; a sha256 of the file bytes cannot find exact duplicates there.
+
+### Threshold for the full-set job
+
+The full-set dedup job keeps pairs within 1 bit, with 2 bands of 32 bits: 299,811 pairs, 44,309 of them at distance 0. Within 3 bits the full set has 5,287,887 pairs, 4,785,409 of them inside `isic_other`, so 3 bits no longer picks out near duplicates at this size. Distance 0 alone would lose most of the HAM10000/MILK10k pairs on one lesion (8 at distance 0, 28 within 1 bit). With 2 bands and 1 bit, every pair within the distance shares a band, and the largest bucket holds 992 images, so no bucket is skipped.
+
+Run locally on the copied tables (`local[3]`, 4 GiB driver), the job took 44 s: 6,998,126 band comparisons, 299,811 pairs. Its pairs equal the offline search's pairs within 1 bit: none missing on either side, no distance different.
+
+The same job with the old settings (4 bands, 3 bits, buckets above 2,000 skipped) also finished locally, in 102 s. Its longest task took 30.5 s, in a band join. The merge of the 1,691,860 pairs ran as one task of 5.0 s, and no task finished for at most 24.1 s. What stopped it on GKE is not known; the first local run, at a 3 GB container limit, was killed for memory right after the blocking. The new settings need about 1/16 of the band comparisons and write less than a fifth of the pairs.
 
 ## Gold, Feast and the data cards
 
 - **`gold.source_image_features`** has 581,002 rows, entity `source_image` (`<dataset>:<isic_id>`). It holds source, modality, licence, age, sex, site, Fitzpatrick type, TBP tile type, the number of sources, whether the lesion is shared, and the image statistics where they exist. It is a Feast view kept offline only, a training-set view: 581,002 entities would need about 400 MB in Valkey, whose local limit is 192 MB. Read back with `get_historical_features`.
 - **`gold.lesion_pair_features`** has 5,719 rows, entity `lesion`. It holds the statistics of the clinical and the dermoscopic image of a MILK10k pair, and their difference. It is an online view, materialised in 8.0 s.
 - **`gold.source_image_labels`** holds the class, label level, malignant flag and split group. Labels are never a feature view. A map change appends versions: the VASC fix added 180.
+- **Columns for the model.** `source_image_features` also has `lesion_id` and `object_uri`, and `lesion_pair_features` has the two image ids. `source_image_labels` also has `diagnosis_1` to `diagnosis_3`, `diagnosis_confirm_type`, `isic2018_split` (`test` or `validation` for the 1,705 ISIC 2018 Task 3 images, from collections 67 and 73), `exact_duplicate`, `near_dup_min_distance` (the smallest dHash distance within the dedup threshold) and `near_dup_cross_source`. These are keys, provenance, labels and flags: none is in a Feast view.
+- **Export.** `gold_export.py` writes the latest row of every entity as Parquet, under a version derived from the three tables' snapshot ids, then `manifest.json`. The manifest gives the row counts, the schema with a role per column (key, feature, label, group, provenance, not_a_feature, synthetic), the sha256 and size of each file, the snapshot ids, the silver tables each snapshot was built from, and the non-null count of each column per dataset. Columns marked `not_a_feature` (the source, the licence, the tile and dermoscopic type, the duplicate counts, the file size and the image statistics) can stand in for the label, the split or the source. Fitzpatrick type is a feature column with no value for MILK10k, and the manifest shows it (0 non-null). The export can be read with pyarrow alone. Locally, on the 581,002 copied rows with a 3 GiB driver, gold took 67 s and the export 20 s: 7 files and the manifest; read back with boto3 and pyarrow, every sha256 and row count matched.
 - **No change to the existing views.** `image_features`, `lesion_features`, `patient_features` and `lesion_activity` keep their definitions. `feast plan` lists only the registry's own timestamps.
 - **Data cards.** `gold-sources` writes one card per source as JSON and Markdown under `DP_REPORTS_DIR/data-cards/`, and `make data-cards-docs` copies the Markdown to [data-cards/](data-cards/). The cards hold counts only: listed and primary images, lesions, patients, the published count and the difference, list mismatches, licence, modality, label levels, classes, Fitzpatrick types, missing values, duplicate pairs, shared lesions and pairs.
 
@@ -105,13 +153,14 @@ Image statistics exist for 21,453 images: the 10,015 sample objects in MinIO (sh
 | `ham10000` from collection 66 (10,015) | collection 212 (11,720) | the source is HAM10000's own collection. The difference is in its card |
 | one bronze task per source | one bronze job for all | `isic_other` needs every other list |
 | dHash up to 7 bits | up to 3 bits, 4 bands | distance 7 matched many different lesions (above) |
+| the full set at up to 3 bits | up to 1 bit, 2 bands | 5.29 million pairs within 3 bits on the full set ([threshold](#threshold-for-the-full-set-job)) |
 | both source views online | `source_image_features` offline only | Valkey's local memory limit |
 
 ## Not done
 
 - **Derm7pt and PH2.** Derm7pt is excluded (CC BY-NC-ND 4.0), and its feature design stays in the plan. PH2 stays in the backlog until its terms are read on a primary page ([sources.md](sources.md)).
-- **The full set's images.** Statistics, dHash and the pair features of the non-MILK10k pairs need the images in the lake bucket. The GKE session ran bronze, silver and the GX checks on the full set; the statistics need more executor cores than the session had (about 3.6 h on 3 cores), so dedup, the near-duplicate sample and gold on the full set have not run.
+- **The full set's images.** Statistics, dHash and the pair features of the non-MILK10k pairs need the images in the lake bucket. The GKE sessions ran bronze, silver, the GX checks and the sha256 and dHash on the full set. The full-set candidates were computed offline from the hashes table. The statistics (now written per chunk on 6 executors), the dedup job, the near-duplicate sample, gold and its export on the full set are planned for one more GKE session ([gke-runbook.md](gke-runbook.md#plan-for-session-8), [postponed.md](postponed.md)).
 - **Not measured or checked:**
   - the precision of the dHash candidates;
-  - whether the MILK10k folder's files are byte-identical to the archive's [verify];
+  - whether all MILK10k archive files are byte-identical to the MILK10k folder's: 100 of them (50 clinical, 50 dermoscopic, a seeded random draw) have the same sha256, size (600 × 450), JPEG quality estimate (75) and pixels; the other 11,338 are not compared;
   - the labels of the 958 MILK10k benchmark images.

@@ -19,16 +19,60 @@ COLUMNS = {
         "age_approx INT", "sex STRING", "anatom_site_1 STRING", "fitzpatrick_skin_type INT", "tbp_tile_type STRING",
         "dermoscopic_type STRING", "n_sources INT", "on_shared_lesion BOOLEAN", "has_image_stats BOOLEAN",
         "file_bytes BIGINT", "aspect_ratio DOUBLE", *[f"{n} DOUBLE" for n in STATS],
+        "lesion_id STRING", "object_uri STRING",
     ],
     "source_image_labels": [
         "image_key STRING NOT NULL", "isic_id STRING", "dataset STRING", "shared_class STRING", "label_level INT",
         "malignant BOOLEAN", "map_version STRING", "split_group STRING",
+        "diagnosis_1 STRING", "diagnosis_2 STRING", "diagnosis_3 STRING", "diagnosis_confirm_type STRING",
+        "isic2018_split STRING", "exact_duplicate BOOLEAN", "near_dup_min_distance INT",
+        "near_dup_cross_source BOOLEAN",
     ],
     "lesion_pair_features": [
         "lesion_id STRING NOT NULL", "dataset STRING", "pair_rule STRING", "day_gap INT",
         *[f"{side}_{n} DOUBLE" for side in ("clinical", "dermoscopic", "delta") for n in PAIR_STATS],
+        "clinical_isic_id STRING", "dermoscopic_isic_id STRING",
     ],
 }  # fmt: skip
+# Role of each column for the users of the gold snapshot (written into the export manifest). The columns added for
+# phase 3 (keys, provenance, original diagnoses, flags) are not in the Feast views. "not_a_feature": it can leak the
+# label, the split or the source, or it is an acquisition proxy; "group": for grouped splits and duplicate hygiene.
+ROLES = ("key", "feature", "label", "group", "provenance", "not_a_feature", "synthetic")
+_CONVENTION_ROLES = {"event_timestamp": "provenance", "record_hash": "provenance", "ingested_at": "provenance"}
+COLUMN_ROLES = {
+    "source_image_features": {
+        "image_key": "key", "isic_id": "key", "lesion_id": "key", "object_uri": "provenance",
+        "dataset": "not_a_feature", "modality": "not_a_feature", "licence": "not_a_feature",
+        "age_approx": "feature", "sex": "feature", "anatom_site_1": "feature", "fitzpatrick_skin_type": "feature",
+        "tbp_tile_type": "not_a_feature", "dermoscopic_type": "not_a_feature", "n_sources": "not_a_feature",
+        "on_shared_lesion": "not_a_feature", "has_image_stats": "provenance", "file_bytes": "not_a_feature",
+        "aspect_ratio": "not_a_feature", **{n: "not_a_feature" for n in STATS}, **_CONVENTION_ROLES,
+    },
+    "source_image_labels": {
+        "image_key": "key", "isic_id": "key", "dataset": "not_a_feature", "shared_class": "label",
+        "label_level": "label", "malignant": "label", "map_version": "label", "split_group": "group",
+        "diagnosis_1": "label", "diagnosis_2": "label", "diagnosis_3": "label",
+        "diagnosis_confirm_type": "not_a_feature", "isic2018_split": "not_a_feature", "exact_duplicate": "group",
+        "near_dup_min_distance": "group", "near_dup_cross_source": "group", **_CONVENTION_ROLES,
+    },
+    "lesion_pair_features": {
+        "lesion_id": "key", "clinical_isic_id": "key", "dermoscopic_isic_id": "key", "dataset": "not_a_feature",
+        "pair_rule": "provenance", "day_gap": "not_a_feature",
+        **{f"{side}_{n}": "not_a_feature" for side in ("clinical", "dermoscopic", "delta") for n in PAIR_STATS},
+        **_CONVENTION_ROLES,
+    },
+}  # fmt: skip
+COLUMN_NOTES = {
+    "modality": "selects the image; not a model input",
+    "anatom_site_1": "ISIC site names; the phase 1 model uses other names, a mapping is needed",
+    "fitzpatrick_skin_type": "only where the source has it; none for milk10k (phase 1 takes it from the request)",
+    "dataset": "the source: its class mix differs, so it can stand in for the label",
+    "diagnosis_confirm_type": "a histopathology confirmation implies a suspicious lesion",
+    "isic2018_split": "ISIC 2018 Task 3 test or validation id: for evaluation or exclusion only",
+    "near_dup_min_distance": "smallest dHash distance to another image within the dedup threshold, else empty",
+    "file_bytes": "acquisition proxy",
+    "aspect_ratio": "acquisition proxy",
+}
 KEYS = {"source_image_features": ["image_key"], "source_image_labels": ["image_key"],
         "lesion_pair_features": ["lesion_id"]}  # fmt: skip
 
@@ -40,3 +84,13 @@ def ddl(namespace: str, name: str) -> str:
 
 def column_names(name: str) -> list[str]:
     return [c.split()[0] for c in COLUMNS[name]] + ["event_timestamp", "record_hash", "ingested_at"]
+
+
+def missing_columns(name: str, existing: list[str]) -> list[str]:
+    """`ALTER TABLE ... ADD COLUMN` clauses for the columns of COLUMNS[name] that an older table lacks."""
+    have = {c.lower() for c in existing}
+    return [c for c in COLUMNS[name] if c.split()[0].lower() not in have]
+
+
+def roles(name: str) -> dict[str, str]:
+    return {c: COLUMN_ROLES[name][c] for c in column_names(name)}
