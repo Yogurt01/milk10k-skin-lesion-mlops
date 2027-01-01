@@ -276,11 +276,12 @@ def test_gke_cards_render_from_the_gold_log_with_notes_and_the_labelled_sample(t
     text = (out / "ham10000.md").read_text()
     assert "| bronze rows minus published | 1,705 |" in text and "Taxonomy map version 2." in text
     assert "Catalog `lakegcs`: the full set on GKE" in text
-    assert "labelled blind by the author (label); label_final after a review with an AI mentor" in text
+    assert "labelled blind by the author (label); label_final after an AI-assisted review" in text
     # label: 3 labelled (1 unsure), 1 same image, 1 same lesion; the key agrees on pairs 1 and 2, not on 3
     assert "label: strict 1 of 3 (33%), lenient 2 of 3 (67%), 1 unsure; 2 of 3 agree with the lesion ids" in text
     assert "label_final: strict 1 of 3 (33%), lenient 2 of 3 (67%), 1 unsure; 2 of 3 agree" in text
     assert "The key puts 1 of the 4 pairs on a shared lesion." in text
+    assert 'so a "different" in the key does not prove that two images show different lesions.' in text
     assert "are for review, not for automatic removal." in text
     bad = tmp_path / "bad.csv"
     bad.write_text("pair,label\n1,same\n")
