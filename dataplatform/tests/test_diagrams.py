@@ -13,7 +13,7 @@ DIAGRAMS = ROOT / "docs/diagrams"
 def test_every_source_has_an_svg_and_every_svg_a_source():
     sources = {p.stem for p in DIAGRAMS.glob("*.mmd")}
     svgs = {p.stem for p in DIAGRAMS.glob("*.svg")}
-    assert sources == svgs == {"overview", "batch-path", "stream-path", "gke-deployment"}
+    assert sources == svgs == {"overview", "batch-path", "stream-path", "gke-deployment", "multi-source-path"}
 
 
 def test_every_svg_is_embedded_in_a_doc():

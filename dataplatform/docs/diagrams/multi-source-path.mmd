@@ -1,0 +1,32 @@
+%%{init: {"theme": "base", "fontFamily": "Nunito, sans-serif", "htmlLabels": false, "flowchart": {"htmlLabels": false, "wrappingWidth": 260, "curve": "basis", "nodeSpacing": 40, "rankSpacing": 50}, "themeVariables": {"fontFamily": "Nunito, sans-serif", "fontSize": "16px", "primaryColor": "#ffffff", "primaryBorderColor": "#495057", "lineColor": "#495057", "textColor": "#212529"}}}%%
+%% Multi-source path as the Airflow DAG multi_source runs it locally; on GKE the same jobs run as SparkApplications.
+flowchart TB
+  in["ISIC Archive snapshot metadata<br/>and the collection lists; MILK10k folder read-only"] --> t1
+  t1["1 bronze<br/>six source adapters, one table"] --> t2{"2 silver<br/>taxonomy v2 gate"}
+  t2 -->|exit 0| t3{"3 gx_gate<br/>GX on the multi-source silver"}
+  t3 -->|exit 0| t4["4 image_stats<br/>statistics per chunk"]
+  t4 --> t5["5 image_hashes<br/>sha256 and dHash per chunk"]
+  t5 --> t6["6 dedup<br/>exact and near-duplicate pairs"]
+  t6 --> t7["7 gold<br/>features, labels, pairs, data cards"]
+  t7 --> t8["8 feast_materialize<br/>the online pair view"]
+  t7 -.->|by hand| ex["export<br/>Parquet and manifest,<br/>latest gold build"]
+  t2 -->|"exit 1: map rule broken, silver writes nothing"| e1["run failed<br/>no retry"]
+  t3 -->|"exit 1: expectation failed"| e1
+  t3 -->|"other exit: retried"| t3
+  subgraph KEY["Key"]
+    direction LR
+    k1["task"]
+    k2["error branch"]
+    k3["dashed line: run by hand"]
+    k1 ~~~ k2 ~~~ k3
+  end
+  t8 ~~~ KEY
+  classDef task fill:#e7f5ff,stroke:#1971c2,color:#212529
+  classDef fail fill:#fff5f5,stroke:#c92a2a,color:#212529
+  classDef outside fill:#f8f9fa,stroke:#495057,color:#212529
+  classDef note fill:#ffffff,stroke:#ffffff,color:#212529
+  class t1,t2,t3,t4,t5,t6,t7,t8,ex,k1 task
+  class e1,k2 fail
+  class in outside
+  class k3 note
+  style KEY fill:#ffffff,stroke:#adb5bd

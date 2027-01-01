@@ -2,6 +2,8 @@
 
 Every image of the ISIC snapshot gets one bronze row per source that lists it. One shared taxonomy maps all diagnoses, and a gate stops silver on any image left unmapped. Dedup runs across sources, clinical and dermoscopic images are paired per lesion, gold gets source features, Feast serves them, and each source has a data card. The design and the facts behind it are in [multi-source-design.md](multi-source-design.md), the terms of each source in [sources.md](sources.md). The numbers below come from one local run on the full snapshot metadata (581,002 images) and on the images that are on this machine.
 
+![Multi-source path: the tasks of the multi_source DAG with the taxonomy and GX gates](diagrams/multi-source-path.svg)
+
 ## Run it
 
 ```bash
