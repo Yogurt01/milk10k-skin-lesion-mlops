@@ -55,8 +55,33 @@ Under `SCAN_FAIL_ON=critical` the baseline would fail on 7 findings (unique CVE,
 
 **Resources (first run):** the database download took 236 s; the cache volume then held 3.6 GB. A Trivy container peaked at 322 MiB, against its 1 GiB limit; swap grew by 38 MiB. A second run took 5 s in all, because Trivy keeps the analysed layers in the same volume.
 
+## Jenkins run
+
+Build 2 of the `milk10k-phase2` job ran the stage on the pushed branch, with the Trivy containers on the host's network and a fresh vulnerability database. The build ended SUCCESS in 319 s; the stage scanned all eight images (`SCAN_FAIL_ON=none`) and archived the reports.
+
+| Image | CRITICAL | with a fix | HIGH | with a fix | Scan time |
+|---|---:|---:|---:|---:|---:|
+| Spark | 5 | 5 | 104 | 101 | 24 s |
+| Flink | 3 | 2 | 11 | 9 | 19 s |
+| Feast | 5 | 5 | 101 | 98 | 23 s |
+| Airflow | 4 | 1 | 272 | 97 | 7 s |
+| MinIO (pinned digest) | 0 | 0 | 0 | 0 | 2 s |
+| Debezium Connect (pinned digest) | 8 | 8 | 40 | 40 | 19 s |
+| Kafka (pinned digest) | 1 | 1 | 27 | 27 | 7 s |
+| Apicurio Registry (pinned digest) | 2 | 2 | 2 | 2 | 10 s |
+
+Every CRITICAL finding with a fix in the four third-party images is covered by an entry of the ignore file (six entries, each expiring 90 days after it was added). Under `SCAN_FAIL_ON=critical` the stage would fail on 11 findings, all in images we build:
+
+| CVE | Package | Images | Fixed in |
+|---|---|---|---|
+| CVE-2022-46337 | `org.apache.derby:derby` 10.16.1.1 | Spark, Feast | 10.16.1.2 |
+| CVE-2026-75595 | `io.netty:netty-handler` 4.2.7.Final | Spark, Feast | 4.2.17.Final |
+| CVE-2026-144304 | `certifi` 2026.6.17 | Spark, Flink, Feast | 2026.10.18 |
+| CVE-2026-111497 | `pyarrow` 22.0.0 (Spark, Feast), 16.1.0 (Flink) | Spark, Flink, Feast | 26.0.1 |
+| CVE-2026-146371 | `linux-libc-dev` 6.12.121 | Airflow | 6.12.123-1 |
+
+The `pyarrow` and `linux-libc-dev` findings are new since the baseline: the database of the build day lists them. So the stage stays report-only.
+
 ## Not done yet
 
-- The Jenkins run of the stage. It happens after this work is merged and pushed.
-- Switching the stage to `SCAN_FAIL_ON=critical` after that first Jenkins build, with ignore entries for whatever cannot be fixed.
-- The Trivy containers now use the host's network (see How it runs). The Jenkins run of the stage with that setting is still to come.
+- Switching the stage to `SCAN_FAIL_ON=critical`. It needs the 11 findings above fixed (a lock update for `certifi` and `pyarrow`, a newer Airflow base image, a newer Spark release or ignore entries with a reason for Derby and Netty) or accepted one by one.
