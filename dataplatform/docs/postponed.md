@@ -6,7 +6,7 @@ What is planned or started but not finished, with the reason. The last column sa
 
 | Item | State | Reason | Next phase |
 |---|---|---|---|
-| Trivy stage in Jenkins | runs in Jenkins and reports only (`SCAN_FAIL_ON=none`) | enforcement waits: 11 CRITICAL findings with a fix remain in the four images we build ([image-scan.md](image-scan.md#jenkins-run)) | the scan covers the images a serving or training step would add |
+| Enforced image scan in Jenkins | `SCAN_FAIL_ON=critical` is set in the stage and passed locally; the Jenkins run waits for the push | the job builds the pushed branch; five accepted findings expire after 90 days and need a re-check then ([image-scan.md](image-scan.md#fixes)) | the scan covers the images a serving or training step would add |
 | OpenLineage and Marquez | not started | kept in the backlog to stay within the time box; the training-set lineage in MLflow covers the lineage the model needs ([training-set-lineage.md](training-set-lineage.md)) | lineage of a training pipeline's runs |
 | Spark batch inference and embeddings with the main project's ONNX model | not started | kept in the backlog to stay within the time box | embeddings as an input of a training pipeline |
 | `lake_maintenance` DAG (daily push-table compaction) | designed, not built | not needed for the demos: `stop-freshen` runs `feast-compact`, which does the same ([gke-design.md](gke-design.md)) | a long-running online store on the cluster |

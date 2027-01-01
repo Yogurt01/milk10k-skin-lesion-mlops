@@ -102,7 +102,7 @@ With a stage running: `stream-replay-test` (stream), `bronze-change-test` (batch
 - One stage at a time on a laptop; the stack is not sized for concurrent stages.
 - The clinic database and its change stream are synthetic, generated around real image and lesion ids.
 - On GKE, the full set went through bronze, silver, image statistics, dedup and gold with an export; the Airflow DAGs ran there on the sample, and the full-set jobs ran as Spark applications started by a script.
-- The image scan runs in Jenkins and is report-only: 11 CRITICAL findings with a fix remain in the images built here ([image-scan.md](docs/image-scan.md#jenkins-run)).
+- The image scan fails on a CRITICAL finding with a fix; five such findings are accepted with a reason and an expiry (Derby and Netty in the Spark distribution, `pyarrow` in the Flink image). The enforced scan has run locally, not yet in Jenkins ([image-scan.md](docs/image-scan.md#fixes)).
 
 Everything that is not done, with its reason: [docs/postponed.md](docs/postponed.md).
 
