@@ -66,7 +66,7 @@ The feature store's evidence is in [feature-store.md](docs/feature-store.md#evid
 
 ## On GKE
 
-One zonal GKE cluster ran MinIO, the Spark Operator, the Flink Kubernetes Operator and the Airflow chart. The full ISIC set reached a GCS bucket through Storage Transfer, and Spark wrote its bronze and silver tables there. Terraform has two roots: `base` (buckets, registry, catalog disk) is kept, and `cluster` is created and destroyed in each session. Thirteen sessions used about 19.4 cluster-hours, each ended with `terraform destroy` and a clean leftover check. The cost was about USD 16.5 for the GKE sessions (estimate; billing to be confirmed), against a USD 100 budget: USD 9.35 billed plus about USD 7.1 estimated for the last nine sessions and their downloads ([cost log](docs/gke-sessions.md)).
+One zonal GKE cluster ran MinIO, the Spark Operator, the Flink Kubernetes Operator and the Airflow chart. The full ISIC set reached a GCS bucket through Storage Transfer, and Spark wrote its bronze and silver tables there; the multi-source jobs then took the 581,002 images through statistics, dedup and gold, with a Parquet export read back. Terraform has two roots: `base` (buckets, registry, catalog disk) is kept, and `cluster` is created and destroyed in each session. Thirteen sessions used about 19.4 cluster-hours, each ended with `terraform destroy` and a clean leftover check. The cost was about USD 16.5 for the GKE sessions (estimate; billing to be confirmed), against a USD 100 budget: USD 9.35 billed plus about USD 7.1 estimated for the last nine sessions and their downloads ([cost log](docs/gke-sessions.md)).
 
 ![GKE deployment: the two Terraform roots, the cluster's namespaces and the buckets](docs/diagrams/gke-deployment.svg)
 

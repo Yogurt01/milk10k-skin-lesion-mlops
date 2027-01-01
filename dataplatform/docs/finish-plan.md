@@ -105,30 +105,24 @@ No scene needs a new GKE session. A live cluster in the video (for example `kube
 
 ## 5. Done-check
 
-| Item | Status | Link it will point to |
-|---|---|---|
-| Every requirement row has evidence and one README line pointing to it | met in the first pass: one README line per row, the GKE rows and the cost included | [README evidence table](../README.md#evidence) |
-| Each local stage starts with one documented command on the sample from a fresh clone and stops cleanly | met in the first pass: `demo-<stage>` and `stop-<stage>`, run from a fresh clone | [README quick start](../README.md#quick-start), [fresh-clone run](README.md#fresh-clone-run) |
-| Flink uses event-time windows with watermarks; the output shows window bounds | met | `docs/stream.md` (window and watermark shots), `gke-window-output.png` |
-| A GX failure stops the Airflow DAG; one passing and one failing run | met | `orch-airflow-success.png`, `orch-airflow-gx-stopped.png` |
-| Four GKE deployments evidenced; every session ended with destroy; spend logged and under USD 100 | met; the last day's billing is completed later (USD 9.35 billed so far) | [gke-sessions.md](gke-sessions.md) |
-| At least 100 GB in the lake, measured, and processed by Spark on GKE | met: 114.16 GB; `full-bronze` and `full-silver` on 581,002 images | `gke-lake-size.png`, `gke-spark-full.png` |
-| Main project CI green and its parity test passing on the final commit | to check on the final commit (the last recorded build was UNSTABLE only because the local Kubernetes cluster was stopped) | the Jenkins build of the final commit |
-| No data, secrets, ids or personal paths in git; ISIC licences and attribution in the README | met so far (`make hygiene`, scans of every diff); final scan at the end | README licence section, [isic2018-citation.md](isic2018-citation.md) |
-| README explains install and run in detail; the video shows the technologies and the full flow | README: met in the first pass; video: recorded after the multi-source work | [README](../README.md); video link to come |
-| Every extension is done with evidence or marked postponed with a reason | in part: three done, the rest listed with reasons; the multi-source rows follow that work | [postponed.md](postponed.md) |
+Status: met (the evidence is in the repository), not yet, or waiting for a step by hand (recording, a billing read, a choice).
 
-## 6. Postponed list (draft; now in postponed.md)
-
-| Item | State | Reason |
+| Item | Status | Evidence |
 |---|---|---|
-| Trivy stage in Jenkins | built and run locally; the Jenkins run is still to come | needs the branch pushed and a Jenkins build; enforcement (`SCAN_FAIL_ON=critical`) is not enabled yet, by choice |
-| OpenLineage + Marquez | not started | backlog item; time box. The training-set lineage in MLflow covers the lineage the model needs |
-| Spark batch inference and embeddings with the ONNX model | not started | backlog item; time box |
-| Image statistics and gold on the full set | not run | optional by decision; the full set is in bronze and silver, and the sample runs the whole path |
-| `lake_maintenance` DAG (daily push-table compaction) | designed, not built | not needed for the demo; `make feast-compact` does the same by hand |
-| Copy of the pinned third-party images in Artifact Registry | not done | kept as an option after the Debezium digest was deleted upstream; the pin now carries the tag |
-| Multi-source extension (licence review, ISIC collection adapters, Derm7pt and PH2, shared taxonomy, data cards, Fitzpatrick17k and SCIN) | planned next | time-boxed; whatever is unfinished is listed here with its reason after that work |
+| Every requirement row has evidence and one README line pointing to it | met | [README evidence table](../README.md#evidence): one line for each of MinIO, Trino, Iceberg, Spark, Kafka, Flink, GX, Airflow, the four GKE deployments and the 100 GB row, plus the multi-source rows |
+| Each local stage starts with one documented command on the sample from a fresh clone and stops cleanly | met: all seven stages, multi-source included, from a fresh clone, every command exit 0, no container left (the multi-source card copy found there is fixed) | [README quick start](../README.md#quick-start), [fresh-clone run](README.md#fresh-clone-run) |
+| Flink uses event-time windows with watermarks; the output shows window bounds | met | [stream.md, Screenshots](stream.md#screenshots): `stream-flink-watermarks.png`, `stream-window-lesion.png`, `stream-window-patient.png`; on GKE `gke-window-output.png` |
+| A GX failure stops the Airflow DAG; one passing and one failing run | met | [orchestration.md, Screenshots](orchestration.md#screenshots): `orch-airflow-success.png`, `orch-airflow-gx-stopped.png` |
+| Four GKE deployments evidenced; every session ended with destroy; spend logged and under USD 100 | met, except the billing read of the later sessions, which is done by hand | [gke-sessions.md](gke-sessions.md): a destroy and a leftover check in every session row; about USD 16.5 for the GKE sessions (estimate; billing to be confirmed), USD 9.35 of it billed |
+| At least 100 GB in the lake, measured, and processed by Spark on GKE | met | `gke-lake-size.png` (114.16 GB), `gke-spark-full.png` (bronze and silver on 581,002 images); the full set later also went through statistics, dedup and gold ([gke-sessions.md](gke-sessions.md#session-10)) |
+| Main project CI green and its parity test passing on the final commit | not yet | the main project's Jenkins job builds `main` only; how to show it on the final commit of this branch is still to be chosen |
+| No data, secrets, ids or personal paths in git; ISIC licences and attribution in the README | met on this commit (`make hygiene` and the diff scans); the last scan runs on the final commit | [README licence section](../README.md#data-licence-and-attribution), [sources.md](sources.md), [isic2018-citation.md](isic2018-citation.md) |
+| README explains install and run in detail; the video shows the technologies and the full flow | README met; the video is recorded by hand | [README](../README.md); the video link is added after the recording |
+| Every extension is done with evidence or marked postponed with a reason | met | [extensions.md](extensions.md#evidence) (drift view, training-set lineage, image scan in Jenkins), [multi-source.md](multi-source.md); the rest in [postponed.md](postponed.md) with a reason each |
+
+## 6. Postponed list
+
+Kept in [postponed.md](postponed.md).
 
 ## 7. Effort
 
