@@ -13,7 +13,7 @@ Checked on 2026-12-16 against the registries and release pages below. Images are
 | Spark (base of the job image, since the image split) | the same Spark 4.1.4 build in the variant **without the system Python** (Scala 2.13, Java 17, Ubuntu); the jobs never used the system Python 3.10 (they run on CPython 3.12.14 in `/opt/venv`), and this variant saves its 351 MB `apt-get install python3 python3-pip` layer | `spark@sha256:79ad1cae2e24519eed7409eb40bf7e2ef67dcde5a2fd14bf15ea076ed1f3c597` (tag `4.1.4-scala2.13-java17-ubuntu`; the index digest read from Docker Hub, where the `-python3-` tag still resolves to the digest pinned above) | <https://hub.docker.com/_/spark> |
 | PostgreSQL (Iceberg JDBC catalog) | 18.7 on Alpine 3.25 | `postgres@sha256:5a7b763f3942d5a6fb42d1d966db8b86de69dfb6ebe7a95670231bc110622a9d` (tag `18.7-alpine3.25`) | <https://hub.docker.com/_/postgres> (Docker Official Image) |
 
-The MinIO client image is pinned here for reference only: by owner decision the `minio-init` service runs on the MinIO **server** image (same digest as `minio`), which contains `bash` and `mc`; one image, one digest to re-pin.
+The MinIO client image is pinned here for reference only: by decision the `minio-init` service runs on the MinIO **server** image (same digest as `minio`), which contains `bash` and `mc`; one image, one digest to re-pin.
 
 Digests were read with `docker buildx imagetools inspect <image>:<tag>`; image users with `docker buildx imagetools inspect --format '{{json .Image}}'`: MinIO and mc run as UID `65532`, Trino as `trino`, Spark as `spark`. No Bitnami images.
 
@@ -29,14 +29,14 @@ Digests were read with `docker buildx imagetools inspect <image>:<tag>`; image u
 
 Python packages of the lake-stage job image (since the batch stage: exported from `dataplatform/uv.lock`, see below): boto3 1.45.1, botocore 1.45.1, s3transfer 0.19.4, jmespath 1.1.0, python-dateutil 3.0.0, six 1.17.0, tzdata 2026.6, urllib3 2.8.1 (<https://pypi.org/project/boto3/1.45.1/>).
 
-Trino needs no extra jar: Trino 484 bundles Iceberg **1.12.0** (`dep.iceberg.version` in its `pom.xml` at tag 484, <https://github.com/trinodb/trino/blob/484/pom.xml>) and the PostgreSQL driver (runtime dependency of `plugin/trino-iceberg`). Both engines therefore use the same Iceberg library version.
+Trino needs no added jar: Trino 484 bundles Iceberg **1.12.0** (`dep.iceberg.version` in its `pom.xml` at tag 484, <https://github.com/trinodb/trino/blob/484/pom.xml>) and the PostgreSQL driver (runtime dependency of `plugin/trino-iceberg`). Both engines therefore use the same Iceberg library version.
 
 ## Why these versions
 
 - **Trino 484, not 483:** 484 is the newest GitHub release (2026-10-16) and Docker tag. Note: Maven Central lists `trino-server` only up to 476 (Trino stopped publishing it there), so the GitHub release list and Docker Hub are the sources of truth.
 - **Iceberg 1.12.0:** newest release (2026-09-30, <https://github.com/apache/iceberg/releases/tag/apache-iceberg-1.12.0>); 1.11.0 is the previous one.
 - **Spark 4.1.4, not 4.2 or 4.3:** Spark 4.3.0 and 4.2.1 exist, but Iceberg 1.12.0 publishes Spark runtimes only for 3.5, 4.0 and 4.1 (Maven Central returns 404 for `iceberg-spark-runtime-4.2_2.13` and `-4.3_2.13`; <https://iceberg.apache.org/multi-engine-support/> lists 4.1 as maintained since 1.11.0). 4.1.4 is the newest 4.1 patch release. Java 17 rather than 21: it is the default variant of the official 4.1.4 image.
-- **PostgreSQL 18.7, not 19.0:** 19.0 is also published (`postgres:19.0-alpine3.25@sha256:c11abae8b93955fd349fc6aa13cb13b950b8dd7a9317ed11d48f87446a2e641b`). The catalog holds a few rows; the mature 18.x line is the safer pick. Open for the owner to change.
+- **PostgreSQL 18.7, not 19.0:** 19.0 is also published (`postgres:19.0-alpine3.25@sha256:c11abae8b93955fd349fc6aa13cb13b950b8dd7a9317ed11d48f87446a2e641b`). The catalog holds a few rows; the mature 18.x line is the safer pick. It can still be changed.
 - **MinIO from Chainguard (D7):** only `latest` and `latest-dev` are free; every dated tag needs a subscription, so the digest of today's `latest` is pinned. The server image is not shell-less: it contains `bash`, coreutils and `mc`. The client image `minio-client:latest` has no shell (checked: `docker run --entrypoint /bin/sh` fails).
 
 ## Chainguard free tier and digests (spec Q5)
@@ -71,7 +71,7 @@ Same steps for the other images when a newer release is adopted (Trino, Spark, P
 
 ## Batch stage (built 2026-12-17)
 
-**Python in the job image: CPython 3.12.14** (owner decision, batch design §9.7). The base Spark image ships Python 3.10.12, which is end-of-life (final release 3.10.22, October 2026). The image keeps the pinned Spark 4.1.4 base (Java 17, the three jars), and installs CPython 3.12.14 with uv into `/opt/python`, a venv `/opt/venv` with the locked packages, and sets `PYSPARK_PYTHON` / `PYSPARK_DRIVER_PYTHON` to it (checked: driver and Python workers report 3.12.14; a pandas UDF and an Iceberg write run; the bronze re-run on 3.12 writes nothing and keeps both snapshot ids, so the row hashes did not change).
+**Python in the job image: CPython 3.12.14** (batch design §9.7). The base Spark image ships Python 3.10.12, which is end-of-life (final release 3.10.22, October 2026). The image keeps the pinned Spark 4.1.4 base (Java 17, the three jars), and installs CPython 3.12.14 with uv into `/opt/python`, a venv `/opt/venv` with the locked packages, and sets `PYSPARK_PYTHON` / `PYSPARK_DRIVER_PYTHON` to it (checked: driver and Python workers report 3.12.14; a pandas UDF and an Iceberg write run; the bronze re-run on 3.12 writes nothing and keeps both snapshot ids, so the row hashes did not change).
 
 | Component | Version | Pinned reference | Source |
 |---|---|---|---|
@@ -127,7 +127,7 @@ Checked on 2026-12-17 against the project pages, Docker Hub / Quay and Maven Cen
 | Candidate | Why not |
 |---|---|
 | Confluent Schema Registry `confluentinc/cp-schema-registry:8.4.1` (`sha256:fbc6b579ae0df2a978871653f868f6a6c398ebb305e53745a7b36dd13b8adc87`) | Debezium images ship no Confluent converter since 2.0 (about 20 jars to add: kafka-connect-avro-converter, kafka-avro-serializer, kafka-schema-registry-client, common-config, ... ); the licence is mixed (the repository's `core/LICENSE` is Apache-2.0, while Confluent's FAQ lists Schema Registry under the Confluent Community License, whose only restriction is a competing SaaS: a portfolio would be allowed either way); the Apicurio path works end to end (spike). <https://www.confluent.io/confluent-community-license-faq/>, <https://github.com/confluentinc/schema-registry> |
-| Kafka UI (`kafbat/kafka-ui`, Apache-2.0) | another JVM (about 250-400 MB [verify]) inside the 6 GB budget; topics, lag and messages are shown with the Kafka CLI in the broker image, jobs and watermarks in the Flink UI, schemas in the registry API. Not built (owner decision, 2026-12-19); port 18311 stays reserved. <https://github.com/kafbat/kafka-ui> |
+| Kafka UI (`kafbat/kafka-ui`, Apache-2.0) | another JVM (about 250-400 MB [verify]) inside the 6 GB budget; topics, lag and messages are shown with the Kafka CLI in the broker image, jobs and watermarks in the Flink UI, schemas in the registry API. Not built (decided 2026-12-19); port 18311 stays reserved. <https://github.com/kafbat/kafka-ui> |
 | Flink 2.3.1 on Java 21 (`sha256:62722dcb41153c6bc260e434dbe642ac05195734eef889963018f0ed39c27adf`) | Java 17 is the image default and the same Java as the Spark image |
 
 **Debezium re-pin.** The first pin, `@sha256:254bbc0b…`, stopped resolving in GKE session 4b ([gke-sessions.md](gke-sessions.md#session-4b)): Quay pushed `3.7.1.Final` again (`@sha256:fc78a4c3…`, a rebuild 13 days newer with the same Debezium 3.7.1.Final and Kafka 4.3.1) and deleted the manifest that no tag pointed to any more. A cached local copy hid it from Compose. Compose and the GKE manifests now pin `3.7.1.Final@sha256:fc78a4c3…`, tag and digest together so the next re-pin starts from the tag, and `tests/test_gke_stream.py` checks that every third-party image on GKE is the same reference as in Compose. Trivy found the same 75 findings in both digests ([image-scan.md](image-scan.md)). Not done, kept as an option: a copy of the image in the project's Artifact Registry, which a deletion upstream cannot break.
@@ -154,7 +154,7 @@ Checked against PyPI, Docker Hub (`docker buildx imagetools inspect`) and the Ai
 
 **Image constraints against the official file.** The slim image ships its own `constraints.txt` (in the airflow user's home), a variant without providers. Installing with the full official file (above) pins about 20 packages of the slim image at other versions. Checked in the built image: `sqlalchemy` 2.0.58 → 2.0.59, `fastapi` 0.165.1 → 0.165.2, `cachetools` 6.2.6 → 8.0.5, `importlib_metadata` 8.9.0 → 10.2.0, `opentelemetry-api` 1.45.3 → 1.46.1; the `uv` binary stays 0.13.13, because nothing installs it. The full file is used, because it is the set Airflow tests together with the providers; `uv pip check` passes in the build.
 
-**Not adopted:** CeleryExecutor (needs Redis and a worker container, about 0.5-1 GB more, for parallelism one laptop cannot use), the FAB auth manager (an extra provider with Flask-AppBuilder; the default SimpleAuthManager is enough for one local admin), the `tecnativa/docker-socket-proxy` (HAProxy; allows whole API sections such as `CONTAINERS` + `POST`, no per-path or bind-mount filter).
+**Not adopted:** CeleryExecutor (needs Redis and a worker container, about 0.5-1 GB more, for parallelism one laptop cannot use), the FAB auth manager (another provider package with Flask-AppBuilder; the default SimpleAuthManager is enough for one local admin), the `tecnativa/docker-socket-proxy` (HAProxy; allows whole API sections such as `CONTAINERS` + `POST`, no per-path or bind-mount filter).
 
 ## Feature store stage (spike-checked, then built)
 

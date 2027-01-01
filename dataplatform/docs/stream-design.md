@@ -1,6 +1,6 @@
 # Stream stage design: CDC + Kafka + Flink
 
-Status: **built (Part B, 2026-12-19)**. The design was reviewed in Part A (2026-12-17). The owner's decisions are in §1, and each section describes what runs now. Versions and sources: [versions.md](versions.md), section "Stream stage". Ports: [ports.md](ports.md). This builds on [lake-design.md](lake-design.md) (convention columns, entity keys) and [batch-design.md](batch-design.md) §2 (clinic-db). How to run it: [README](../README.md), section "Stream stage".
+Status: **built (Part B, 2026-12-19)**. The design was reviewed in Part A (2026-12-17). The decisions are in §1, and each section describes what runs now. Versions and sources: [versions.md](versions.md), section "Stream stage". Ports: [ports.md](ports.md). This builds on [lake-design.md](lake-design.md) (convention columns, entity keys) and [batch-design.md](batch-design.md) §2 (clinic-db). How to run it: [README](../README.md), section "Stream stage".
 
 ```
 clinic-db (PostgreSQL 18.7, wal_level=logical)          clinic-writer (seeded visits, re-examinations, late events)
@@ -16,7 +16,7 @@ Apicurio Registry 3.4.1 (KafkaSQL, BACKWARD) ◄── Flink 2.3.1 session clust
 
 ## 1. Decisions
 
-The owner decided these on 2026-12-19, in the Part B brief. The "As built" column records what was needed.
+These were decided on 2026-12-19, in the Part B brief. The "As built" column records what was needed.
 
 | # | Topic | Decision | As built |
 |---|---|---|---|
@@ -31,7 +31,7 @@ The owner decided these on 2026-12-19, in the Part B brief. The "As built" colum
 
 Other choices made while building: Debezium's event time is the **source column** (§4), not `ts_ms`. The Table API job drops late events and counts them; the DataStream job sends them to a side output (§7). Sinks are at-least-once (§9).
 
-## 2. clinic-db CDC setup (P2-STR-01)
+## 2. clinic-db CDC setup
 
 **Server settings**, on the one clinic-db service used by the `batch` and `stream` profiles: `wal_level=logical`, `max_replication_slots=4`, `max_wal_senders=4`, `max_slot_wal_keep_size=1GB`. The last one means a stopped connector cannot fill the disk: PostgreSQL invalidates the slot instead, and `make cdc-reset` drops it so that the next `cdc-register` creates a new one. `make wal-check` (`clinic-db/cdc-check.sql`) shows the settings, the publication's tables with their replica identity, the slots with their retained WAL, and the CDC role's attributes and grants.
 
@@ -48,7 +48,7 @@ Other choices made while building: Debezium's event time is the **source column*
 
 **Decision 8 check.** After the switch to `wal_level=logical`, `make clinic-check` and `make silver` were run once in the `batch` profile. Results: patients 4,986, lesions 7,470, visits 8,128, observations 9,812, with md5 values identical to S2. The reader role is still refused writes. Silver gave image_clinical_rows 10,013, matched 9,810, clinic_flat_rows 9,812, and dropped 2 duplicate sha256 rows, all as before (`b1-wal-batch-recheck.log`).
 
-## 3. Continuous writer (P2-STR-01)
+## 3. Continuous writer
 
 `clinic/writer.py` (psycopg 3) runs as the Compose service `clinic-writer` in the Flink image, whose lock includes psycopg. It connects as `CLINIC_DB_USER`, the schema owner, like the seed. `make writer` starts it in the background, `writer-run` runs it in the foreground for `STEPS`, and `writer-stop` and `writer-logs` stop it and show its output.
 
@@ -73,7 +73,7 @@ Why: the windows describe clinic activity, which happens when the visit happens,
 
 Debezium sends `timestamptz` as an ISO-8601 string (`ZonedTimestamp`, e.g. `2026-12-19T10:00:01.234000Z`). The source tables turn it into a `TIMESTAMP_LTZ(3)` computed column, `CAST(CAST(REPLACE(REPLACE(col,'T',' '),'Z','') AS TIMESTAMP(3)) AS TIMESTAMP_LTZ(3))`, with the session time zone set to UTC. A PyFlink unit test checks the parsing.
 
-## 5. Kafka (P2-STR-02, P2-STR-04)
+## 5. Kafka
 
 **Broker**: one KRaft node (`broker,controller`, node 1). It has a fixed `CLUSTER_ID` in Compose, which is not a secret, and `auto.create.topics.enable=false`. Heap `-Xms384m -Xmx384m`, named volume `kafka-data`.
 
@@ -111,13 +111,13 @@ Connect's source connector has no consumer group: its offsets are in `_connect-o
 
 Measured, with the writer at 1 visit/s: the lag stays at 0-5 records per partition with both jobs running. With the Table API job stopped (savepoint) for 60 s, it grew to 26 / 20 / 17. It drained to 0 / 1 / 0 within 30 s of resuming from the savepoint (`b4-lag.log`).
 
-## 6. Schema Registry + Avro (P2-STR-03)
+## 6. Schema Registry + Avro
 
 | Item | As built |
 |---|---|
 | Service | `schema-registry` (Apicurio 3.4.1). API on container port **8080**, published on `127.0.0.1:18312`. Health is on the management port 9000 (`/health/ready`), not on 8080. Heap `-Xms64m -Xmx256m`, `mem_limit 512m`. |
 | Storage | `APICURIO_STORAGE_KIND=kafkasql`, `APICURIO_KAFKASQL_BOOTSTRAP_SERVERS=kafka:19092`. Topics `kafkasql-journal`, `kafkasql-snapshots` and `registry-events`, all with unlimited retention. |
-| Why KafkaSQL, not SQL storage on PostgreSQL | It is the lighter option. It reuses the Kafka the stage already runs, with no extra container, database or credentials. The schemas live next to the topics that reference their ids, so a restore of `kafka-data` brings back both. SQL storage would need either a second PostgreSQL (≈ 50-100 MB more and a new secret) or a registry database inside clinic-db, which mixes a platform component into the clinic source system (and its CDC publication and backups). The trade-off: KafkaSQL replays the journal at start (a few seconds for a few dozen schemas), and the journal must never be deleted. |
+| Why KafkaSQL, not SQL storage on PostgreSQL | It is the lighter option. It reuses the Kafka the stage already runs, with no other container, database or credentials. The schemas live next to the topics that reference their ids, so a restore of `kafka-data` brings back both. SQL storage would need either a second PostgreSQL (≈ 50-100 MB more and a new secret) or a registry database inside clinic-db, which mixes a platform component into the clinic source system (and its CDC publication and backups). The trade-off: KafkaSQL replays the journal at start (a few seconds for a few dozen schemas), and the journal must never be deleted. |
 | Compatibility | Apicurio's global default is NONE. `registry-init`, a one-shot container in the profile, sets `PUT /apis/ccompat/v7/config {"compatibility":"BACKWARD"}` on every `make up`. Subjects have no own rule (`defaultToGlobal=true`), so the global BACKWARD applies. |
 | Subjects | `TopicNameStrategy`: `cdc.clinic.visits-key/-value`, `cdc.clinic.lesion_observations-key/-value`, `__debezium-heartbeat.cdc-key/-value` from Debezium (`auto-register`), plus `stream.*-value` and `test.*-value` from the Flink sinks (`avro-confluent.subject`). |
 | Wire format | magic byte 0 + 4-byte schema id + Avro body. Debezium writes it with the Apicurio converter; Flink's `avro-confluent` reads and writes it. The tools decode it independently: `flink/tools/avro_wire.py` with fastavro, fetching the schema by id from the registry. |
@@ -137,7 +137,7 @@ If an incompatible change came from the database, the Debezium task would fail o
 
 **Restart proof** (`make registry-restart-check`, evidence `b3-registry.log`): it restarts the registry and waits for `/health/ready`. The log says "Using Kafka-SQL artifactStore". `registry-subjects` lists the same subjects and versions with the global rule BACKWARD, and `kafka-tail TOPIC=cdc.clinic.visits` decodes the old records (schema id 4) through the restarted registry.
 
-## 7. Flink jobs (P2-STR-05, P2-STR-06)
+## 7. Flink jobs
 
 **Session cluster**: one JobManager (`process.size 768m`) and one TaskManager (`process.size 1536m`, **4 slots**: two jobs plus room for a bounded replay run while they run), image `milk10k-data/flink:2.3.1-py3.12` (`flink/Dockerfile`: Flink digest, the Kafka connector and `avro-confluent` jars pinned by sha256, CPython 3.12.14 in `/opt/venv` from the hashed `flink/requirements.txt`, `USER flink`). The `jobs/` and `tests/` folders are mounted read-only. Jobs are submitted with `flink run -d -pyfs jobs -py jobs/<job>.py` from make targets (`flink-submit-table`, `flink-submit-datastream`, `SAVEPOINT=` to resume). The tools (`kafka-tail`, the replay producer and checker, `flink-metrics`) run in a separate `stream-tools` container, in PyFlink local mode, so they never take a session slot.
 
@@ -163,7 +163,7 @@ Window sizes and the watermark delay are job arguments (`--window 5m --watermark
 
 **Running together** (B6, evidence `b6-jobs.log`): both jobs RUNNING on the session cluster with the writer at 1 visit/s and `WINDOW=1m`. `stream.lesion-activity` and `stream.patient-visits` received windows keyed by entity, and `stream.late-events` received the writer's 10-min-late visits (15 after ≈ 10 min). `flink-metrics` showed `numLateRecordsDropped` 3 on the Table API job's `GlobalWindowAggregate`.
 
-**Downstream.** `stream.lesion-activity` feeds the Feast freshen job (P2-FS-03, S6): an online push per `lesion_id` and an offline append with `event_timestamp`. A CDC event therefore changes the online features after at most window + watermark delay + checkpoint interval (≈ 6 min with the defaults, ≈ 2 min with `WINDOW=1m`).
+**Downstream.** `stream.lesion-activity` feeds the Feast freshen job (S6): an online push per `lesion_id` and an offline append with `event_timestamp`. A CDC event therefore changes the online features after at most window + watermark delay + checkpoint interval (≈ 6 min with the defaults, ≈ 2 min with `WINDOW=1m`).
 
 **Settings found in the spike and kept** (each has a comment in the code):
 
@@ -278,4 +278,4 @@ Part B confirmed the open points: the flat envelope read by `avro-confluent` wor
 
 ## 13. Time
 
-Part A (spike and design): about 1 h active. Part B: see the stage report and the checklist (active and waiting time are listed separately there).
+Part A (spike and design): about 1 h active. Part B: see the stage report (active and waiting time are listed separately there).

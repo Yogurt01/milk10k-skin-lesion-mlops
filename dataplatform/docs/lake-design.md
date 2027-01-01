@@ -1,10 +1,10 @@
 # Lake design: MinIO + Iceberg + Trino
 
-Status: **approved by the owner with changes** (2026-12-16; the decisions are listed in section 0). Built step by step on branch `data-lake`. Versions and digests are in [versions.md](versions.md); host ports follow [ports.md](ports.md).
+Status: **approved with changes** (2026-12-16; the decisions are listed in section 0). Built step by step on branch `data-lake`. Versions and digests are in [versions.md](versions.md); host ports follow [ports.md](ports.md).
 
 Goal of the stage: a queryable lakehouse on the local sample (ISIC 2018 Task 3 training, 10,015 images): raw image objects in MinIO, bronze Iceberg tables for the image objects and the ISIC metadata, written by Spark, read by Trino, sharing one Iceberg JDBC catalog on PostgreSQL (D3).
 
-## 0. Owner decisions on the proposal (2026-12-16)
+## 0. Decisions on the proposal (2026-12-16)
 
 1. `event_timestamp`: option A (dataset release time, UTC), read from the committed reference file `dataplatform/ingest/dataset_releases.csv`; no date in code (section 5).
 2. `bronze.isic_image_objects` is partitioned by `dataset_id` only; `bronze.isic_metadata` by `dataset_id` + `diagnosis_1`; the pruning evidence comes from `isic_metadata` (section 4).
@@ -48,7 +48,7 @@ flowchart LR
 - All host ports bind to `127.0.0.1`, as in phase 1.
 - `spark` carries profile `lake-jobs`, not `lake`, so `make up PROFILE=lake` never starts it; the make targets name it explicitly (`docker compose run` enables a named service's profile). The upload script runs in the same image, so no Python setup is needed on the host.
 - Start order: `minio` healthy → `minio-init` completed successfully; `catalog-db` healthy; `trino` starts after `catalog-db` is healthy and `minio-init` has completed.
-- Health checks: MinIO: the server image has `bash`, so the check is a `bash` `/dev/tcp` GET of `/minio/health/live` (no credentials, no extra binary). PostgreSQL: `pg_isready`. Trino: the image's `/usr/lib/trino/bin/health-check` script (to confirm in the build step).
+- Health checks: MinIO: the server image has `bash`, so the check is a `bash` `/dev/tcp` GET of `/minio/health/live` (no credentials, no added binary). PostgreSQL: `pg_isready`. Trino: the image's `/usr/lib/trino/bin/health-check` script (to confirm in the build step).
 - **MinIO non-root volume:** the image ships `/data` with mode `0777` and `/data/.minio.sys` owned by `65532:65532` (checked with `docker export`). Docker copies the mount point's ownership, mode and content into an empty named volume on first use, so `minio-data` at `/data` is writable by UID 65532 without a root chown container. Proof in the build step: `docker inspect` (user, digest) and a write test (`mc mb`, upload). Fallback if it fails: a one-shot chown with the same pinned image run as root, documented.
 - Credentials: `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` (used only by `minio-init`), `LAKE_S3_ACCESS_KEY` (= `lake`), `LAKE_S3_SECRET_KEY` (the `lake` user, used by Trino, Spark and the upload script), `CATALOG_DB_USER`, `CATALOG_DB_PASSWORD` come from `dataplatform/.env` only (`.env.example` gets the names with empty values). Trino reads them with `${ENV:...}` in its catalog file; Spark jobs read them from the environment inside the container; `mc` gets its targets as `MC_HOST_<alias>` variables built inside the init script, and the `lake` secret is passed to `mc admin user add` on standard input. No secret appears on a command line.
 
@@ -103,7 +103,7 @@ Namespace `lake.bronze`. Bronze keeps the source values; the only changes are em
 | `licence`, `licence_level`, `attribution` | string | per record (D13) |
 | convention columns | | section 5 |
 
-Partition spec: `identity(dataset_id)` (owner decision 2). One partition on the sample; one per package once S7 adds packages.
+Partition spec: `identity(dataset_id)` (decision 2). One partition on the sample; one per package once S7 adds packages.
 
 ### 4.2 `lake.bronze.isic_metadata` (one row per image, from `isic_metadata_collection66.csv`)
 
@@ -125,13 +125,13 @@ Partition spec: `identity(dataset_id)` (owner decision 2). One partition on the 
 
 Partition spec: `identity(dataset_id), identity(diagnosis_1)`. On the sample this gives 3 partitions of very different sizes, so pruning is visible: `WHERE diagnosis_1 = 'Malignant'` reads 1 partition (1,824 rows) instead of 10,015 rows. Mapping to the 7 HAM10000 class codes (nv, mel, bkl, bcc, akiec, vasc, df) is a silver job (S2), not bronze.
 
-Pruning evidence (P2-LAKE-05): `EXPLAIN ANALYZE` of the filtered query vs the unfiltered one (input rows and files), plus `"isic_metadata$partitions"` and `"isic_metadata$files"`; saved under `dataplatform/docs/`.
+Pruning evidence: `EXPLAIN ANALYZE` of the filtered query vs the unfiltered one (input rows and files), plus `"isic_metadata$partitions"` and `"isic_metadata$files"`; saved under `dataplatform/docs/`.
 
-## 5. Entity keys and `event_timestamp` (P2-LAKE-06, designed for Feast, D11)
+## 5. Entity keys and `event_timestamp` (designed for Feast, D11)
 
 **Entity keys**, same names and type (string) in bronze, silver and gold: `isic_id` (image; never NULL), `lesion_id` (lesion; may be NULL in other sources), `patient_id` (patient; NULL on the sample). Empty strings are stored as NULL. Planned Feast entities: `image` (join key `isic_id`), `lesion` (`lesion_id`), `patient` (`patient_id`).
 
-**Convention columns** (amended 2026-12-17, owner decision 3 of the batch design): every bronze, silver and gold table has the entity keys, `event_timestamp`, `ingested_at`, `ingest_run_id` and `record_hash`. The per-file lineage columns (`source_file`, `source_file_sha256`, `source_package_sha256`) exist in **bronze only** (as built); silver and gold record lineage per write, at table level: the source tables and their snapshot ids are Iceberg snapshot summary properties of each commit (see [batch-design.md](batch-design.md) §3.5). Bronze columns:
+**Convention columns** (amended 2026-12-17, decision 3 of the batch design): every bronze, silver and gold table has the entity keys, `event_timestamp`, `ingested_at`, `ingest_run_id` and `record_hash`. The per-file lineage columns (`source_file`, `source_file_sha256`, `source_package_sha256`) exist in **bronze only** (as built); silver and gold record lineage per write, at table level: the source tables and their snapshot ids are Iceberg snapshot summary properties of each commit (see [batch-design.md](batch-design.md) §3.5). Bronze columns:
 
 | Column | Type (Iceberg / Spark / Trino) | Meaning |
 |---|---|---|
@@ -153,7 +153,7 @@ Archive data have no acquisition time (the metadata CSV and the ISIC API return 
 | Cost | A one-line, sourced entry per dataset; someone must look up the date for every new package (S7). Every row of a package has the same timestamp, so no time spread in bronze. | Nothing to look up. |
 | Risk | The chosen date is a convention (day precision; an earlier challenge release date may exist but is not citable here). | Silent leakage in point-in-time joins once data are reloaded. |
 
-Decision (owner, 2026-12-16): **Option A**. The release instants live in `dataplatform/ingest/dataset_releases.csv` (`dataset_id`, `release_timestamp` in ISO 8601 UTC, `source`), one row per package; the ingest reads `event_timestamp` from it and fails if the package has no row. Sample row: `isic2018_task3_train`, `2018-08-14T00:00:00Z`, Crossref record of doi 10.1038/sdata.2018.161. A variant, if per-image dates are ever needed: the archive's per-image upload time, which the public API does not return today.
+Decision (2026-12-16): **Option A**. The release instants live in `dataplatform/ingest/dataset_releases.csv` (`dataset_id`, `release_timestamp` in ISO 8601 UTC, `source`), one row per package; the ingest reads `event_timestamp` from it and fails if the package has no row. Sample row: `isic2018_task3_train`, `2018-08-14T00:00:00Z`, Crossref record of doi 10.1038/sdata.2018.161. A variant, if per-image dates are ever needed: the archive's per-image upload time, which the public API does not return today.
 
 Time zone rule: all timestamps are stored as UTC instants (`timestamptz`); Spark sessions set `spark.sql.session.timeZone=UTC`; no `timestamp without time zone` columns in any layer. Bronze is not partitioned by time (one value per dataset); silver/gold tables fed by streams may use `day(event_timestamp)`.
 
@@ -168,7 +168,7 @@ Rejected alternative: dynamic partition overwrite. It is idempotent for content,
 
 ## 7. Which engine writes bronze
 
-**Spark writes, Trino reads.** Reasons: Spark is the batch engine of S2 (R-L4), so the catalog wiring is proven once and reused; `MERGE INTO` with Iceberg's Spark extensions is mature; the same Iceberg library as Trino's. Alternative considered: PyIceberg (much lighter, about 200 MB instead of a 1 GB driver), but its SQL catalog is a separate implementation of the JDBC catalog layout and its V1 (`iceberg_type`) compatibility with the Java catalog is unverified; kept as the fallback writer if Spark memory becomes the problem. Trino can also write (it supports MERGE), and is used only to prove the reverse direction for P2-LAKE-02 (a table created by Trino is listed by Spark).
+**Spark writes, Trino reads.** Reasons: Spark is the batch engine of S2 (R-L4), so the catalog wiring is proven once and reused; `MERGE INTO` with Iceberg's Spark extensions is mature; the same Iceberg library as Trino's. Alternative considered: PyIceberg (much lighter, about 200 MB instead of a 1 GB driver), but its SQL catalog is a separate implementation of the JDBC catalog layout and its V1 (`iceberg_type`) compatibility with the Java catalog is unverified; kept as the fallback writer if Spark memory becomes the problem. Trino can also write (it supports MERGE), and is used only to prove the reverse direction (a table created by Trino is listed by Spark).
 
 ## 8. Memory plan (estimates; measured with `docker stats --no-stream` in the build step)
 
@@ -200,7 +200,7 @@ dataplatform/trino/
 
 Run with the CLI inside the container (mounted read-only at `/opt/queries`), e.g. `make -C dataplatform query Q=01_images_per_dataset`, which runs `docker compose ... exec trino trino --catalog lake --file /opt/queries/01_images_per_dataset.sql`. The exact commands for screenshots go into `dataplatform/README.md`.
 
-## 10. Proof for P2-SET-02 (each profile starts only its own services)
+## 10. Proof that each profile starts only its own services
 
 1. `make -C dataplatform up PROFILE=lake`, then `docker compose -p milk10k-data ps -a`: exactly `minio`, `catalog-db`, `trino` running and `minio-init` exited (0); no `spark` container.
 2. `make -C dataplatform status` shows the same list.
@@ -212,7 +212,7 @@ Run with the CLI inside the container (mounted read-only at `/opt/queries`), e.g
 
 | Risk | Mitigation | Trigger for the fallback |
 |---|---|---|
-| Spark and Trino do not see the same tables (catalog name, schema version, warehouse, S3 settings) | Same Iceberg 1.12.0 on both sides; the four settings of section 3 set explicitly; catalog tables created by the init script; if S3FileIO calls fail, set `http-client.type` explicitly before any fallback | Fallback order (owner decision 4): **JDBC catalog** → **Iceberg REST catalog** → **Delta Lake + Hive Metastore** (spec D3). Leave JDBC when **3 h of active work** on P2-LAKE-02 pass without both engines seeing each other's tables. The REST catalog (backed by the same PostgreSQL) is time-boxed to **2 h active**; if it does not work by then, switch to Delta Lake + Hive Metastore. Each switch is recorded in the checklist's decision log. |
+| Spark and Trino do not see the same tables (catalog name, schema version, warehouse, S3 settings) | Same Iceberg 1.12.0 on both sides; the four settings of section 3 set explicitly; catalog tables created by the init script; if S3FileIO calls fail, set `http-client.type` explicitly before any fallback | Fallback order (decision 4): **JDBC catalog** → **Iceberg REST catalog** → **Delta Lake + Hive Metastore** (spec D3). Leave JDBC when **3 h of active work** on the catalog pass without both engines seeing each other's tables. The REST catalog (backed by the same PostgreSQL) is time-boxed to **2 h active**; if it does not work by then, switch to Delta Lake + Hive Metastore. Each switch is recorded as a decision with its reason. |
 | AWS SDK v2 default checksums / chunked encoding vs MinIO | Current MinIO release (2026-12) | Trino: `s3.chunked-encoding-enabled=false`; Iceberg: `s3.checksum-enabled` settings; only if uploads or commits fail |
 | Non-root MinIO cannot write its volume | Image mount point is `0777` (section 1) | One-shot chown container, documented |
 | Memory peak above 5 GB | Explicit heaps and container limits (section 8) | Lower Trino heap, then stop Trino during Spark jobs |
@@ -247,6 +247,6 @@ What differs from, or adds to, the sections above:
 - **Bucket listing:** `make -C dataplatform lake-ls` runs `dataplatform/minio/ls.sh` on the MinIO image as the user `lake`; `head` was replaced by a read loop (SIGPIPE, exit 141, under `pipefail`).
 - **Memory (real ingest, `docker stats --no-stream` every ~4 s, 64 samples):** peak total 2,517 MiB during the second bronze job (Spark 1,109, Trino 939, MinIO 443, catalog-db 26); per-service maxima Trino 1,219, Spark 1,120, MinIO 533, catalog-db 26 MiB. Fresh idle 904 MiB (Trino 761, MinIO 125, catalog-db 19). Within the 4-5 GB budget; no heap change needed.
 - **Profiles:** `up PROFILE=lake` starts `minio`, `minio-init` (exits 0), `catalog-db`, `trino` and never `spark` (profile `lake-jobs`); `down` leaves 0 containers and 0 networks, volumes kept; `batch`, `stream`, `orchestration`, `features` start nothing yet.
-- **Spec Q6, console part (answered 2026-12-17 from the owner's screenshots):** after login at `http://127.0.0.1:18111` the Chainguard MinIO console is the "Object Store, Community Edition" object browser, not an empty stub. It lists both buckets (`lakehouse`, `raw`), shows each bucket's access (PRIVATE), size and object count (`raw`: 2.6 GiB, 10,018 objects; `lakehouse`: 1.4 MiB, 36 objects), and browses prefixes: `raw/isic2018/task3/train/` with the images, `lakehouse/warehouse/bronze/` with both table folders, `isic_image_objects/` with `data/` and `metadata/`. Create Bucket, Upload and Rewind are shown; no admin pages (users, policies, metrics) in the menu, so user and policy work stays with `mc` (`minio/init.sh`). Screenshots: [console](images/lake-minio-console.png), [warehouse](images/lake-minio-console-warehouse.png), [bronze](images/lake-minio-console-bronze.png). The advisory part of Q6 (which 2026 MinIO advisories the Chainguard build fixes) stays unverified.
-- **Screenshots** are in [images/](images/) (PNG only; see its README). The Makefile sets `--no-print-directory`, so `make -C dataplatform …` does not print the checkout path. The hygiene check (`scripts/check_repo_hygiene.py`) allows images in `dataplatform/docs/images/` (owner's exception, 2026-12-17).
+- **Spec Q6, console part (answered 2026-12-17 from the console screenshots):** after login at `http://127.0.0.1:18111` the Chainguard MinIO console is the "Object Store, Community Edition" object browser, not an empty stub. It lists both buckets (`lakehouse`, `raw`), shows each bucket's access (PRIVATE), size and object count (`raw`: 2.6 GiB, 10,018 objects; `lakehouse`: 1.4 MiB, 36 objects), and browses prefixes: `raw/isic2018/task3/train/` with the images, `lakehouse/warehouse/bronze/` with both table folders, `isic_image_objects/` with `data/` and `metadata/`. Create Bucket, Upload and Rewind are shown; no admin pages (users, policies, metrics) in the menu, so user and policy work stays with `mc` (`minio/init.sh`). Screenshots: [console](images/lake-minio-console.png), [warehouse](images/lake-minio-console-warehouse.png), [bronze](images/lake-minio-console-bronze.png). The advisory part of Q6 (which 2026 MinIO advisories the Chainguard build fixes) stays unverified.
+- **Screenshots** are in [images/](images/) (PNG only; see its README). The Makefile sets `--no-print-directory`, so `make -C dataplatform …` does not print the checkout path. The hygiene check (`scripts/check_repo_hygiene.py`) allows images in `dataplatform/docs/images/` (an exception agreed on 2026-12-17).
 - **Open for S2, closed 2026-12-17:** the ingest's changed-row path (MERGE `WHEN MATCHED THEN UPDATE`, `updated > 0`) had not run on real data in S1. `make -C dataplatform bronze-change-test` now runs it on copies of the package files in `lake.bronze_test`: one changed metadata value gives `updated 1`, one new snapshot, `ingested_at` kept and the new `ingest_run_id`, the other 10,013 rows untouched (16 checks pass; batch-design.md section 11).
