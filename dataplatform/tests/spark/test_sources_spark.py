@@ -362,10 +362,17 @@ def test_gold_has_the_new_columns_and_the_export_is_readable_without_the_catalog
     ns, gold = "lake.gsilver", "lake.ggold"
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {ns}")
     images.writeTo(f"{ns}.source_images").createOrReplace()
-    silver_sources.pairs(images).withColumn("event_timestamp", F.lit(datetime(2026, 1, 1))).writeTo(
-        f"{ns}.lesion_image_pairs").createOrReplace()  # fmt: skip
+    silver_pairs = silver_sources.pairs(images).withColumn("event_timestamp", F.lit(datetime(2026, 1, 1)))
+    one = silver_pairs.first().asDict()
+    # an isic_other lesion with two pairs (images without statistics): both are rows of the pair table
+    derm = "ISIC_0000093"
+    extra = [one | {"lesion_id": "IL_9", "dataset": "isic_other", "clinical_isic_id": c, "dermoscopic_isic_id": derm,
+                    "clinical_image_key": f"isic_other:{c}", "dermoscopic_image_key": f"isic_other:{derm}"}
+             for c in ("ISIC_0000091", "ISIC_0000092")]  # fmt: skip
+    all_pairs = silver_pairs.unionByName(spark.createDataFrame(extra, silver_pairs.schema))
+    all_pairs.writeTo(f"{ns}.lesion_image_pairs").createOrReplace()
     silver_sources.overlap(images).writeTo(f"{ns}.source_lesion_overlap").createOrReplace()
-    ids = [r.isic_id for r in images.select("isic_id").collect()]
+    ids = [r.isic_id for r in images.select("isic_id").collect() if r.isic_id != "ISIC_0000003"]  # no statistics
     spark.createDataFrame(
         [(i, "lake_object", 1000, 1.25, *[float(k)] * len(STATS)) for k, i in enumerate(ids)],
         "isic_id string, image_origin string, file_bytes bigint, aspect_ratio double, "
@@ -383,7 +390,17 @@ def test_gold_has_the_new_columns_and_the_export_is_readable_without_the_catalog
     (lists / "collection_73.csv").write_text("isic_id,attribution\nISIC_0000001,x\n")
 
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {gold}")
-    gold_sources.write(spark, gold_sources.build(spark, ns, str(lists)), gold, datetime(2026, 1, 2), {})
+    import re
+
+    import source_gold_ddl
+
+    old = re.sub(r",\s*has_stats BOOLEAN", "", source_gold_ddl.ddl(gold, "lesion_pair_features"))
+    spark.sql(old)  # a table from before has_stats: gold adds the column
+    assert "has_stats" not in spark.table(f"{gold}.lesion_pair_features").columns
+    _, builds = gold_sources.write(
+        spark, gold_sources.build(spark, ns, str(lists)), gold, datetime(2026, 1, 2), {}, "b1"
+    )
+    assert builds["lesion_pair_features"] == {"build_id": "b1", "entities": 3, "membership": "appended"}
     labels = {r.isic_id: r for r in spark.table(f"{gold}.source_image_labels").collect()}
     assert labels["ISIC_0000005"].isic2018_split == "test" and labels["ISIC_0000001"].isic2018_split == "validation"
     assert labels["ISIC_0000001"].exact_duplicate and labels["ISIC_0000001"].near_dup_min_distance == 0
@@ -392,8 +409,13 @@ def test_gold_has_the_new_columns_and_the_export_is_readable_without_the_catalog
     assert labels["ISIC_0000004"].diagnosis_3 == "Squamous cell carcinoma, NOS"
     features = {r.isic_id: r for r in spark.table(f"{gold}.source_image_features").collect()}
     assert features["ISIC_0000002"].lesion_id == "IL_1" and "object_uri" in features["ISIC_0000002"].asDict()
-    pair = spark.table(f"{gold}.lesion_pair_features").first()
+    pairs = spark.table(f"{gold}.lesion_pair_features").collect()
+    assert len(pairs) == 3 and sorted(p.dataset for p in pairs) == ["isic_other", "isic_other", "milk10k"]
+    assert all(p.has_stats is False for p in pairs if p.dataset == "isic_other")
+    pair = next(p for p in pairs if p.dataset == "milk10k")  # kept although its clinical image has no statistics
     assert (pair.clinical_isic_id, pair.dermoscopic_isic_id) == ("ISIC_0000003", "ISIC_0000002")
+    assert pair.has_stats is False and pair.clinical_luminance_mean is None and pair.delta_sharpness is None
+    assert pair.dermoscopic_luminance_mean is not None
 
     out = tmp_path / "exports"
     first = gold_export.export(spark, gold, f"file://{out}", rows_per_file=3)
@@ -413,5 +435,44 @@ def test_gold_has_the_new_columns_and_the_export_is_readable_without_the_catalog
     features = manifest["tables"]["source_image_features"]
     assert len(features["files"]) == 3  # 7 rows, 3 per file
     assert features["non_null_by_dataset"]["milk10k"]["fitzpatrick_skin_type"] == 0
+    pair_counts = manifest["tables"]["lesion_pair_features"]["non_null_by_dataset"]["milk10k"]
+    assert (
+        pair_counts["lesion_id"] == 1 and pair_counts["has_stats"] == 1 and pair_counts["clinical_luminance_mean"] == 0
+    )
+    gap = manifest["tables"]["lesion_pair_features"]["missing_by_dataset"]["milk10k"]
+    assert gap["clinical_luminance_mean"] == 1 and "dermoscopic_luminance_mean" not in gap and "lesion_id" not in gap
+    pair_table = manifest["tables"]["lesion_pair_features"]
+    assert pair_table["rows_by_dataset"] == {"isic_other": 2, "milk10k": 1}
+    assert pair_table["entity_keys"] == ["lesion_id", "clinical_isic_id"]
+    assert pair_table["build"]["build_id"] == "b1" and pair_table["build"]["latest_rows_not_in_build"] == 0
+    assert manifest["build_snapshot"]["snapshot_id"]
     roles = {c["name"]: c["role"] for c in features["schema"]}
     assert roles["lesion_id"] == "key" and roles["dataset"] == roles["dark_border_ratio"] == "not_a_feature"
+
+    # a later build where one pair left silver: gold keeps its history, the export leaves it out
+    all_pairs.filter(F.col("clinical_isic_id") != "ISIC_0000092").writeTo(f"{ns}.lesion_image_pairs").createOrReplace()
+    _, builds = gold_sources.write(
+        spark, gold_sources.build(spark, ns, str(lists)), gold, datetime(2026, 1, 3), {}, "b2"
+    )
+    assert (
+        builds["lesion_pair_features"]["membership"] == "appended" and builds["lesion_pair_features"]["entities"] == 2
+    )
+    assert builds["source_image_features"]["membership"] == "unchanged"  # same images: b1 stays their build
+    gone = spark.table(f"{gold}.lesion_pair_features").filter(F.col("clinical_isic_id") == "ISIC_0000092").count()
+    assert gone == 1  # history unchanged
+    second = gold_export.export(spark, gold, f"file://{out}", rows_per_file=3)
+    assert second["written"] and second["version"] != first["version"]
+    manifest2 = json.loads((out / second["version"] / "manifest.json").read_text())
+    pair_table = manifest2["tables"]["lesion_pair_features"]
+    assert pair_table["rows"] == 2 and pair_table["rows_by_dataset"] == {"isic_other": 1, "milk10k": 1}
+    assert pair_table["build"]["build_id"] == "b2" and pair_table["build"]["latest_rows_not_in_build"] == 1
+    assert manifest2["tables"]["source_image_features"]["build"]["build_id"] == "b1"
+    exported = pq.read_table(out / second["version"] / pair_table["files"][0]["path"]).column("clinical_isic_id")
+    assert "ISIC_0000092" not in exported.to_pylist()
+    # the same silver again: nothing appended, the same export version
+    _, builds = gold_sources.write(
+        spark, gold_sources.build(spark, ns, str(lists)), gold, datetime(2026, 1, 4), {}, "b3"
+    )
+    assert {b["membership"] for b in builds.values()} == {"unchanged"}
+    assert gold_export.export(spark, gold, f"file://{out}", 3) == {"version": second["version"], "uri": second["uri"],
+                                                                   "written": False}  # fmt: skip

@@ -264,15 +264,28 @@ def test_gke_cards_render_from_the_gold_log_with_notes_and_the_labelled_sample(t
     silver.write_text(json.dumps({"map_version": 2}))
     sample = tmp_path / "sample.json"
     sample.write_text(json.dumps({"drawn": 4, "seed": 30, "max_distance": 3}))
-    labels = tmp_path / "pairs.csv"
-    labels.write_text("pair,label\n1,same\n2,Different\n3,different\n4,\n")
+    labels = tmp_path / "labels.csv"
+    labels.write_text("pair,label,label_final\n1,same_image,same_image\n2,Different,same_lesion\n3,same_lesion,unsure\n"
+                      "4,unsure,different\n")  # fmt: skip
+    key = tmp_path / "key.csv"
+    key.write_text("pair,lesion_id_a,lesion_id_b,same_lesion\n1,IL_1,IL_1,True\n2,IL_2,IL_3,False\n"
+                   "3,IL_4,IL_5,False\n4,IL_6,IL_7,False\n")  # fmt: skip
     out = tmp_path / "cards"
     args = ["--gold-log", str(log), "--bronze", str(bronze), "--silver", str(silver), "--sample", str(sample)]
-    assert render_data_cards.main([*args, "--labels", str(labels), "--out", str(out)]) == 0
+    assert render_data_cards.main([*args, "--labels", str(labels), "--key", str(key), "--out", str(out)]) == 0
     text = (out / "ham10000.md").read_text()
     assert "| bronze rows minus published | 1,705 |" in text and "Taxonomy map version 2." in text
     assert "Catalog `lakegcs`: the full set on GKE" in text
-    assert "1 of 3 show the same picture, a precision of 33%." in text
+    assert "labelled blind by the author (label); label_final after a review with an AI mentor" in text
+    # label: 3 labelled (1 unsure), 1 same image, 1 same lesion; the key agrees on pairs 1 and 2, not on 3
+    assert "label: strict 1 of 3 (33%), lenient 2 of 3 (67%), 1 unsure; 2 of 3 agree with the lesion ids" in text
+    assert "label_final: strict 1 of 3 (33%), lenient 2 of 3 (67%), 1 unsure; 2 of 3 agree" in text
+    assert "The key puts 1 of the 4 pairs on a shared lesion." in text
+    assert "are for review, not for automatic removal." in text
+    bad = tmp_path / "bad.csv"
+    bad.write_text("pair,label\n1,same\n")
+    with pytest.raises(ValueError, match="unknown labels"):
+        render_data_cards.main([*args, "--labels", str(bad), "--out", str(out)])
     assert "ISIC 2018 Task 3" in text  # the note of reference/card_notes.csv
     assert render_data_cards.main([*args, "--out", str(out)]) == 0
     assert "not labelled yet." in (out / "ham10000.md").read_text()

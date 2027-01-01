@@ -50,6 +50,31 @@ def test_upsert_inserts_updates_deletes_and_skips(spark):
     assert table["b"].ingested_at.year == 2018  # the update keeps the first ingested_at (T0), not T1
 
 
+def test_upsert_with_source_once_computes_its_source_a_single_time(spark):
+    """The image jobs' source is a mapInPandas that reads and decodes every image: without source_once the count
+    after the merge runs it a second time."""
+    from lake_merge import upsert
+
+    spark.sql("CREATE NAMESPACE IF NOT EXISTS lake.t")
+    spark.sql(
+        "CREATE TABLE lake.t.once (id string, value int, event_timestamp timestamp, record_hash string, "
+        "ingested_at timestamp) USING iceberg"
+    )
+    for table_rows, once, computed in (([("a", 1, T0), ("b", 2, T0)], False, 4), ([("c", 3, T0)], True, 1)):
+        seen = spark.sparkContext.accumulator(0)
+
+        def body(batches, seen=seen):
+            for batch in batches:
+                seen.add(len(batch))
+                yield batch
+
+        base = rows_frame(spark, table_rows)
+        source = base.mapInPandas(body, base.schema)
+        result = upsert(spark, "lake.t.once", source, ["id"], f"once{once}", source_once=once)
+        assert result["inserted"] == result["source_rows"] == len(table_rows)
+        assert seen.value == computed  # each row computed twice without it, once with it
+
+
 def test_append_versions_keeps_history_and_skips_unchanged(spark):
     from lake_merge import append_versions
 

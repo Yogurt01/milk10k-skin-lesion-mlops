@@ -6,8 +6,9 @@ Tables in <namespace> (default lake.gold), versioned and insert-only like gold.p
     source_image_labels    shared class, label level, malignant and the split group (the lesion, so images of a
                            lesion shared by two sources stay in one split), the original diagnoses, the ISIC 2018
                            test or validation flag and the duplicate flags; not a feature table
-    lesion_pair_features   entity lesion (lesion_id): the clinical and the dermoscopic image statistics of a
-                           lesion's pair and their difference (clinical minus dermoscopic)
+    lesion_pair_features   entity lesion (lesion_id): every MILK10k clinical-dermoscopic pair, with the two images'
+                           statistics and their difference (clinical minus dermoscopic) where both have statistics
+                           (has_stats), empty otherwise
 
 Data cards: <reports>/data-cards/<dataset>.json and .md from the tables and the bronze, silver and dedup reports
 in <reports>/sources/ (Markdown: source_cards.py). Counts only: no rows, no images. Differences to the published
@@ -31,7 +32,17 @@ from lake_merge import append_versions, conform, lineage, record_hash
 from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
 from source_cards import markdown, notes
-from source_gold_ddl import KEYS, PAIR_STATS, STATS, column_names, ddl, missing_columns
+from source_gold_ddl import (
+    BUILD_TABLE,
+    KEY_SEPARATOR,
+    KEYS,
+    PAIR_STATS,
+    STATS,
+    build_ddl,
+    column_names,
+    ddl,
+    missing_columns,
+)
 from sources import registry
 
 CARD_PREFIX = "DATA_CARD "
@@ -140,13 +151,16 @@ def build(spark, silver: str, isic2018: str | None = None) -> dict[str, DataFram
             "event_timestamp",
         )
     )
+    # Every pair of silver lesion_image_pairs, of every dataset: the statistics are joined where they exist (left
+    # join), so a pair whose images have none keeps its row with empty statistics and has_stats false. A lesion can
+    # have several pairs; a clinical image is in one pair only (the key is lesion_id, clinical_isic_id).
     pairs = spark.table(f"{silver}.lesion_image_pairs")
     c = stats.select("isic_id", *[F.col(n).alias("clinical_" + n) for n in PAIR_STATS])
     d = stats.select("isic_id", *[F.col(n).alias("dermoscopic_" + n) for n in PAIR_STATS])
-    first = Window.partitionBy("lesion_id").orderBy("clinical_isic_id")
+    first = Window.partitionBy("lesion_id", "clinical_isic_id").orderBy("dermoscopic_isic_id")
     pair = (
-        pairs.join(c.withColumnRenamed("isic_id", "clinical_isic_id"), "clinical_isic_id")
-        .join(d.withColumnRenamed("isic_id", "dermoscopic_isic_id"), "dermoscopic_isic_id")
+        pairs.join(c.withColumnRenamed("isic_id", "clinical_isic_id"), "clinical_isic_id", "left")
+        .join(d.withColumnRenamed("isic_id", "dermoscopic_isic_id"), "dermoscopic_isic_id", "left")
         .withColumn("_n", F.row_number().over(first))
         .filter("_n = 1")
     )
@@ -160,6 +174,9 @@ def build(spark, silver: str, isic2018: str | None = None) -> dict[str, DataFram
         *[(F.col("clinical_" + n) - F.col("dermoscopic_" + n)).alias("delta_" + n) for n in PAIR_STATS],
         "clinical_isic_id",
         "dermoscopic_isic_id",
+        (F.col("clinical_" + PAIR_STATS[0]).isNotNull() & F.col("dermoscopic_" + PAIR_STATS[0]).isNotNull()).alias(
+            "has_stats"
+        ),
         "event_timestamp",
     )
     return {"source_image_features": features, "source_image_labels": labels, "lesion_pair_features": pair_features}
@@ -225,9 +242,12 @@ def card(spark, silver: str, gold: str, source, reports: dict) -> dict:
     }
 
 
-def write(spark, frames: dict[str, DataFrame], namespace: str, run_at: datetime, props: dict) -> list[dict]:
-    """Appends a version per changed entity to each gold table (created, or given the new columns, first)."""
-    results = []
+def write(
+    spark, frames: dict[str, DataFrame], namespace: str, run_at: datetime, props: dict, build_id: str | None = None
+) -> tuple[list[dict], dict]:
+    """Appends a version per changed entity to each gold table (created, or given the new columns, first), then
+    records the build's entities (record_build). Returns the per-table results and the build record."""
+    results, builds = [], {}
     for name, frame in frames.items():
         table = f"{namespace}.{name}"
         business = [c for c in frame.columns if c != "event_timestamp"]
@@ -238,9 +258,43 @@ def write(spark, frames: dict[str, DataFrame], namespace: str, run_at: datetime,
         added = missing_columns(name, spark.table(table).columns)
         if added:  # an older gold table: the new columns are added, its old rows keep them empty
             spark.sql(f"ALTER TABLE {table} ADD COLUMNS ({', '.join(added)})")
-        frame = frame.select(*column_names(name))
-        results.append(append_versions(spark, table, conform(spark, frame, table), KEYS[name], properties=props))
-    return results
+        # computed once: the append and the build record both read this checkpoint
+        frame = conform(spark, frame.select(*column_names(name)), table).localCheckpoint(eager=True)
+        results.append(append_versions(spark, table, frame, KEYS[name], properties=props))
+        builds[name] = frame
+    return results, record_build(spark, namespace, builds, build_id or str(uuid.uuid4()), run_at, props)
+
+
+def record_build(spark, namespace: str, frames: dict[str, DataFrame], build_id: str, run_at, props: dict) -> dict:
+    """Appends the entity keys of this build to build_entities, per table, unless the set equals the table's latest
+    build (same fingerprint: count and an order-free sum of key hashes), so a rerun of the same gold changes
+    nothing. Returns, per table, the build the export will use and its entity count."""
+    table = f"{namespace}.{BUILD_TABLE}"
+    spark.sql(build_ddl(namespace))
+    builds = spark.table(table).select("table_name", "build_id", "built_at", "fingerprint").distinct().collect()
+    out = {}
+    for name, frame in frames.items():
+        keys = frame.select(F.concat_ws(KEY_SEPARATOR, *KEYS[name]).alias("entity_key")).distinct()
+        row = keys.agg(
+            F.count("*").alias("n"), F.sum(F.xxhash64("entity_key").cast("decimal(38,0)")).alias("s")
+        ).first()
+        fingerprint = f"{row.n}-{row.s or 0}"
+        mine = sorted((b for b in builds if b.table_name == name), key=lambda b: (b.built_at, b.build_id))
+        if mine and mine[-1].fingerprint == fingerprint:
+            out[name] = {"build_id": mine[-1].build_id, "entities": row.n, "membership": "unchanged"}
+            continue
+        writer = keys.select(
+            F.lit(build_id).alias("build_id"),
+            F.lit(name).alias("table_name"),
+            "entity_key",
+            F.lit(fingerprint).alias("fingerprint"),
+            F.lit(run_at).cast("timestamp").alias("built_at"),
+        ).writeTo(table)
+        for key, value in props.items():
+            writer = writer.option(f"snapshot-property.{key}", value)
+        writer.append()
+        out[name] = {"build_id": build_id, "entities": row.n, "membership": "appended"}
+    return out
 
 
 def main() -> int:
@@ -265,7 +319,21 @@ def main() -> int:
             )
         ]
         props = {"job": "gold-sources", "ingest-run-id": run_id, "source-tables": lineage(spark, silver_tables)}
-        results = write(spark, build(spark, args.silver, args.isic2018), args.namespace, run_at, props)
+        frames = build(spark, args.silver, args.isic2018)
+        results, builds = write(spark, frames, args.namespace, run_at, props, build_id=run_id)
+        pairs_by = lambda frame: {r.dataset: r["count"] for r in frame.groupBy("dataset").count().collect()}  # noqa: E731
+        print(
+            "GOLD_BUILD "
+            + json.dumps(
+                {
+                    "build_id": run_id,
+                    "tables": builds,
+                    "silver_pairs_by_dataset": pairs_by(spark.table(f"{args.silver}.lesion_image_pairs")),
+                    "gold_pairs_by_dataset": pairs_by(frames["lesion_pair_features"]),
+                }
+            ),
+            flush=True,
+        )
         loaded = {}
         for key, name in (
             ("bronze", "bronze-counts.json"),

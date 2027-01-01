@@ -12,7 +12,7 @@ spec:
   type: Python
   pythonVersion: '3'
   mode: cluster
-  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-2d4abc0
+  image: us-central1-docker.pkg.dev/GKE_PROJECT/milk10k-data/spark:4.1.4-iceberg1.12.0-py3.12-59f19db
   imagePullPolicy: IfNotPresent
   mainApplicationFile: local:///opt/dataplatform/jobs/source_dup_sample.py
   arguments:

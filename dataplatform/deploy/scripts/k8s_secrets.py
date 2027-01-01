@@ -36,7 +36,10 @@ IMAGES = {
 FLINK_IMAGE = "flink:2.3.1-py3.12-f1b62b8"
 # The Spark image of the multi-source SparkApplications (deploy/k8s/batch/sources-*.yaml, which need its jobs); the
 # Airflow runner keeps DP_JOB_IMAGE, so it is not in IMAGES either.
-SOURCES_IMAGE = "spark:4.1.4-iceberg1.12.0-py3.12-2d4abc0"
+SOURCES_IMAGE = "spark:4.1.4-iceberg1.12.0-py3.12-59f19db"
+# gold and its export (sources-gold*.yaml): every silver pair and the latest-build export. The other jobs keep
+# SOURCES_IMAGE: the single image read of the statistics and hashes is validated locally only.
+GOLD_IMAGE = "spark:4.1.4-iceberg1.12.0-py3.12-a577bb0"
 
 # (namespace, Secret) -> {key in the Secret: variable in .env}
 SECRETS: dict[tuple[str, str], dict[str, str]] = {

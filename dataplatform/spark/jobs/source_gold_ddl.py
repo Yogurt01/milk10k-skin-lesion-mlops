@@ -31,7 +31,7 @@ COLUMNS = {
     "lesion_pair_features": [
         "lesion_id STRING NOT NULL", "dataset STRING", "pair_rule STRING", "day_gap INT",
         *[f"{side}_{n} DOUBLE" for side in ("clinical", "dermoscopic", "delta") for n in PAIR_STATS],
-        "clinical_isic_id STRING", "dermoscopic_isic_id STRING",
+        "clinical_isic_id STRING", "dermoscopic_isic_id STRING", "has_stats BOOLEAN",
     ],
 }  # fmt: skip
 # Role of each column for the users of the gold snapshot (written into the export manifest). The columns added for
@@ -57,6 +57,7 @@ COLUMN_ROLES = {
     },
     "lesion_pair_features": {
         "lesion_id": "key", "clinical_isic_id": "key", "dermoscopic_isic_id": "key", "dataset": "not_a_feature",
+        "has_stats": "provenance",
         "pair_rule": "provenance", "day_gap": "not_a_feature",
         **{f"{side}_{n}": "not_a_feature" for side in ("clinical", "dermoscopic", "delta") for n in PAIR_STATS},
         **_CONVENTION_ROLES,
@@ -72,9 +73,24 @@ COLUMN_NOTES = {
     "near_dup_min_distance": "smallest dHash distance to another image within the dedup threshold, else empty",
     "file_bytes": "acquisition proxy",
     "aspect_ratio": "acquisition proxy",
+    "has_stats": "both images of the pair have statistics; the statistics columns are empty when false",
 }
 KEYS = {"source_image_features": ["image_key"], "source_image_labels": ["image_key"],
-        "lesion_pair_features": ["lesion_id"]}  # fmt: skip
+        "lesion_pair_features": ["lesion_id", "clinical_isic_id"]}  # fmt: skip
+# A lesion can have several pairs (11 isic_other lesions have 2 to 7), and a clinical image is in one pair only, so a
+# pair row is keyed by (lesion_id, clinical_isic_id).
+BUILD_TABLE = "build_entities"
+KEY_SEPARATOR = "|"  # joins an entity's key columns into build_entities.entity_key; no ISIC or lesion id holds it
+
+
+def build_ddl(namespace: str) -> str:
+    """Append-only record of the entities each gold build produced, per table: the export keeps only the latest
+    build's entities, so an entity that left silver is not exported while its history stays in the gold table. A
+    build appends its keys only when the set differs from the table's latest build (fingerprint)."""
+    return f"""CREATE TABLE IF NOT EXISTS {namespace}.{BUILD_TABLE} (
+    build_id STRING NOT NULL, table_name STRING NOT NULL, entity_key STRING NOT NULL, fingerprint STRING NOT NULL,
+    built_at TIMESTAMP NOT NULL
+) USING iceberg {PROPS}"""
 
 
 def ddl(namespace: str, name: str) -> str:
