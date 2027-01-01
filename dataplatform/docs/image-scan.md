@@ -94,6 +94,8 @@ What was done about the 11 findings, then the images were rebuilt:
 | `linux-libc-dev` 6.12.121 | Airflow | no newer Airflow image exists (slim 3.4.1 is the newest, at the pinned digest); the image upgrades only this package, pinned, from the base image's own repository, to 6.12.124 |
 | Derby, Netty | Spark, Feast | ignore entries: both come with the Spark 4.1.4 distribution |
 
+The Airflow image pins `linux-libc-dev` to one exact version, so a rebuild fails if the base image's repository drops that version; then remove the pin or move to the next Airflow base image once one exists.
+
 A local `make -C dataplatform scan-images SCAN_FAIL_ON=critical` on the rebuilt images exited 0. CRITICAL / with a fix after the fixes: Spark 3 / 3, Flink 2 / 1, Feast 3 / 3, Airflow 3 / 0, every one with a fix covered by an entry. HIGH with a fix fell from 101 to 95 (Spark), 9 to 4 (Flink), 98 to 92 (Feast) and 97 to 6 (Airflow). With the rebuilt images, the image, Flink, DAG and Feast tests passed, and every `demo-<stage>` and `stop-<stage>` ran again, one stage at a time, each exit 0 (`test-feast` too, 16 tests against the lake). The images used on GKE were not rebuilt: the cloud evidence predates these changes.
 
 ## Not done yet
