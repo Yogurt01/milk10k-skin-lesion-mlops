@@ -297,3 +297,13 @@ def test_airflow_passwords_file_is_on_a_writable_volume():
     sources = {m["name"] for m in init["volumeMounts"]}
     assert mount["name"] in sources
     assert any(volumes[name].get("secret", {}).get("secretName") == "airflow-admin" for name in sources)
+
+
+def test_dedup_has_at_least_the_memory_of_the_passing_local_run():
+    """The full-scale local dedup passed in one JVM with a 4 GiB heap and 3 task slots (docs/gke-runbook.md, Plan
+    for session 8): the driver and the executor each get at least that heap, and the executor keeps the 3 slots."""
+    spec = yaml.safe_load((K8S / "batch" / "sources-dedup.yaml").read_text())["spec"]
+    driver, executor = spec["driver"], spec["executor"]
+    assert _gib(driver["memory"]) >= 4 and _gib(executor["memory"]) >= 4
+    assert executor["instances"] * executor["cores"] == 3
+    assert _gib(executor["memory"]) + _gib(executor["memoryOverhead"]) <= 12

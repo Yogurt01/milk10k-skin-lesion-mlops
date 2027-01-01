@@ -33,6 +33,7 @@ Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
 | 2026-12-31 | preparation for session 7 (no cluster) | Spark image `7b7e3a0` (a cap of 1.5 GiB of image bytes per hash worker; the image list computed again from pinned snapshots, without a local checkpoint) | clean before the apply | 1 build, 2 min 11 s | in the December total |
 | 2026-12-31 | session 7: 07:25 to 08:11 UTC, about 0.75 cluster-hours, Spot about 0.6 h, node plan `full`; the hashes completed, then dedup was stopped by its no-progress watchdog | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey (volumes deleted before the destroy); in the catalog: `lakegcs.silver.source_image_hashes` with all 581,002 rows; in the lake bucket: the seventh catalog dump. 81,698 image reads (Class B); after the session, the hashes and image table files (about 105 MB) read once for an offline check | clean before the apply and after the destroy | none in the session | estimate about $0.38: cluster $0.30, Spot $0.04, reads $0.03, the offline read about $0.01; Billing to be read later |
 | 2026-12-31 | preparation for session 8 (no cluster) | a download of 100 MILK10k archive objects (3,469,311 bytes) to compare with the MILK10k folder, and of 500 full-set images (75,656,751 bytes) for the statistics benchmark ([gke-runbook.md](gke-runbook.md#plan-for-session-8)) | clean before the apply | none yet | about $0.01 (the downloads) |
+| 2026-12-31 | session 8: 10:23 to 13:20 UTC, about 2.95 cluster-hours, Spot about 2.77 h, node plan `full`; dedup, sample, gold and the export completed, the statistics stopped at their limit after 38 of 64 chunks | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey (volumes deleted before the destroy); in the catalog: `lakegcs.silver.source_duplicates` (299,811 pairs), `lakegcs.silver.source_image_stats` (344,723 rows), the three `lakegcs.gold.source_*` tables; in the lake bucket: `exports/gold/gold-935e104fdb37/` (8 objects) | clean before and after | 1 build, 2 min 6 s | about $1.50 |
 
 **Billing actuals so far.** Billing does not split the cost by session, so the rows are compared by day and in total (Reports, this project, gross cost, no savings; ₫25,850 to the dollar).
 
@@ -263,3 +264,28 @@ The estimates use $0.40 per cluster-hour and $0.06 per Spot hour (runbook step 1
 
 The estimates use $0.40 per cluster-hour and $0.06 per Spot hour (runbook step 15c, Cost); Billing is read later.
 
+### Session 8
+
+- **Scope:** dedup within 1 bit, the 30-pair sample, the image statistics, gold and its export on the full set (runbook step 15c, *Plan for session 8*).
+- **Before the cluster:** the two ISIC 2018 lists in the landing bucket (sha256 equal after a download); Spark image `2d4abc0` built in 2 min 6 s; offline checks passed; the pre-flight and leftover check were clean.
+- **Memory:** the dedup driver had 4 GiB plus 1 GiB overhead, and its one executor 3 cores and 6 GiB plus 2 GiB overhead, at least the passing local run (one JVM of 4 GiB with 3 task slots). The statistics had 6 executors of 1 core and 2.5 GiB plus 1.5 GiB, the export driver 3 GiB plus 2 GiB.
+- **Dedup and sample:** 299,811 pairs within 1 bit, equal to the offline search per source pair; the sample of 30 cross-source pairs is outside the repo, with its key in a separate file, not labelled yet.
+- **Statistics:** 38 of 64 chunks (344,723 images) before the 2 h 18 min limit, at 142.7 ms per image and core against 67.5 planned (runbook, *What session 8 changed*).
+- **Gold and export:** gold COMPLETED on the full set; the export `gold-935e104fdb37` was read back with boto3 and pyarrow, every checksum and row count equal to the manifest.
+- **Teardown:** catalog dump 25 s; `terraform destroy` 4 destroyed at 13:20:06 UTC, 9 min 30 s; the leftover check is clean and the kubeconfig is deleted.
+
+| Step | Time | Cost estimate |
+|---|---:|---:|
+| pre-flight, list upload, image build (no cluster) | about 7 min | free tier |
+| cluster apply | 6 min 24 s | $0.04 |
+| steps 2-10 and the core reading | 4 min 14 s | $0.03 |
+| dedup | 5 min 15 s | $0.04 plus $0.01 Spot |
+| near-duplicate sample and its copy | 1 min 45 s | $0.01 |
+| image statistics, stopped at the limit | 2 h 18 min 29 s | $0.92 plus $0.14 Spot and $0.14 of reads |
+| gold | 7 min 55 s | $0.05 plus $0.01 Spot |
+| export | 1 min 55 s | $0.01 |
+| teardown and destroy | 11 min 25 s | $0.08 plus $0.01 Spot |
+| export read back (no cluster) | about 1 min | about $0.01 |
+| total | about 2.95 cluster-hours | about $1.50 |
+
+The estimates use $0.40 per cluster-hour, $0.06 per Spot hour and $0.0004 per 1,000 reads; Billing is read later.

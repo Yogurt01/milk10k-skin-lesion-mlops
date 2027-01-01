@@ -35,6 +35,7 @@ def sample_summary(report: dict, labels: Path | None) -> dict:
         "pairs": report["drawn"],
         "seed": report["seed"],
         "max_distance": report.get("max_distance", 3),
+        "cross_source": bool(report.get("cross_source")),
         "labelled": len(given),
         "same": given.count("same"),
     }
