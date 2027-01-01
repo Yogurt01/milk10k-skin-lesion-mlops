@@ -878,7 +878,7 @@ Session 9 runs steps 0-10, the 26 statistics chunks left, a second apply that mu
 
 - *Pairs:* `lesion_pair_features` keeps every MILK10k pair with a left join and `has_stats` ([multi-source.md](multi-source.md#gold-feast-and-the-data-cards)); the export manifest adds `rows_by_dataset` and `missing_by_dataset`.
 - *Measurement only:* each statistics task adds its timings to a Spark accumulator, and the driver prints one `STATS_TIMING` line per chunk: tasks, images, task wall time, the Python worker's CPU time per wall second, read and compute (sha256, decode, statistics) time per image, and the executor container's CPU per wall second and CFS throttling from its cgroup. The job's settings (executors, threads, memory, chunks) do not change.
-- *Found locally with it:* a chunk of 360 images ran 32 tasks over 720 images. The merge helper counts its source after the merge (`source.count()` in `lake_merge.upsert`), and for this job that reads and decodes every image of the chunk a second time. This likely accounts for most of the gap to the planned rate [verify on GKE: `tasks` 96 and twice the chunk's images per `STATS_TIMING` line]. It is not changed in this run.
+- *Found locally with it:* a chunk of 360 images ran 32 tasks over 720 images. The merge helper counts its source after the merge (`source.count()` in `lake_merge.upsert`), and for this job that reads and decodes every image of the chunk a second time. This would account for most of the gap to the planned rate; session 9 confirmed it (*What session 9 changed*). It is not changed in this run.
 - The Spark image is rebuilt, as the code changed.
 
 | # | Step | Expected | Limit |
@@ -895,6 +895,23 @@ After the teardown, the new export is read back from the lake bucket with boto3 
 **Guard.** As in session 8: a supervisor runs steps 17a-17c in order, each under its limit, and checks that the Spot node stays while an app runs; each driver runs the no-progress watchdog (600 s). If the statistics stop, the second apply is skipped and gold and the export run on the chunks that exist. A lost Spot node starts the teardown. A separate watchdog starts the teardown at 3 h 40 min after the apply at the latest. Both are started before step 17a.
 
 **Cluster-hours and cost.** Expected about 2.2 cluster-hours and 2.0 Spot hours: about $0.88 and $0.12, plus about 472,600 image reads (the chunk read twice; about $0.19), so about $1.20. With every step at its limit about 3.0 cluster-hours and $1.55; at the 4 h box about $2.05.
+
+### What session 9 changed
+
+Session 9 ran steps 0-10, the 26 statistics chunks left, the second apply, gold and the export, then the teardown. Every step finished inside its limit.
+
+| # | Result |
+|---:|---|
+| 0-10 | apply 6 min 4 s, steps 2-10 3 min 11 s |
+| 17a | statistics: 26 chunks, 236,279 images in 1 h 39 min 25 s (planned 1 h 34 min, limit 1 h 57 min), 208-267 s per chunk; `remaining` 0, `table_rows` 581,002 |
+| 17a' | second apply: `chunks_written` 0, `computed` 0, 1 min 55 s |
+| 17b | gold: COMPLETED in 8 min 39 s; 236,279 feature versions and 5,719 pair versions appended, labels unchanged |
+| 17c | export `gold-0a99197370d9` in 2 min 18 s: 581,002, 581,002 and 6,292 rows; read back with boto3 and pyarrow, every check passing |
+| 18-22 | catalog dump 24 s, destroy 9 min 38 s, leftover check clean |
+
+**Why the statistics were slower than planned.** The `STATS_TIMING` lines confirm the double read: every chunk ran 96 tasks over twice its images (472,558 images for 236,279). Per pass, compute took 58.0 ms per image and task wall time 59.0 ms, close to the 67.5 ms planned, with the Python worker busy 0.98 of the time. The reads (311.5 ms per image in a thread) overlap the decode. CFS throttling took 1,854 s of 27,891 s of task time (24-28 % of the periods). Passing the chunk's row count to the merge instead of counting its source again would halve the work; that change is not made yet ([postponed.md](postponed.md)).
+
+**Pair rows.** Gold appended the 5,719 MILK10k pairs, all with statistics. The 573 `isic_other` pair rows of session 8 are still the latest rows of their entities, as gold only appends, so the export has 6,292 pair rows; the manifest shows the split (`rows_by_dataset`).
 
 ## End of the block
 

@@ -18,8 +18,7 @@ CATALOGS = {
     "offline from the hashes table; the cards of the full set come from the GKE run.",
     "lakegcs": "Catalog `lakegcs`: the full set on GKE. sha256 and dHash cover every image "
     "(`source_image_hashes`), and the duplicate pairs are the full set's, dHash within 1 bit. Image statistics "
-    "exist for 344,723 of the 581,002 images: the job wrote 38 of its 64 chunks before its time limit, so "
-    "`has_image_stats` is false for the others ([postponed.md](../postponed.md)).",
+    "exist for all 581,002 images (64 of 64 chunks, over two sessions).",
 }
 
 
