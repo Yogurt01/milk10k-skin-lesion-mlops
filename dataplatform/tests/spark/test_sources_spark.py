@@ -383,6 +383,13 @@ def test_gold_has_the_new_columns_and_the_export_is_readable_without_the_catalog
     (lists / "collection_73.csv").write_text("isic_id,attribution\nISIC_0000001,x\n")
 
     spark.sql(f"CREATE NAMESPACE IF NOT EXISTS {gold}")
+    import re
+
+    import source_gold_ddl
+
+    old = re.sub(r",\s*has_stats BOOLEAN", "", source_gold_ddl.ddl(gold, "lesion_pair_features"))
+    spark.sql(old)  # a table from before has_stats: gold adds the column
+    assert "has_stats" not in spark.table(f"{gold}.lesion_pair_features").columns
     gold_sources.write(spark, gold_sources.build(spark, ns, str(lists)), gold, datetime(2026, 1, 2), {})
     labels = {r.isic_id: r for r in spark.table(f"{gold}.source_image_labels").collect()}
     assert labels["ISIC_0000005"].isic2018_split == "test" and labels["ISIC_0000001"].isic2018_split == "validation"
