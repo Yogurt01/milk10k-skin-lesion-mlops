@@ -49,3 +49,39 @@ ignores:
       image, re-pin when an Apicurio release ships the fix
     added: 2026-12-29
     expires: 2027-03-29
+  - id: CVE-2022-46337
+    image: spark
+    reason: >-
+      derby 10.16.1.1 in the jars of the pinned Spark 4.1.4 distribution (base image; fixed in 10.16.1.2); the jobs use
+      the JDBC catalog on PostgreSQL and never start Derby; remove when a Spark release ships the fix
+    added: 2027-01-01
+    expires: 2027-04-01
+  - id: CVE-2026-75595
+    image: spark
+    reason: >-
+      netty-handler 4.2.7.Final in the jars of the pinned Spark 4.1.4 distribution (base image, also inside the Spark
+      Connect client jar; fixed in 4.2.17.Final); replacing jars of the distribution is not done; remove when a Spark
+      release ships the fix
+    added: 2027-01-01
+    expires: 2027-04-01
+  - id: CVE-2022-46337
+    image: feast
+    reason: >-
+      derby 10.16.1.1 in the Spark 4.1.4 jars copied into the Feast image for its Spark offline store (fixed in
+      10.16.1.2); Derby is never started; remove when a Spark release ships the fix
+    added: 2027-01-01
+    expires: 2027-04-01
+  - id: CVE-2026-75595
+    image: feast
+    reason: >-
+      netty-handler 4.2.7.Final in the Spark 4.1.4 jars copied into the Feast image (fixed in 4.2.17.Final); remove when
+      a Spark release ships the fix
+    added: 2027-01-01
+    expires: 2027-04-01
+  - id: CVE-2026-111497
+    image: flink
+    reason: >-
+      pyarrow 16.1.0 (bundled brotli) in the Flink image: apache-flink 2.3.1 requires pyarrow<21 and the fix is in
+      26.0.1; remove when a PyFlink release accepts pyarrow 26.0.1 or later
+    added: 2027-01-01
+    expires: 2027-04-01

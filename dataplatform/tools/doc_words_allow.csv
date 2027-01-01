@@ -1,0 +1,8 @@
+file,line_regex,reason
+*,"`[a-z]+` extras?\b|extras? `[a-z]+|\bextras `|optional extra|`events` extra|extras? allows|`sql` extra|`spark` extra|Beam extras|\[spark,redis\]",a Python package extra (pip optional dependency group) is the packaging term
+docs/batch-design.md,"CLINIC_DB_PASSWORD` \(owner of schema",the PostgreSQL owner of a schema is a database role
+docs/feature-store-design.md,clinic owner account,the clinic account that owns the schema is a database role
+docs/orchestration-design.md,clinic owner account,the clinic account that owns the schema is a database role
+docs/gke-design.md,`clinic-owner`,the name of a Kubernetes secret
+docs/stream-design.md,the schema owner,the PostgreSQL owner of a schema is a database role
+docs/sources.md,[Ss]even-point checklist,the name of Derm7pt's seven-point checklist dataset and its labels

@@ -12,10 +12,11 @@ dependencies = [
     "boto3==1.45.1",
     "great-expectations==1.25.0",
     "pillow==13.0.0",
-    # numpy, pandas and pyarrow are kept at releases from the time of Spark 4.1 (pandas 3 is not used).
+    # numpy and pandas are kept at releases from the time of Spark 4.1 (pandas 3 is not used); pyarrow 26.0.1 is the first
+    # release with the fix of CVE-2026-111497 (its bundled brotli), found by the image scan.
     "numpy==2.3.5",
     "pandas==2.3.3",
-    "pyarrow==22.0.0",
+    "pyarrow==26.0.1",
     "psycopg[binary]==3.3.10",
 ]
 

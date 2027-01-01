@@ -1,6 +1,6 @@
 # Batch design: Spark bronze → silver → gold, clinic-db JDBC join, GX
 
-Status: **approved by the owner with the decisions in section 9** (2026-12-17); **built** on branch `batch-quality` (not merged) (as-built notes in section 11). Versions are in [versions.md](versions.md); host ports follow [ports.md](ports.md); the lake it builds on is in [lake-design.md](lake-design.md).
+Status: **approved with the decisions in section 9** (2026-12-17); **built** on branch `batch-quality` (not merged) (as-built notes in section 11). Versions are in [versions.md](versions.md); host ports follow [ports.md](ports.md); the lake it builds on is in [lake-design.md](lake-design.md).
 
 Goal of the stage: on the local sample (ISIC 2018 Task 3 training, 10,015 images), Spark turns bronze into cleaned silver tables, joins a synthetic clinic database read over JDBC, builds gold feature tables keyed by entity + `event_timestamp`, computes image statistics, and GX gates silver with a checkpoint that returns a pass/fail exit code. Plans and timings of a broadcast join are saved as Catalyst evidence.
 
@@ -55,7 +55,7 @@ flowchart LR
 
 ## 2. clinic-db (OLTP source)
 
-**Spec conflict and proposal.** P2-BAT-02 (this stage) reads clinic-db over JDBC, but its seed and writer are P2-STR-01 (S3). Proposal: **this stage builds the schema and a deterministic static seed; S3 adds the continuous writer, `wal_level=logical`, the publication and the Debezium user.** P2-STR-01 keeps "continuous writer + logical replication"; its "seed" part is done here and reused. Recorded in the Decision log when approved.
+**Spec conflict and proposal.** This stage reads clinic-db over JDBC, but its seed and writer belong to the stream stage (S3). Proposal: **this stage builds the schema and a deterministic static seed; S3 adds the continuous writer, `wal_level=logical`, the publication and the Debezium user.** The stream stage keeps "continuous writer + logical replication"; its "seed" part is done here and reused. Recorded in the Decision log when approved.
 
 ### 2.1 Service
 
@@ -77,7 +77,7 @@ flowchart LR
 | `clinic.visits` | `visit_id bigint PK` (identity), `patient_id FK`, `visit_at timestamptz NOT NULL`, `visit_type text` (`first`, `follow_up`), `created_at`, `updated_at` | 1-3 visits per patient, between 2015-01-01 and 2018-06-30 UTC (before the release instant 2018-08-14) |
 | `clinic.lesion_observations` | `observation_id bigint PK`, `visit_id FK`, `lesion_id FK`, `isic_id text UNIQUE` (real), `diameter_mm numeric(4,1)`, `itch bool`, `bleeding bool`, `changed_recently bool`, `observed_at timestamptz NOT NULL`, `created_at`, `updated_at` | one observation per real image, except **about 2 % of images with no observation** (images "not seen at this clinic"), so the join has a real unmatched side to reconcile |
 
-For CDC later (stated now, enabled in S3): every table has a primary key (Debezium keys) and `updated_at`, kept current by a `BEFORE UPDATE` trigger created now (the S3 writer then cannot forget it; the seed sets explicit values); deletes are hard deletes (Debezium tombstones); `REPLICA IDENTITY DEFAULT` (PK) unless S3 needs before-images (`FULL`); `wal_level=logical`, publication `clinic_cdc` and the CDC role are added in S3 (a `wal_level` change needs a restart, so it is not set on a profile S2 also uses unless the owner prefers to set it now, question 3).
+For CDC later (stated now, enabled in S3): every table has a primary key (Debezium keys) and `updated_at`, kept current by a `BEFORE UPDATE` trigger created now (the S3 writer then cannot forget it; the seed sets explicit values); deletes are hard deletes (Debezium tombstones); `REPLICA IDENTITY DEFAULT` (PK) unless S3 needs before-images (`FULL`); `wal_level=logical`, publication `clinic_cdc` and the CDC role are added in S3 (a `wal_level` change needs a restart, so it is not set on a profile S2 also uses unless it is set now, question 3).
 
 ### 2.3 Seed
 
@@ -86,7 +86,7 @@ For CDC later (stated now, enabled in S3): every table has a primary key (Debezi
 - Values: diameter log-normal clipped to 2-40 mm; itch/bleeding/changed with small fixed probabilities; skin type mostly I-III. **Synthetic clinic values are independent of the diagnosis on purpose:** they carry no medical signal and must never be used to claim a model improvement. This is stated in schema comments, the README and the gold table comments, and silver/gold carry `clinic_data_origin = 'synthetic'`.
 - Counts are fixed by the seed and printed by the script (`patients`, `lesions = 7,470`, `visits`, `observations ≈ 98 % of 10,015`); they are recorded in the as-built notes after the first run.
 
-## 3. Silver (P2-BAT-01, P2-BAT-02)
+## 3. Silver
 
 Namespace `lake.silver`, written by Spark, read by Trino. Iceberg v2, Parquet zstd.
 
@@ -97,7 +97,7 @@ Namespace `lake.silver`, written by Spark, read by Trino. Iceberg v2, Parquet zs
 | `silver.isic_images` | one row per unique image: `(dataset_id, isic_id)` | `bronze.isic_metadata` ⋈ `bronze.isic_image_objects` on `(dataset_id, isic_id)` (inner; both 10,015, must match 1:1), cleaned, deduplicated | `identity(dataset_id)` |
 | `silver.isic_image_duplicates` | one row per dropped image | dedup step | none |
 | `silver.clinic_observations` | one row per observation: `observation_id` | JDBC: `lesion_observations` ⋈ `visits` ⋈ `patients` (+ `lesions`) | `years(observed_at)` |
-| `silver.image_clinical` (**the P2-BAT-02 joined table**) | one row per silver image: `(dataset_id, isic_id)` | `isic_images` LEFT JOIN `clinic_observations` on `isic_id` | `identity(dataset_id)` |
+| `silver.image_clinical` (**the joined table**) | one row per silver image: `(dataset_id, isic_id)` | `isic_images` LEFT JOIN `clinic_observations` on `isic_id` | `identity(dataset_id)` |
 | `silver.image_stats` | one row per image content: `(dataset_id, isic_id)` + `sha256` | raw objects in MinIO (section 4.2) | `identity(dataset_id)` |
 
 ### 3.2 Cleaning rules (`silver.isic_images`)
@@ -117,7 +117,7 @@ Namespace `lake.silver`, written by Spark, read by Trino. Iceberg v2, Parquet zs
 
 Logged as one JSON line per run (and kept in the run summary): `bronze_rows`, `dup_key_rows`, `dup_sha256_groups`, `dup_sha256_rows_dropped`, `near_dup_groups`, `silver_rows` (sample: 10,015 → 10,013).
 
-### 3.3 JDBC read and join (P2-BAT-02)
+### 3.3 JDBC read and join
 
 - Spark reads clinic-db with the read-only user: `spark.read.format("jdbc")` with `url=jdbc:postgresql://clinic-db:5432/clinic`, `driver=org.postgresql.Driver` (driver jar already in the image), `fetchsize=1000`, `partitionColumn=observation_id`, `numPartitions=2`, bounds from a `min/max` query; each table read separately, so the join runs in Spark (and the Catalyst evidence can show the JDBC scan with `PushedFilters`).
 - Join keys: `clinic_observations.isic_id = isic_images.isic_id` (images); consistency check `clinic.lesion_id = image.lesion_id` (must be equal where matched; counted, and a GX expectation).
@@ -133,7 +133,7 @@ Logged as one JSON line per run (and kept in the run summary): `bronze_rows`, `d
 - One shared helper module (`spark/jobs/lake_merge.py`), moved out of `bronze_isic.py` (bronze then uses it too): rows with `record_hash` (sha256 of the business columns + `event_timestamp`; lineage columns excluded), left-anti delta on `(key, record_hash)` + `localCheckpoint`, `MERGE ... WHEN MATCHED THEN UPDATE` (all but `ingested_at`) `WHEN NOT MATCHED THEN INSERT`, and for silver also `WHEN NOT MATCHED BY SOURCE AND t.dataset_id = <ds> THEN DELETE` (rows whose source disappeared). An empty delta and no deletions → no write, no snapshot. Re-run: `inserted 0, updated 0, deleted 0`, same snapshot ids (the S1 proof, repeated for every silver and gold table).
 - Rejected: `INSERT OVERWRITE` per partition (one new snapshot every run, cannot prove "nothing changed").
 
-### 3.5 Convention check (P2-LAKE-06 on silver)
+### 3.5 Convention check (on silver)
 
 Every silver table has the entity keys (`isic_id`, `lesion_id`, `patient_id`, as applicable), `event_timestamp timestamptz NOT NULL`, `ingested_at`, `ingest_run_id`, `record_hash`. Lineage: bronze names source files; silver and gold name their **source tables and snapshot ids** instead (`source_tables`, e.g. `lake.bronze.isic_metadata@4456616162412144717`); see question 4.
 
@@ -147,7 +147,7 @@ Every silver table has the entity keys (`isic_id`, `lesion_id`, `patient_id`, as
 
 **Why this is safe for point-in-time retrieval:** Feast (S6) picks, per entity, the newest feature row with `event_timestamp ≤` the label's timestamp. With `greatest(...)` no value in a row is newer than the row's `event_timestamp`, so no future value can leak into a training example. The price is conservative: a combined row is invisible before its newest component existed (e.g. a 2016 observation joined to a 2018 release is available only from 2018-08-14). On the sample, the release (2018-08-14) is later than every synthetic visit (≤ 2018-06-30), so every combined row has the release instant; once the S3 writer updates clinic rows in 2026, those rows get the update time. Consequence for training sets: label timestamps must be on or after the release instant (documented for S6). JDBC reads only the current clinic state; history of changes comes from CDC in S3.
 
-## 4. Gold (P2-BAT-03)
+## 4. Gold
 
 Namespace `lake.gold`. **Versioned, insert-only**: key = entity key + `event_timestamp`; a new row is appended only when the feature `record_hash` differs from the entity's latest row (so history stays for point-in-time joins, and a re-run writes nothing).
 
@@ -177,7 +177,7 @@ Computed once per image content into `silver.image_stats` (incremental: only `(i
 | Memory of that job | JVM driver ~1.2 GB + 4 Python workers × ~200-250 MB (pandas, pyarrow, Pillow) ≈ **2.2-2.4 GB**; container limit raised from 2 GB to 3 GB |
 | Full set on GKE (S7) | ~100 GB of JPEG ≈ 350k-400k images (more if smaller, fewer if larger); with draft mode ≈ 25-60 ms per image → **2.5-6.5 CPU-hours**, i.e. **10-25 min on 16 executor cores** (estimate, unverified; measured in S7) |
 
-## 5. Catalyst and joins (P2-BAT-04)
+## 5. Catalyst and joins
 
 - **Queries:** (a) the silver join `isic_images ⋈ clinic_observations` (JDBC side) and (b) `image_stats ⋈ isic_images ⋈ diagnosis_map` (a tiny reference table).
 - **Variants**, each run 5 times, median reported: (1) AQE off, `autoBroadcastJoinThreshold=-1` → SortMergeJoin with two exchanges; (2) AQE off, `broadcast()` hint → BroadcastHashJoin, no shuffle of the big side; (3) AQE on, no hint → show the adaptive plan (`AdaptiveSparkPlan isFinalPlan=true`) and whether it converts to a broadcast join at runtime.
@@ -185,7 +185,7 @@ Computed once per image content into `silver.image_stats` (incremental: only `(i
 - **Capture:** `explain("formatted")` text for each variant; `explain("extended")` once (parsed, analyzed, optimized, physical: the Catalyst phases from the lesson); the JDBC scan's `PushedFilters`; timings with `time.perf_counter()` around a `write.format("noop")` action (no lake write); Spark UI is not published, so metrics come from the plan text and timings.
 - **Saved in** `dataplatform/docs/catalyst-joins.md` (plans in collapsible blocks, a timing table, the conclusion).
 
-## 6. GX (P2-GX-01)
+## 6. GX
 
 **Where it runs: inside a Spark job, on Spark DataFrames read from the Iceberg tables** (GX Spark datasource, DataFrame asset, whole-DataFrame batch). Why: same engine and image as the pipeline (one `spark-submit` per Airflow task in S4), no second connection path, expectations run where the data are (S5 on GKE too). Alternative kept as fallback: GX on SQL through Trino (`great-expectations[trino]`, SQLAlchemy), lighter, but a second engine in the gate.
 
@@ -245,7 +245,7 @@ GX runs as its own `spark-submit`, never in the same process as the image statis
 | JDBC from Spark to clinic-db (network, driver) | driver 42.7.15 already in the image; both on the project network; fallback: read through Trino's PostgreSQL connector (adds a catalog) |
 | Gold versioning makes Trino queries return several rows per entity | a view per table with the latest row (`gold.*_latest`), created by the gold job |
 
-## 9. Owner decisions (2026-12-17)
+## 9. Decisions (2026-12-17)
 
 1. **clinic-db split as proposed:** schema + fixed-seed synthetic seed in this stage; the continuous writer and logical replication in the CDC stage. `wal_level` stays at the default now.
 2. **`Squamous cell carcinoma, NOS` → `AKIEC`** (HAM10000 groups Bowen's disease / intraepidermal carcinoma under `akiec`). Silver keeps the original diagnosis text; the class mapping lives in a versioned reference file with the rationale per row; no mapping in code.
@@ -253,7 +253,7 @@ GX runs as its own `spark-submit`, never in the same process as the image statis
 4. **`DP_REPORTS_DIR`** (outside the repo) holds GX reports; the name is in `.env.example`.
 5. **About 2 % of images get no clinic observation;** silver uses a left join from images and the reconciliation reports matched and unmatched counts.
 6. **uv project approved:** `dataplatform/pyproject.toml` + committed `uv.lock`, environment `dataplatform/.venv`, hashed export for the image, make targets `lock` and `check-lock`.
-7. **Python version (owner, Part B step B0):** Python 3.10 is end-of-life (final release 3.10.22, October 2026), so the job image is to run Python 3.12 (phase 1's minor) with Spark 4.1.4, Java 17 and the pinned jars, time-boxed to 1 h active; fallback: keep 3.10 and record the risk.
+7. **Python version (decision, Part B step B0):** Python 3.10 is end-of-life (final release 3.10.22, October 2026), so the job image is to run Python 3.12 (phase 1's minor) with Spark 4.1.4, Java 17 and the pinned jars, time-boxed to 1 h active; fallback: keep 3.10 and record the risk.
 
 ## 10. Python environment for phase 2 (addendum)
 
@@ -270,10 +270,10 @@ This works for stdlib-only tests but not for S2: the new tests need numpy, Pillo
 - `dataplatform/pyproject.toml` + `dataplatform/uv.lock` (committed); the environment is `dataplatform/.venv` (ignored by the existing `**/.venv` rule; to check, otherwise one `.gitignore` line). `serving/.venv` is never used or changed again by phase 2.
 - `requires-python = "==3.10.*"`, the same minor version as the Python of the pinned Spark image (3.10.12), so the lock has **one version per package for host and container** (a range such as `>=3.10` would let uv fork: numpy 2.2.6 for 3.10 and 2.5.x for 3.12, and host tests would test other versions than the jobs run). uv already provides CPython 3.10.21 on this host.
 - Dependencies: runtime (`boto3`, `great-expectations`, `pillow`, `numpy`, `pandas`, `pyarrow`, `psycopg[binary]`); group `spark` = `pyspark==4.1.4` (host only: the image has PySpark in `/opt/spark/python`, and its py4j 0.10.9.9 is the version the lock resolves); group `dev` = `pytest`, `ruff` (same versions as phase 1's, so both lint runs agree). `[tool.uv] package = false` (jobs are scripts, not a package).
-- **Containers get the same locked versions** by export, not by running uv in the image: `uv export --frozen --no-dev --no-group spark --no-emit-project -o spark/requirements.txt` writes a hashed requirements file (every line has `--hash=sha256:...`), and the Dockerfile keeps `pip install --require-hashes -r requirements.txt`. No uv binary in the image, no network resolution at build time, and the Docker build cache only changes when the lock changes. Make targets: `lock` (`uv lock` + export) and `check-lock` (export again and `diff` with the committed file; fails when they drift; for P2-ORC-03 in CI). `spark/requirements.in` is removed.
+- **Containers get the same locked versions** by export, not by running uv in the image: `uv export --frozen --no-dev --no-group spark --no-emit-project -o spark/requirements.txt` writes a hashed requirements file (every line has `--hash=sha256:...`), and the Dockerfile keeps `pip install --require-hashes -r requirements.txt`. No uv binary in the image, no network resolution at build time, and the Docker build cache only changes when the lock changes. Make targets: `lock` (`uv lock` + export) and `check-lock` (export again and `diff` with the committed file; fails when they drift; for the lock check in CI). `spark/requirements.in` is removed.
 - Host commands: `uv sync --project dataplatform` (creates `dataplatform/.venv`), `uv run --project dataplatform pytest dataplatform/tests`, `uv run --project dataplatform ruff check dataplatform`.
 - Spark-based tests run **in the job image**, not on the host: the host has Java 25, Spark 4.1 supports Java 17 and 21 [verify], and the image has the exact Spark jars (Iceberg runtime, driver). `pyspark` in the host environment is there for imports, type checks and editor support.
-- Ruff and pytest configuration: `dataplatform/pyproject.toml` gets `[tool.pytest.ini_options]` (test path `tests`). Option for the owner: a `[tool.ruff]` section with `extend = "../pyproject.toml"` and `target-version = "py310"` would make ruff check phase 2 code against the Python it runs on (removes the `noqa`), and phase 1's `make lint` would then apply that target to `dataplatform/` files only. Without a `[tool.ruff]` section, ruff ignores the file and nothing changes for phase 1.
+- Ruff and pytest configuration: `dataplatform/pyproject.toml` gets `[tool.pytest.ini_options]` (test path `tests`). Option: a `[tool.ruff]` section with `extend = "../pyproject.toml"` and `target-version = "py310"` would make ruff check phase 2 code against the Python it runs on (removes the `noqa`), and phase 1's `make lint` would then apply that target to `dataplatform/` files only. Without a `[tool.ruff]` section, ruff ignores the file and nothing changes for phase 1.
 
 **Proof that the planned set resolves** (`uv lock` with uv 0.12.5 on 2026-12-17, in a scratch copy; nothing installed into any environment): **57 packages, no conflict**, `requires-python ==3.10.*`, using CPython 3.10.21. Resolved versions of the main packages:
 
@@ -324,7 +324,7 @@ Not committed yet: the project file and lock are added in the build step after a
 - **B1, clinic-db (P2 S2 decision 1):** service `clinic-db` (PostgreSQL 18.7, same digest as the catalog, profiles `batch` and `stream`, port 18010 on 127.0.0.1, 256 MB), schema `clinic` (`patients`, `lesions`, `visits`, `lesion_observations`, `seed_info`; primary keys, foreign keys, `updated_at` triggers for the CDC stage), read-only role from `CLINIC_READER_*` created on first start. Seed `clinic/seed.py`, seed 2026, version 1: patients 4,986, lesions 7,470, visits 8,128, observations 9,812; 203 images (2.0 %) without observation. Reproducible: a second run writes nothing; a forced reload gives the same counts and the same table checksums (md5 of the ordered rows: patients `b11fd966…`, lesions `5246737e…`, visits `908c3e48…`, observations `d7b02572…`). `make clinic-check`: the reader can SELECT, INSERT is refused (`permission denied`). `wal_level` stays at the default.
 - **B2/B3, silver:** `spark/jobs/silver.py` with `lake_merge.py` (shared with bronze) and `batch_rules.py` (pure rules, host-tested). Dedup: 2 sha256 groups, 2 rows dropped into `silver.isic_image_duplicates` (same lesion, same labels), 10,013 kept; no duplicate keys. Diagnosis map `reference/diagnosis_map.csv` v1 (8 rows, rationale per row, SCC NOS -> AKIEC per decision 2); the 7 HAM10000 class counts are reproduced (nv 6,703 after dedup, akiec 327). JDBC with the read-only account, observations and visits in 2 partitions. Reconciliation: 10,013 images = 9,810 matched + 203 without; 9,812 clinic rows = 9,810 + 2 on dropped duplicates + 0 orphans; 0 lesion mismatches. Observations on dropped duplicates are counted, not moved to the kept image. Lineage (decision 3): snapshot properties `job`, `ingest-run-id`, `source-tables` (for example `lake.bronze.isic_metadata@4456616162412144717,lake.bronze.isic_image_objects@3001572839725395812,reference/diagnosis_map.csv v1`); no per-file columns in silver or gold. Run summaries go to `DP_REPORTS_DIR/runs/` (the job user, uid 185, gets write access by ACL: `make reports-dir`).
 - **Image statistics:** `spark/jobs/image_stats.py`, `mapInPandas` with boto3, sha256 checked; 10,013 images in 89 s of compute on `local[4]` (8.9 ms per image; the Part A estimate was 21 ms on one core); 37 dHash groups with 82 images (near-duplicates, logged only). Incremental: a re-run computes 0.
-- **B4, gold:** 4 tables via `append_versions` (insert-only versions). `trino-check C=convention_check`: all 9 silver and gold tables have `event_timestamp timestamp(6) with time zone NOT NULL`, an entity key, the 3 lineage columns and 0 per-file columns (P2-LAKE-06 re-checked). One lesion (`IL_0082869`, 4 images) has conflicting demographics: `n_metadata_conflicts = 1`. `gold.patient_features` covers the 4,952 patients with at least one observation.
+- **B4, gold:** 4 tables via `append_versions` (insert-only versions). `trino-check C=convention_check`: all 9 silver and gold tables have `event_timestamp timestamp(6) with time zone NOT NULL`, an entity key, the 3 lineage columns and 0 per-file columns (the convention re-checked). One lesion (`IL_0082869`, 4 images) has conflicting demographics: `n_metadata_conflicts = 1`. `gold.patient_features` covers the 4,952 patients with at least one observation.
 - **B5, Catalyst:** [catalyst-joins.md](catalyst-joins.md). Broadcast hint vs sort-merge: 3.5 to 7.7 times faster (medians); AQE alone converts the JDBC join at run time but keeps a sort-merge join for the 8-row map because of `spark.sql.adaptive.nonEmptyPartitionRatioForBroadcastJoin` (checked with the ratio at 0).
 - **B6, GX:** suites in `quality/suites.py` (43 expectations on 4 tables; row counts as suite parameters), one checkpoint per table (GX 1.x passes one DataFrame per checkpoint run), all in one command whose exit code (`exit_code`, unit-tested) is 0 only when all four pass, 1 when any fails, 2 when one cannot run (shown at the close: clean silver 0, `lake.gx_faults` 1), file context and Data Docs in `DP_REPORTS_DIR/gx/`. Clean silver passes (exit 0); `lake.gx_faults` fails with 6 failed expectations covering all 5 injected faults (exit 1), then it is dropped. [gx-results.md](gx-results.md). Data Docs are served by `make gx-docs` on `127.0.0.1:18212`, so screenshots show no file path.
 - **B7, changed-row test (deviation from section 7):** bronze never deletes a row that leaves the source (it keeps what it received; silver deletes), so "remove a manifest row, then restore it -> `inserted 1`" cannot happen as written. The test instead starts without one image, then restores it and changes one value (`inserted 1`, `updated 1`), runs unchanged (nothing written), and removes the image again (row kept, exit 1 because bronze no longer matches the manifest). The bronze job got `--namespace`; the default is unchanged. Added at the stage close: the "bronze rows differ from the manifest" check counts only the `dataset_id` being ingested (it was scoped from the start); run 5 proves it: a second dataset (3 images, release row in a temp copy of the release file) exits 0 while the first dataset still misses a source row, and the first dataset's 10,015 rows keep their `record_hash`, `ingest_run_id` and `ingested_at` (21 of 21 checks).

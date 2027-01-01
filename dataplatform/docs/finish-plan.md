@@ -105,30 +105,45 @@ No scene needs a new GKE session. A live cluster in the video (for example `kube
 
 ## 5. Done-check
 
-| Item | Status | Link it will point to |
-|---|---|---|
-| Every requirement row has evidence and one README line pointing to it | met in the first pass: one README line per row, the GKE rows and the cost included | [README evidence table](../README.md#evidence) |
-| Each local stage starts with one documented command on the sample from a fresh clone and stops cleanly | met in the first pass: `demo-<stage>` and `stop-<stage>`, run from a fresh clone | [README quick start](../README.md#quick-start), [fresh-clone run](README.md#fresh-clone-run) |
-| Flink uses event-time windows with watermarks; the output shows window bounds | met | `docs/stream.md` (window and watermark shots), `gke-window-output.png` |
-| A GX failure stops the Airflow DAG; one passing and one failing run | met | `orch-airflow-success.png`, `orch-airflow-gx-stopped.png` |
-| Four GKE deployments evidenced; every session ended with destroy; spend logged and under USD 100 | met; the last day's billing is completed later (USD 9.35 billed so far) | [gke-sessions.md](gke-sessions.md) |
-| At least 100 GB in the lake, measured, and processed by Spark on GKE | met: 114.16 GB; `full-bronze` and `full-silver` on 581,002 images | `gke-lake-size.png`, `gke-spark-full.png` |
-| Main project CI green and its parity test passing on the final commit | to check on the final commit (the last recorded build was UNSTABLE only because the local Kubernetes cluster was stopped) | the Jenkins build of the final commit |
-| No data, secrets, ids or personal paths in git; ISIC licences and attribution in the README | met so far (`make hygiene`, scans of every diff); final scan at the end | README licence section, [isic2018-citation.md](isic2018-citation.md) |
-| README explains install and run in detail; the video shows the technologies and the full flow | README: met in the first pass; video: recorded after the multi-source work | [README](../README.md); video link to come |
-| Every extension is done with evidence or marked postponed with a reason | in part: three done, the rest listed with reasons; the multi-source rows follow that work | [postponed.md](postponed.md) |
+Status: met (the evidence is in the repository), not yet, or waiting for a step by hand (recording, a billing read, a choice).
 
-## 6. Postponed list (draft; now in postponed.md)
-
-| Item | State | Reason |
+| Item | Status | Evidence |
 |---|---|---|
-| Trivy stage in Jenkins | built and run locally; the Jenkins run is still to come | needs the branch pushed and a Jenkins build; enforcement (`SCAN_FAIL_ON=critical`) is not enabled yet, by choice |
-| OpenLineage + Marquez | not started | backlog item; time box. The training-set lineage in MLflow covers the lineage the model needs |
-| Spark batch inference and embeddings with the ONNX model | not started | backlog item; time box |
-| Image statistics and gold on the full set | not run | optional by decision; the full set is in bronze and silver, and the sample runs the whole path |
-| `lake_maintenance` DAG (daily push-table compaction) | designed, not built | not needed for the demo; `make feast-compact` does the same by hand |
-| Copy of the pinned third-party images in Artifact Registry | not done | kept as an option after the Debezium digest was deleted upstream; the pin now carries the tag |
-| Multi-source extension (licence review, ISIC collection adapters, Derm7pt and PH2, shared taxonomy, data cards, Fitzpatrick17k and SCIN) | planned next | time-boxed; whatever is unfinished is listed here with its reason after that work |
+| Every requirement row has evidence and one README line pointing to it | met | [README evidence table](../README.md#evidence): one line for each of MinIO, Trino, Iceberg, Spark, Kafka, Flink, GX, Airflow, the four GKE deployments and the 100 GB row, plus the multi-source rows |
+| Each local stage starts with one documented command on the sample from a fresh clone and stops cleanly | met: all seven stages, multi-source included, from a fresh clone, every command exit 0, no container left (the multi-source card copy found there is fixed) | [README quick start](../README.md#quick-start), [fresh-clone run](README.md#fresh-clone-run) |
+| Flink uses event-time windows with watermarks; the output shows window bounds | met | [stream.md, Screenshots](stream.md#screenshots): `stream-flink-watermarks.png`, `stream-window-lesion.png`, `stream-window-patient.png`; on GKE `gke-window-output.png` |
+| A GX failure stops the Airflow DAG; one passing and one failing run | met | [orchestration.md, Screenshots](orchestration.md#screenshots): `orch-airflow-success.png`, `orch-airflow-gx-stopped.png` |
+| Four GKE deployments evidenced; every session ended with destroy; spend logged and under USD 100 | met, except the billing read of the later sessions, which is done by hand | [gke-sessions.md](gke-sessions.md): a destroy and a leftover check in every session row; about USD 16.5 for the GKE sessions (estimate; billing to be confirmed), USD 9.35 of it billed |
+| At least 100 GB in the lake, measured, and processed by Spark on GKE | met | `gke-lake-size.png` (114.16 GB), `gke-spark-full.png` (bronze and silver on 581,002 images); the full set later also went through statistics, dedup and gold ([gke-sessions.md](gke-sessions.md#session-10)) |
+| Main project CI green and its parity test passing on the final commit | not yet | the one-off job of [section 8](#8-main-project-ci-on-the-final-commit) runs last, then the normal job once the branch is in `main` |
+| No data, secrets, ids or personal paths in git; ISIC licences and attribution in the README | met on this commit (`make hygiene` and the diff scans); the last scan runs on the final commit | [README licence section](../README.md#data-licence-and-attribution), [sources.md](sources.md), [isic2018-citation.md](isic2018-citation.md) |
+| README explains install and run in detail; the video shows the technologies and the full flow | README met; the video is recorded by hand | [README](../README.md); the video link is added after the recording |
+| Every extension is done with evidence or marked postponed with a reason | met | [extensions.md](extensions.md#evidence) (drift view, training-set lineage, image scan in Jenkins), [multi-source.md](multi-source.md); the rest in [postponed.md](postponed.md) with a reason each |
+
+## 6. Postponed list
+
+Kept in [postponed.md](postponed.md).
+
+## 8. Main project CI on the final commit
+
+The main project's Jenkins job builds `main` only, and this branch is merged into `main` later. So the check runs twice: now as a one-off job on the final commit of this branch, later as the normal job once the branch is in `main`. The one-off job runs the main project's `Jenkinsfile` unchanged; the main job and its files (`ci/jenkins/jobs.groovy`, `ci/jenkins/casc.yaml`) are not touched. It runs last, after the last screenshots and the video link are committed and the branch is pushed.
+
+The job is `milk10k-main-ci-oneoff`, defined in [`ci/main-ci-oneoff-job.xml`](../ci/main-ci-oneoff-job.xml): one commit, given as a full sha when the job is registered; no triggers; the `DEPLOY_GKE` parameter declared off, as in the main job, so the `GKE deploy` stage is skipped by its `when` condition and asks for no approval.
+
+| Step | Command | Check |
+|---:|---|---|
+| 1 | `git fetch origin && git rev-parse origin/phase2` | the full sha of the pushed head; it equals `git rev-parse phase2` |
+| 2 | `docker ps` | no other stack runs (one stack at a time) |
+| 3 | `minikube start -p milk10k` ([k8s/README.md](../../k8s/README.md)) | the profile runs; the Kubernetes stage needs it, otherwise the build is UNSTABLE |
+| 4 | `make ci-up` | Jenkins healthy on 127.0.0.1:8081; if the Kubernetes stage fails on an expired token, `make ci-kubeconfig` and restart Jenkins ([ci/README.md](../../ci/README.md)) |
+| 5 | `make -C dataplatform jenkins-main-oneoff-register SHA=<sha>` | job created for that commit; the script refuses anything but a full sha of a local commit |
+| 6 | `make -C dataplatform jenkins-main-oneoff-build` | build queued with `DEPLOY_GKE=false` |
+| 7 | `make -C dataplatform jenkins-main-oneoff-status` | SUCCESS; every stage green except `GKE deploy`, shown as skipped |
+| 8 | save the evidence | the console log (paths masked), the parity reports (`reports/junit-parity.xml`, `reports/junit-parity-k8s.xml`) and a screenshot of the stage view, into `DP_REPORTS_DIR/main-ci-oneoff/`; the screenshot into `docs/images/` |
+| 9 | `make -C dataplatform jenkins-main-oneoff-delete` | job deleted; it must go right away, because the Jenkinsfile's `triggers` block would add polling and a daily build to it after its first build |
+| 10 | `docker stop milk10k-ci-jenkins-1`, `make down`, `make k8s-stop` | Jenkins, the main project's Compose stack (started by the Deploy stage) and minikube stopped; `make ci-down` is not used, because it deletes the Jenkins volume |
+
+After the run, the done-check row "Main project CI green" points to the build and the commit. When the branch is in `main`, the normal job's first build of that commit is the second check.
 
 ## 7. Effort
 

@@ -30,6 +30,8 @@ ADD --chown=flink:flink --chmod=0644 \
     ${MAVEN}/flink-sql-avro-confluent-registry/2.3.1/flink-sql-avro-confluent-registry-2.3.1.jar /opt/flink/lib/
 
 USER root
+# The managed CPython ships pip, whose vendored certifi the image scan flags; nothing here uses pip (uv installs
+# everything, the venv has none), so it is removed.
 ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_NO_CACHE=1 UV_PYTHON_PREFERENCE=only-managed
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=type=bind,source=requirements.txt,target=/tmp/requirements.txt \
@@ -37,6 +39,7 @@ RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     uv python install ${PYTHON_VERSION}; \
     uv venv --python ${PYTHON_VERSION} /opt/venv; \
     uv pip install --python /opt/venv/bin/python --require-hashes --no-deps -r /tmp/requirements.txt; \
+    rm -rf /opt/python/cpython-${PYTHON_VERSION}-*/lib/python3.12/site-packages/pip /opt/python/cpython-${PYTHON_VERSION}-*/lib/python3.12/site-packages/pip-*.dist-info /opt/python/cpython-${PYTHON_VERSION}-*/bin/pip*; \
     pyflink=/opt/venv/lib/python3.12/site-packages/pyflink; \
     rm -rf "$pyflink/lib" "$pyflink/opt"; \
     ln -s /opt/flink/lib "$pyflink/lib"; \

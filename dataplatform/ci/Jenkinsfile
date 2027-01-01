@@ -42,13 +42,13 @@ pipeline {
         }
         stage('Image scan') {
             // Trivy (pinned by digest) on the images on the Docker host; CI does not build the job images, so an
-            // image that is not there makes the build UNSTABLE, not failed. Report-only for the first baseline;
-            // then SCAN_FAIL_ON = 'critical' (docs/extensions-design.md §4.2).
+            // image that is not there makes the build UNSTABLE, not failed. A CRITICAL finding with a fix that is not
+            // in ci/trivyignore.yaml, or an expired entry, fails the stage (docs/image-scan.md).
             options {
                 timeout(time: 20, unit: 'MINUTES')
             }
             environment {
-                SCAN_FAIL_ON = 'none'
+                SCAN_FAIL_ON = 'critical'
             }
             steps {
                 script {

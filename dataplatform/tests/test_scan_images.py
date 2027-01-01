@@ -107,3 +107,22 @@ def test_exit_codes_report_only_enforced_and_not_built(monkeypatch, tmp_path):
     assert scan_images.main([*base, "--image", "spark=img:1", "--fail-on", "critical"]) == 1
     assert scan_images.main([*base, "--image", "spark=img:1", "--image", "flink=img:2"]) == 3  # flink not built
     assert scan_images.main(["--trivy", "aquasec/trivy:latest", "--out", str(tmp_path)]) == 2  # not by digest
+
+
+def test_the_jenkins_stage_enforces_the_critical_policy():
+    stage = (ROOT / "ci" / "Jenkinsfile").read_text().split("stage('Image scan')", 1)[1]
+    assert "SCAN_FAIL_ON = 'critical'" in stage
+
+
+def test_the_committed_ignore_file_loads_and_names_the_fix_for_images_we_build():
+    entries = scan_images.load_ignores(ROOT / "ci" / "trivyignore.yaml")
+    built = [e for e in entries if e["image"] in {"spark", "flink", "feast", "airflow"}]
+    assert {(e["id"], e["image"]) for e in built} == {
+        ("CVE-2022-46337", "spark"),
+        ("CVE-2026-75595", "spark"),
+        ("CVE-2022-46337", "feast"),
+        ("CVE-2026-75595", "feast"),
+        ("CVE-2026-111497", "flink"),
+    }
+    for entry in built:
+        assert re.search(r"fixed in|fix is in", entry["reason"]), entry["id"]

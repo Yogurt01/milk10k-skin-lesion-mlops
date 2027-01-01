@@ -1,5 +1,5 @@
 # Python environment of the Flink image (PyFlink jobs), kept apart from ../pyproject.toml because apache-flink 2.3.1
-# needs pyarrow<21 and pandas<2.3 while the Spark/GX environment pins pyarrow 22.0.0 and pandas 2.3.3.
+# needs pyarrow<21 and pandas<2.3 while the Spark/GX environment pins pyarrow 26.0.1 and pandas 2.3.3.
 # `make -C dataplatform lock` re-locks it and exports requirements.txt (hashed, runtime only: no test group).
 [project]
 name = "milk10k-dataplatform-flink"

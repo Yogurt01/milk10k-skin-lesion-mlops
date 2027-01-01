@@ -3,6 +3,7 @@
 flowchart TB
   subgraph SRC["Sources"]
     isic["ISIC 2018 sample<br/>folder outside the repo"]
+    archive["ISIC Archive snapshot<br/>six sources, MILK10k folder"]
     clinic["clinic-db<br/>PostgreSQL, synthetic"]
   end
   subgraph PROC["Ingest and processing"]
@@ -11,7 +12,7 @@ flowchart TB
     flink["Flink<br/>two PyFlink jobs"]
     spark["Spark jobs<br/>bronze, silver, gold"]
     gx["Great Expectations<br/>checkpoints on silver"]
-    airflow["Airflow<br/>DAG lake_batch"]
+    airflow["Airflow<br/>DAGs lake_batch, multi_source"]
     jenkins["Jenkins<br/>lint, tests, locks"]
   end
   subgraph STORE["Storage"]
@@ -29,6 +30,7 @@ flowchart TB
     mlflow["MLflow store"]
   end
   isic -->|ingest| spark
+  archive -->|adapters, taxonomy gate, dedup| spark
   clinic -->|JDBC, read-only| spark
   clinic -->|logical replication| connect
   connect --> kafka
@@ -64,7 +66,7 @@ flowchart TB
   classDef ci fill:#f3f0ff,stroke:#7048e8,color:#212529
   classDef note fill:#ffffff,stroke:#ffffff,color:#212529
   class clinic,airflow,spark,gx,connect,kafka,flink,feast,valkey,minio,catalog,trino,k1 zone
-  class isic,api,mlflow,k2 outside
+  class isic,archive,api,mlflow,k2 outside
   class grafana,k3 obs
   class jenkins,k4 ci
   class k5 note
