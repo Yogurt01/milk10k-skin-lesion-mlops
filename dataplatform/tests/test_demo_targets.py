@@ -63,3 +63,10 @@ def test_the_orchestration_demo_fails_unless_the_fault_run_stopped_at_the_gate()
     check = " ".join(recipe("airflow-fault-check"))
     assert "fault_run_check.py latest-run" in check and "fault_run_check.py states" in check
     assert "&&" in check  # a failed lookup stops the target
+
+
+def test_the_multi_source_demo_leaves_the_committed_data_cards_alone():
+    """The cards in docs/data-cards/ hold the full-set counts; a demo on the sample lake must not overwrite them."""
+    body = re.search(r"^demo-multi-source:.*\n((?:\t.*\n)*)", MAKEFILE, re.M).group(1)
+    assert "gold-sources" in body
+    assert "data-cards-docs" not in body and "docs/data-cards" not in body

@@ -864,7 +864,7 @@ feast-materialize-sources: ## Materialise the multi-source online view (lesion_p
 data-cards-docs: ## Copy the data cards (Markdown, counts only) from the reports folder to docs/data-cards/
 	@python3 tools/copy_data_cards.py .env docs/data-cards
 
-demo-multi-source: ## Multi-source demo: adapters, taxonomy gate, GX, image statistics, dedup, gold, Feast, data cards
+demo-multi-source: ## Multi-source demo: adapters, taxonomy gate, GX, image statistics, dedup, gold, Feast, data cards in DP_REPORTS_DIR
 	@$(MAKE) check-milk10k
 	@$(MAKE) check-sources-input
 	@docker image inspect $(JOB_IMAGE)-$(GIT_SHA) >/dev/null 2>&1 || $(MAKE) spark-image
@@ -881,7 +881,6 @@ demo-multi-source: ## Multi-source demo: adapters, taxonomy gate, GX, image stat
 	@$(MAKE) gold-sources
 	@$(MAKE) feast-apply
 	@$(MAKE) feast-materialize-sources
-	@$(MAKE) data-cards-docs
 
 stop-multi-source: ## Stop the multi-source demo
 	@$(MAKE) down PROFILE=features
