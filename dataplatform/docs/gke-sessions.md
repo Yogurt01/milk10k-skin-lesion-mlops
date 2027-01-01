@@ -271,7 +271,7 @@ The estimates use $0.40 per cluster-hour and $0.06 per Spot hour (runbook step 1
 - **Scope:** dedup within 1 bit, the 30-pair sample, the image statistics, gold and its export on the full set (runbook step 15c, *Plan for session 8*).
 - **Before the cluster:** the two ISIC 2018 lists in the landing bucket (sha256 equal after a download); Spark image `2d4abc0` built in 2 min 6 s; offline checks passed; the pre-flight and leftover check were clean.
 - **Memory:** the dedup driver had 4 GiB plus 1 GiB overhead, and its one executor 3 cores and 6 GiB plus 2 GiB overhead, at least the passing local run (one JVM of 4 GiB with 3 task slots). The statistics had 6 executors of 1 core and 2.5 GiB plus 1.5 GiB, the export driver 3 GiB plus 2 GiB.
-- **Dedup and sample:** 299,811 pairs within 1 bit, equal to the offline search per source pair; the sample of 30 cross-source pairs is outside the repo, with its key in a separate file, not labelled yet.
+- **Dedup and sample:** 299,811 pairs within 1 bit, equal to the offline search per source pair; the sample of 30 cross-source pairs is outside the repo, with its key in a separate file; it was labelled after the session ([multi-source.md](multi-source.md#dedup)).
 - **Statistics:** 38 of 64 chunks (344,723 images) before the 2 h 18 min limit, at 142.7 ms per image and core against 67.5 planned (runbook, *What session 8 changed*).
 - **Gold and export:** gold COMPLETED on the full set; the export `gold-935e104fdb37` was read back with boto3 and pyarrow, every checksum and row count equal to the manifest.
 - **Teardown:** catalog dump 25 s; `terraform destroy` 4 destroyed at 13:20:06 UTC, 9 min 30 s; the leftover check is clean and the kubeconfig is deleted.

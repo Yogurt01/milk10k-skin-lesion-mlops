@@ -77,19 +77,37 @@ def markdown(c: dict) -> str:
     if sample:
         k = sample["max_distance"]
         scope = "from two different sources" if sample.get("cross_source") else "over all sources"
-        lines += [
-            "**Near-duplicate candidates checked by hand**",
-            "",
+        drawn = (
             f"{sample['pairs']} random dHash pairs at most {k} bit{'s' * (k != 1)} apart, {scope} "
-            f"(seed {sample['seed']}), were labelled by eye without the lesion ids: "
-            + (
-                f"{sample['same']} of {sample['labelled']} show the same picture, a precision of "
-                f"{sample['same'] / sample['labelled']:.0%}."
-                if sample.get("labelled")
-                else "not labelled yet."
-            ),
-            "",
-        ]
+            f"(seed {sample['seed']})"
+        )
+        if not sample.get("label"):
+            text = drawn + ", were drawn to be labelled by eye without the lesion ids: not labelled yet."
+        else:
+            text = (
+                f"{sample['pairs']}-pair sample, labelled blind by the author (label); label_final after a review "
+                f"with an AI mentor. The pairs are {drawn}. Strict precision counts the pairs showing the same image, "
+                "lenient precision the same image or the same lesion, both over the pairs not marked unsure."
+            )
+            for column in ("label", "label_final"):
+                s = sample.get(column)
+                if not s:
+                    continue
+                n, lenient = s["labelled"], s["same_image"] + s["same_lesion"]
+                text += (
+                    f" {column}: strict {s['same_image']} of {n} ({s['same_image'] / n:.0%}), lenient {lenient} of "
+                    f"{n} ({lenient / n:.0%}), {s['unsure']} unsure"
+                )
+                if "key_checked" in s:
+                    text += f"; {s['key_agree']} of {s['key_checked']} agree with the lesion ids of the key"
+                text += "."
+            first = sample["label"]
+            if "key_same_lesion" in first:
+                text += f" The key puts {first['key_same_lesion']} of the {sample['pairs']} pairs on a shared lesion."
+            text += (
+                f" Cross-source candidates within {k} bit{'s' * (k != 1)} are for review, not for automatic removal."
+            )
+        lines += ["**Near-duplicate candidates checked by hand**", "", text, ""]
     offline = c.get("offline_dedup")
     if offline:
         limits = sorted({0, 1, offline["max_distance"]})
