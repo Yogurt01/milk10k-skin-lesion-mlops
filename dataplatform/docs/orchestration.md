@@ -1,6 +1,6 @@
 # Orchestration: Airflow
 
-Airflow 3.4.1 runs the batch path as one DAG, `lake_batch`: upload, bronze, silver, image statistics, the GX gate, gold, the Feast materialise task and a snapshot report. Each task starts one container of the Spark job image (the Feast image for the materialise task) with the same command as its make target. It goes through a Docker API proxy that allows only the calls the operator makes. The GX gate stops the run on a failed expectation: gold does not run, and the run fails. Design, decisions and measurements: [orchestration-design.md](orchestration-design.md).
+Airflow 3.4.1 runs the batch path as one DAG, `lake_batch`: upload, bronze, silver, image statistics, the GX gate, gold, the Feast materialise task and a snapshot report. Each task starts one container of the Spark job image (the Feast image for the materialise task) with the same command as its make target. It goes through a Docker API proxy that allows only the calls the operator makes. The GX gate stops the run on a failed expectation: gold does not run, and the run fails. Design, decisions and measurements: [orchestration-design.md](orchestration-design.md). A second DAG, `multi_source`, runs the multi-source chain on a manual trigger with the same runner: [multi-source.md](multi-source.md#run-it).
 
 ![Batch path: the tasks of lake_batch in order, with the GX gate's exits](diagrams/batch-path.svg)
 
