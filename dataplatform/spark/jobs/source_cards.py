@@ -85,8 +85,8 @@ def markdown(c: dict) -> str:
             text = drawn + ", were drawn to be labelled by eye without the lesion ids: not labelled yet."
         else:
             text = (
-                f"{sample['pairs']}-pair sample, labelled blind by the author (label); label_final after a review "
-                f"with an AI mentor. The pairs are {drawn}. Strict precision counts the pairs showing the same image, "
+                f"{sample['pairs']}-pair sample, labelled blind by the author (label); label_final after an "
+                f"AI-assisted review. The pairs are {drawn}. Strict precision counts the pairs showing the same image, "
                 "lenient precision the same image or the same lesion, both over the pairs not marked unsure."
             )
             for column in ("label", "label_final"):
@@ -104,6 +104,11 @@ def markdown(c: dict) -> str:
             first = sample["label"]
             if "key_same_lesion" in first:
                 text += f" The key puts {first['key_same_lesion']} of the {sample['pairs']} pairs on a shared lesion."
+                text += (
+                    " The key compares lesion ids: matching ids confirm a shared lesion, but ids are not always linked"
+                    ' across collections, so a "different" in the key does not prove that two images show different'
+                    " lesions."
+                )
             text += (
                 f" Cross-source candidates within {k} bit{'s' * (k != 1)} are for review, not for automatic removal."
             )
