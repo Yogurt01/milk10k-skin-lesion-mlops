@@ -937,6 +937,19 @@ After the teardown the new export is read back with boto3 and pyarrow, and its p
 
 **Cluster-hours and cost.** Expected about 0.6 cluster-hours: about $0.24, Spot about $0.03, so about $0.30. With every step at its limit about 0.85 cluster-hours and $0.40.
 
+### What session 10 changed
+
+Session 10 ran steps 0-10, gold and the export, then the teardown. Every step finished inside its limit.
+
+| # | Result |
+|---:|---|
+| 0-10 | apply 6 min 1 s, steps 2-10 2 min 56 s |
+| 17b | gold: COMPLETED in 8 min 12 s; `GOLD_BUILD`: silver and the build both have 5,719 milk10k and 1,540 isic_other pairs; 1,540 pair versions appended, features and labels unchanged; the first build record of the three tables |
+| 17c | export `gold-cc6dd6abf21a` in 2 min 16 s: 581,002, 581,002 and 7,259 rows; read back with boto3 and pyarrow, every check passing; every pair with statistics |
+| 18-22 | catalog dump 19 s, destroy 9 min 27 s, leftover check clean |
+
+**No rows left out.** `latest_rows_not_in_build` is 0 for the three tables, not the 573 the plan expected. With the key `(lesion_id, clinical_isic_id)`, the 573 `isic_other` rows of session 8 are pairs that silver still holds, so the new build gave them new versions (with `has_stats`) instead of leaving them out. The export equals silver per dataset. The test with a pair that leaves silver covers the case where an entity drops out.
+
 ## End of the block
 
 ```bash

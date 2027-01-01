@@ -35,6 +35,7 @@ Trial credit ends 2027-02-28. The last session of the block ends by 2027-02-21.
 | 2026-12-31 | preparation for session 8 (no cluster) | a download of 100 MILK10k archive objects (3,469,311 bytes) to compare with the MILK10k folder, and of 500 full-set images (75,656,751 bytes) for the statistics benchmark ([gke-runbook.md](gke-runbook.md#plan-for-session-8)) | clean before the apply | none yet | about $0.01 (the downloads) |
 | 2026-12-31 | session 8: 10:23 to 13:20 UTC, about 2.95 cluster-hours, Spot about 2.77 h, node plan `full`; dedup, sample, gold and the export completed, the statistics stopped at their limit after 38 of 64 chunks | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey (volumes deleted before the destroy); in the catalog: `lakegcs.silver.source_duplicates` (299,811 pairs), `lakegcs.silver.source_image_stats` (344,723 rows), the three `lakegcs.gold.source_*` tables; in the lake bucket: `exports/gold/gold-935e104fdb37/` (8 objects) | clean before and after | 1 build, 2 min 6 s | about $1.50 |
 | 2027-01-01 | session 9: 07:34 to 09:48 UTC, about 2.23 cluster-hours, Spot about 2.1 h, node plan `full`; the 26 statistics chunks left, a second apply that wrote nothing, gold and a new export completed | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey (volumes deleted before the destroy); in the catalog: `lakegcs.silver.source_image_stats` with all 581,002 rows, the gold tables with new versions; in the lake bucket: `exports/gold/gold-0a99197370d9/` (8 objects), the earlier export kept. 472,558 image reads (Class B) | clean before and after | 1 build, 1 min 31 s | about $1.22 |
+| 2027-01-01 | session 10: 10:39 to 11:10 UTC, about 0.51 cluster-hours, Spot about 0.4 h, node plan `full`; gold with every silver pair and a new export completed | cluster root: 4 resources, destroyed at the end; in the cluster: Spark Operator, MinIO, catalog-db on `dp-catalog`, Valkey (volumes deleted before the destroy); in the catalog: `lakegcs.gold.build_entities` (new) and 1,540 new pair versions; in the lake bucket: `exports/gold/gold-cc6dd6abf21a/` (8 objects), the earlier exports kept | clean before and after | 1 build, 2 min 13 s | about $0.23 |
 
 **Billing actuals so far.** Billing does not split the cost by session, so the rows are compared by day and in total (Reports, this project, gross cost, no savings; ₫25,850 to the dollar).
 
@@ -316,5 +317,26 @@ The estimates use $0.40 per cluster-hour, $0.06 per Spot hour and $0.0004 per 1,
 | teardown and destroy | 11 min 34 s | $0.08 plus $0.01 Spot |
 | export read back (no cluster) | about 1 min | about $0.01 |
 | total | about 2.23 cluster-hours | about $1.22 |
+
+The estimates use the same rates as session 8; Billing is read later.
+
+### Session 10
+
+- **Scope:** gold with every pair of silver `lesion_image_pairs` and the latest-build export, then a new export version (runbook, *Plan for session 10*). No statistics, hashes or dedup.
+- **Before the cluster:** Spark image `a577bb0` built in 2 min 13 s, set in the gold and export manifests only; offline checks passed; the pre-flight and leftover check were clean.
+- **Gold:** COMPLETED in 8 min 12 s. Silver and the build both have 5,719 milk10k and 1,540 isic_other pairs; 1,540 pair versions appended (the pair table holds 9,860 rows with its history), features and labels unchanged.
+- **Export:** `gold-cc6dd6abf21a` in 2 min 16 s: 581,002 feature rows, 581,002 label rows and 7,259 pair rows, all with statistics; each table from build `04f37284`, no rows left out. Read back with boto3 and pyarrow: every checksum and row count equal to the manifest. The exports of sessions 8 and 9 stay.
+- **Teardown:** catalog dump 19 s; `terraform destroy` 4 destroyed at 11:09:48 UTC, 9 min 27 s; the leftover check is clean and the kubeconfig is deleted.
+
+| Step | Time | Cost estimate |
+|---|---:|---:|
+| pre-flight, image build, plan (no cluster) | about 6 min | free tier |
+| cluster apply | 6 min 1 s | $0.04 |
+| steps 2-10 and the supervisor start | 3 min 17 s | $0.02 |
+| gold | 8 min 12 s | $0.05 plus $0.01 Spot |
+| export | 2 min 16 s | $0.02 |
+| teardown and destroy | 11 min 13 s | $0.07 plus $0.01 Spot |
+| export read back (no cluster) | about 1 min | about $0.01 |
+| total | about 0.51 cluster-hours | about $0.23 |
 
 The estimates use the same rates as session 8; Billing is read later.
