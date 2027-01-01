@@ -365,7 +365,7 @@ def test_gold_has_the_new_columns_and_the_export_is_readable_without_the_catalog
     silver_sources.pairs(images).withColumn("event_timestamp", F.lit(datetime(2026, 1, 1))).writeTo(
         f"{ns}.lesion_image_pairs").createOrReplace()  # fmt: skip
     silver_sources.overlap(images).writeTo(f"{ns}.source_lesion_overlap").createOrReplace()
-    ids = [r.isic_id for r in images.select("isic_id").collect()]
+    ids = [r.isic_id for r in images.select("isic_id").collect() if r.isic_id != "ISIC_0000003"]  # no statistics
     spark.createDataFrame(
         [(i, "lake_object", 1000, 1.25, *[float(k)] * len(STATS)) for k, i in enumerate(ids)],
         "isic_id string, image_origin string, file_bytes bigint, aspect_ratio double, "
@@ -392,8 +392,12 @@ def test_gold_has_the_new_columns_and_the_export_is_readable_without_the_catalog
     assert labels["ISIC_0000004"].diagnosis_3 == "Squamous cell carcinoma, NOS"
     features = {r.isic_id: r for r in spark.table(f"{gold}.source_image_features").collect()}
     assert features["ISIC_0000002"].lesion_id == "IL_1" and "object_uri" in features["ISIC_0000002"].asDict()
-    pair = spark.table(f"{gold}.lesion_pair_features").first()
+    pairs = spark.table(f"{gold}.lesion_pair_features").collect()
+    assert len(pairs) == 1  # the MILK10k pair stays although its clinical image has no statistics
+    pair = pairs[0]
     assert (pair.clinical_isic_id, pair.dermoscopic_isic_id) == ("ISIC_0000003", "ISIC_0000002")
+    assert pair.has_stats is False and pair.clinical_luminance_mean is None and pair.delta_sharpness is None
+    assert pair.dermoscopic_luminance_mean is not None
 
     out = tmp_path / "exports"
     first = gold_export.export(spark, gold, f"file://{out}", rows_per_file=3)
@@ -413,5 +417,12 @@ def test_gold_has_the_new_columns_and_the_export_is_readable_without_the_catalog
     features = manifest["tables"]["source_image_features"]
     assert len(features["files"]) == 3  # 7 rows, 3 per file
     assert features["non_null_by_dataset"]["milk10k"]["fitzpatrick_skin_type"] == 0
+    pair_counts = manifest["tables"]["lesion_pair_features"]["non_null_by_dataset"]["milk10k"]
+    assert (
+        pair_counts["lesion_id"] == 1 and pair_counts["has_stats"] == 1 and pair_counts["clinical_luminance_mean"] == 0
+    )
+    gap = manifest["tables"]["lesion_pair_features"]["missing_by_dataset"]["milk10k"]
+    assert gap["clinical_luminance_mean"] == 1 and "dermoscopic_luminance_mean" not in gap and "lesion_id" not in gap
+    assert manifest["tables"]["lesion_pair_features"]["rows_by_dataset"] == {"milk10k": 1}
     roles = {c["name"]: c["role"] for c in features["schema"]}
     assert roles["lesion_id"] == "key" and roles["dataset"] == roles["dark_border_ratio"] == "not_a_feature"

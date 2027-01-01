@@ -21,6 +21,7 @@ Usage (job image): spark-submit --master 'local[4]' source_image_stats.py [--mil
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -177,7 +178,67 @@ def _held_read(read, length: int | None, budget: ByteBudget | None) -> bytes:
     return data
 
 
-def budgeted_partition(batches, names: list[str], compute):
+CPU_STAT = (Path("/sys/fs/cgroup/cpu.stat"), Path("/sys/fs/cgroup/cpu/cpu.stat"))  # cgroup v2, then v1
+
+
+def cgroup_cpu() -> dict[str, float]:
+    """The container's CPU counters in seconds: usage, CFS periods, throttled periods and time (cgroup v2 or v1);
+    empty where the file does not exist (the laptop outside a container)."""
+    for path in CPU_STAT:
+        try:
+            raw = dict(line.split() for line in path.read_text().splitlines() if line.strip())
+        except OSError:
+            continue
+        if "usage_usec" in raw:  # v2, microseconds
+            return {"usage_s": int(raw["usage_usec"]) / 1e6, "periods": int(raw.get("nr_periods", 0)),
+                    "throttled_periods": int(raw.get("nr_throttled", 0)),
+                    "throttled_s": int(raw.get("throttled_usec", 0)) / 1e6}  # fmt: skip
+        return {"periods": int(raw.get("nr_periods", 0)), "throttled_periods": int(raw.get("nr_throttled", 0)),
+                "throttled_s": int(raw.get("throttled_time", 0)) / 1e9}  # fmt: skip
+    return {}
+
+
+class TaskTimes:
+    """AccumulatorParam (duck-typed, so this module imports without pyspark): a list of one dict per task."""
+
+    def zero(self, value):
+        return []
+
+    def addInPlace(self, a, b):
+        a.extend(b)
+        return a
+
+
+def timing_summary(tasks: list[dict]) -> dict:
+    """One line per chunk from its tasks' timings: where the time of a task went (measurement only)."""
+    if not tasks:
+        return {"tasks": 0}
+    total = {k: sum(t.get(k, 0) for t in tasks) for k in ("images", "bytes", "wall_s", "cpu_s", "read_s", "compute_s")}
+    images = max(total["images"], 1)
+    out = {
+        "tasks": len(tasks),
+        "images": total["images"],
+        "mb": round(total["bytes"] / 1e6, 1),
+        "task_wall_s": round(total["wall_s"], 1),
+        "task_wall_max_s": round(max(t["wall_s"] for t in tasks), 1),
+        "worker_cpu_s": round(total["cpu_s"], 1),
+        "worker_cpu_per_wall": round(total["cpu_s"] / max(total["wall_s"], 1e-9), 3),
+        "wall_ms_per_image": round(1000 * total["wall_s"] / images, 1),
+        "compute_ms_per_image": round(1000 * total["compute_s"] / images, 1),
+        "read_ms_per_image": round(1000 * total["read_s"] / images, 1),
+    }
+    cg = [t["cgroup"] for t in tasks if t.get("cgroup")]
+    if cg:
+        periods = sum(c.get("periods", 0) for c in cg)
+        out["container_cpu_per_wall"] = round(
+            sum(c.get("usage_s", 0) for c in cg) / max(sum(t["wall_s"] for t in tasks if t.get("cgroup")), 1e-9), 3
+        )
+        out["throttled_share"] = round(sum(c.get("throttled_periods", 0) for c in cg) / max(periods, 1), 3)
+        out["throttled_s"] = round(sum(c.get("throttled_s", 0) for c in cg), 1)
+    return out
+
+
+def budgeted_partition(batches, names: list[str], compute, timings=None):
     """The read loop of the image jobs' mapInPandas bodies: read in a thread pool (read_threads()) under a byte budget
     (read_bytes_cap()), then compute(record, data, digest) -> row dict for each image, one batch -> one DataFrame.
 
@@ -190,11 +251,16 @@ def budgeted_partition(batches, names: list[str], compute):
     import pandas as pd
 
     reader, budget = Reader(), ByteBudget(read_bytes_cap())
+    times = {"images": 0, "bytes": 0, "read_s": 0.0, "compute_s": 0.0}
+    wall0, cpu0, cg0 = time.perf_counter(), time.process_time(), cgroup_cpu() if timings is not None else {}
 
     def fetch(record):
-        return record, reader.read(record.uri, budget)
+        t = time.perf_counter()
+        data = reader.read(record.uri, budget)
+        return record, data, time.perf_counter() - t
 
     def row(record, data):
+        t = time.perf_counter()
         try:
             digest = hashlib.sha256(data).hexdigest()
             if record.expected_sha256 and digest != record.expected_sha256:
@@ -202,6 +268,9 @@ def budgeted_partition(batches, names: list[str], compute):
             return compute(record, data, digest)
         finally:
             budget.release(len(data))
+            times["images"] += 1
+            times["bytes"] += len(data)
+            times["compute_s"] += time.perf_counter() - t
 
     threads = read_threads()
     with ThreadPoolExecutor(max_workers=threads) as pool:
@@ -214,15 +283,23 @@ def budgeted_partition(batches, names: list[str], compute):
                     nxt += 1
                 done, pending = wait(pending, return_when=FIRST_COMPLETED)
                 for future in done:
-                    rows.append(row(*future.result()))
+                    record, data, read_s = future.result()
+                    times["read_s"] += read_s
+                    rows.append(row(record, data))
             yield pd.DataFrame(rows, columns=names)
+    if timings is not None:  # measurement only: where a task's time went (read, compute, CPU, CFS throttling)
+        cg1 = cgroup_cpu()
+        delta = {k: round(cg1[k] - cg0.get(k, 0), 3) for k in cg1} if cg0 else {}
+        times |= {"wall_s": time.perf_counter() - wall0, "cpu_s": time.process_time() - cpu0, "cgroup": delta}
+        timings.add([times])
 
 
 STATS_NAMES = ["isic_id", "image_origin", "sha256", "file_bytes", *[name for name, _ in STATS_COLUMNS]]
 
 
-def stats_partition(batches):
-    """mapInPandas body: the statistics of each image, read under the byte budget (budgeted_partition)."""
+def stats_partition(batches, timings=None):
+    """mapInPandas body: the statistics of each image, read under the byte budget (budgeted_partition); with an
+    accumulator, each task adds its timings to it."""
 
     def compute(record, data, digest):
         return {
@@ -233,7 +310,7 @@ def stats_partition(batches):
             **compute_stats(data),
         }
 
-    yield from budgeted_partition(batches, STATS_NAMES, compute)
+    yield from budgeted_partition(batches, STATS_NAMES, compute, timings)
 
 
 def ddl(table: str) -> str:
@@ -297,12 +374,13 @@ def main() -> int:
         parts = args.partitions or max(1, spark.sparkContext.defaultParallelism * 4)
         props = {"job": "source-image-stats", "ingest-run-id": run_id, "source-tables": lineage(spark, [args.images])}
         done, images_done, started = [], 0, time.monotonic()
+        timings = spark.sparkContext.accumulator([], TaskTimes())
         for chunk in order:  # each chunk merged and committed on its own: a stopped run keeps its finished chunks
-            t0 = time.monotonic()
+            t0, seen = time.monotonic(), len(timings.value)
             computed = (
                 todo.filter(F.col("chunk") == chunk)
                 .repartition(parts)
-                .mapInPandas(stats_partition, schema)
+                .mapInPandas(functools.partial(stats_partition, timings=timings), schema)
                 .withColumns({"stats_version": F.lit(STATS_VERSION), "event_timestamp": F.lit(event)})
             )
             content = list(computed.columns)
@@ -314,6 +392,7 @@ def main() -> int:
             done.append(chunk)
             line = {"chunk": chunk, "images": per_chunk[chunk], "seconds": round(time.monotonic() - t0, 1)}
             print("STATS_CHUNK " + json.dumps(line | {"inserted": result["inserted"]}), flush=True)
+            print("STATS_TIMING " + json.dumps({"chunk": chunk} | timing_summary(timings.value[seen:])), flush=True)
         seconds = time.monotonic() - started
         remaining = sum(per_chunk.values()) - images_done
         pruned = 0

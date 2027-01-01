@@ -870,6 +870,32 @@ Session 8 ran steps 0-10, the dedup, the sample, the statistics up to their limi
 
 **Cluster-hours.** Measured: about 2.95 cluster-hours (apply 10:23:07 to destroy 13:20:06 UTC) and about 2.77 Spot hours (the batch node from the dedup's executor to the destroy, not from Billing).
 
+### Plan for session 9
+
+Session 9 runs steps 0-10, the 26 statistics chunks left, a second apply that must write nothing, gold and a new export version, then the teardown (18-22). The export of session 8 stays in the bucket; the new one gets its own version folder.
+
+**What changed since session 8.**
+
+- *Pairs:* `lesion_pair_features` keeps every MILK10k pair with a left join and `has_stats` ([multi-source.md](multi-source.md#gold-feast-and-the-data-cards)); the export manifest adds `rows_by_dataset` and `missing_by_dataset`.
+- *Measurement only:* each statistics task adds its timings to a Spark accumulator, and the driver prints one `STATS_TIMING` line per chunk: tasks, images, task wall time, the Python worker's CPU time per wall second, read and compute (sha256, decode, statistics) time per image, and the executor container's CPU per wall second and CFS throttling from its cgroup. The job's settings (executors, threads, memory, chunks) do not change.
+- *Found locally with it:* a chunk of 360 images ran 32 tasks over 720 images. The merge helper counts its source after the merge (`source.count()` in `lake_merge.upsert`), and for this job that reads and decodes every image of the chunk a second time. This likely accounts for most of the gap to the planned rate [verify on GKE: `tasks` 96 and twice the chunk's images per `STATS_TIMING` line]. It is not changed in this run.
+- The Spark image is rebuilt, as the code changed.
+
+| # | Step | Expected | Limit |
+|---:|---|---|---|
+| 0-10 | as in session 8, with the core reading at step 10 | about 11 min | 15 min |
+| 17a | `sources-image-stats.yaml`: the 26 chunks left (236,279 images) | about 1 h 34 min at the session 8 rate (215.7 s per chunk): 26 `STATS_CHUNK` and `STATS_TIMING` lines, `remaining` 0, `table_rows` 581,002 | 1 h 57 min |
+| 17a' | delete the SparkApplication and apply it again | about 3 min: `chunks_written` 0, `computed` 0, `remaining` 0, `table_rows` 581,002 | 10 min |
+| 17b | `sources-gold.yaml` | 8 min: COMPLETED; `lesion_pair_features` 5,719 rows | 12 min 30 s |
+| 17c | `sources-gold-export.yaml`: a new version | 2 min: `written` true, a version other than `gold-935e104fdb37` | 10 min |
+| 18-22 | evidence, catalog dump, volumes off, destroy, leftover check | about 12 min | none |
+
+After the teardown, the new export is read back from the lake bucket with boto3 and pyarrow, as in session 8.
+
+**Guard.** As in session 8: a supervisor runs steps 17a-17c in order, each under its limit, and checks that the Spot node stays while an app runs; each driver runs the no-progress watchdog (600 s). If the statistics stop, the second apply is skipped and gold and the export run on the chunks that exist. A lost Spot node starts the teardown. A separate watchdog starts the teardown at 3 h 40 min after the apply at the latest. Both are started before step 17a.
+
+**Cluster-hours and cost.** Expected about 2.2 cluster-hours and 2.0 Spot hours: about $0.88 and $0.12, plus about 472,600 image reads (the chunk read twice; about $0.19), so about $1.20. With every step at its limit about 3.0 cluster-hours and $1.55; at the 4 h box about $2.05.
+
 ## End of the block
 
 ```bash

@@ -6,8 +6,9 @@ Tables in <namespace> (default lake.gold), versioned and insert-only like gold.p
     source_image_labels    shared class, label level, malignant and the split group (the lesion, so images of a
                            lesion shared by two sources stay in one split), the original diagnoses, the ISIC 2018
                            test or validation flag and the duplicate flags; not a feature table
-    lesion_pair_features   entity lesion (lesion_id): the clinical and the dermoscopic image statistics of a
-                           lesion's pair and their difference (clinical minus dermoscopic)
+    lesion_pair_features   entity lesion (lesion_id): every MILK10k clinical-dermoscopic pair, with the two images'
+                           statistics and their difference (clinical minus dermoscopic) where both have statistics
+                           (has_stats), empty otherwise
 
 Data cards: <reports>/data-cards/<dataset>.json and .md from the tables and the bronze, silver and dedup reports
 in <reports>/sources/ (Markdown: source_cards.py). Counts only: no rows, no images. Differences to the published
@@ -140,13 +141,15 @@ def build(spark, silver: str, isic2018: str | None = None) -> dict[str, DataFram
             "event_timestamp",
         )
     )
-    pairs = spark.table(f"{silver}.lesion_image_pairs")
+    # MILK10k's clinical-dermoscopic pairs, every one of them: the statistics are joined where they exist (left
+    # join), so a pair whose images have none keeps its row with empty statistics and has_stats false
+    pairs = spark.table(f"{silver}.lesion_image_pairs").filter(F.col("dataset") == "milk10k")
     c = stats.select("isic_id", *[F.col(n).alias("clinical_" + n) for n in PAIR_STATS])
     d = stats.select("isic_id", *[F.col(n).alias("dermoscopic_" + n) for n in PAIR_STATS])
     first = Window.partitionBy("lesion_id").orderBy("clinical_isic_id")
     pair = (
-        pairs.join(c.withColumnRenamed("isic_id", "clinical_isic_id"), "clinical_isic_id")
-        .join(d.withColumnRenamed("isic_id", "dermoscopic_isic_id"), "dermoscopic_isic_id")
+        pairs.join(c.withColumnRenamed("isic_id", "clinical_isic_id"), "clinical_isic_id", "left")
+        .join(d.withColumnRenamed("isic_id", "dermoscopic_isic_id"), "dermoscopic_isic_id", "left")
         .withColumn("_n", F.row_number().over(first))
         .filter("_n = 1")
     )
@@ -160,6 +163,9 @@ def build(spark, silver: str, isic2018: str | None = None) -> dict[str, DataFram
         *[(F.col("clinical_" + n) - F.col("dermoscopic_" + n)).alias("delta_" + n) for n in PAIR_STATS],
         "clinical_isic_id",
         "dermoscopic_isic_id",
+        (F.col("clinical_" + PAIR_STATS[0]).isNotNull() & F.col("dermoscopic_" + PAIR_STATS[0]).isNotNull()).alias(
+            "has_stats"
+        ),
         "event_timestamp",
     )
     return {"source_image_features": features, "source_image_labels": labels, "lesion_pair_features": pair_features}

@@ -41,6 +41,8 @@ LICENCE = (
     "Non-commercial research use for CC-BY-NC rows, with attribution to the source datasets."
 )
 NOTES = [
+    "missing_by_dataset gives, per column, the rows without a value; lesion_pair_features keeps every MILK10k pair, "
+    "with empty statistics where an image has none (has_stats false).",
     "fitzpatrick_skin_type: only where the source records it; see non_null_by_dataset (milk10k has none).",
     "Columns with the role not_a_feature can stand in for the label, the split or the source: keep them out of "
     "model inputs.",
@@ -107,12 +109,17 @@ def latest_rows(spark, table: str, snapshot: int | None, keys: list[str]):
     return frame.withColumn("_n", F.row_number().over(order)).filter("_n = 1").drop("_n")
 
 
-def non_null_by_dataset(arrow) -> dict[str, dict[str, int]]:
+def counts_by_dataset(arrow) -> tuple[dict, dict, dict]:
+    """Per dataset: its rows, the non-null count of every column, and the columns with missing values and how many
+    (rows minus non-null), so a gap such as the pairs without statistics shows without arithmetic."""
     frame = arrow.to_pandas()
-    return {
-        str(dataset): {c: int(v) for c, v in group.notna().sum().items() if c != "dataset"}
-        for dataset, group in frame.groupby("dataset", dropna=False)
-    }
+    rows, non_null, missing = {}, {}, {}
+    for dataset, group in frame.groupby("dataset", dropna=False):
+        name, n = str(dataset), len(group)
+        counts = {c: int(v) for c, v in group.notna().sum().items() if c != "dataset"}
+        rows[name], non_null[name] = n, counts
+        missing[name] = {c: n - v for c, v in counts.items() if v < n}
+    return rows, non_null, missing
 
 
 def parquet_bytes(arrow) -> bytes:
@@ -154,6 +161,7 @@ def export(spark, namespace: str, out: str, rows_per_file: int, store: Store | N
                 {"path": rel, "rows": chunk.num_rows, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
             )
         role = roles(name)
+        rows_by, non_null, missing = counts_by_dataset(arrow)
         tables[name] = {
             "rows": arrow.num_rows,
             "entity_keys": KEYS[name],
@@ -168,7 +176,9 @@ def export(spark, namespace: str, out: str, rows_per_file: int, store: Store | N
                 }
                 for f in arrow.schema
             ],
-            "non_null_by_dataset": non_null_by_dataset(arrow),
+            "rows_by_dataset": rows_by,
+            "non_null_by_dataset": non_null,
+            "missing_by_dataset": missing,
             "source_snapshot": {"table": table, "snapshot_id": snapshots[name]},
             "built_from": source_tables(spark, table, snapshots[name]),
         }
