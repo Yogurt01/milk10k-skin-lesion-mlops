@@ -33,12 +33,15 @@ ADD --chmod=0644 --checksum=sha256:9776fca62dfc84f312d5c1aff9791f6f3cf56d518a8ec
     ${MAVEN}/org/postgresql/postgresql/42.7.15/postgresql-42.7.15.jar /opt/spark/jars/
 
 # Install the pinned Python, create the venv, install the hashed requirements; uv is a build mount only.
+# The managed CPython ships pip, whose vendored certifi the image scan flags; nothing here uses pip (uv installs
+# everything, the venv has none), so it is removed.
 ENV UV_PYTHON_INSTALL_DIR=/opt/python UV_NO_CACHE=1 UV_PYTHON_PREFERENCE=only-managed
 RUN --mount=from=uv,source=/uv,target=/usr/local/bin/uv \
     --mount=type=bind,source=spark/requirements.txt,target=/tmp/requirements.txt \
     uv python install ${PYTHON_VERSION} \
     && uv venv --python ${PYTHON_VERSION} /opt/venv \
     && uv pip install --python /opt/venv/bin/python --require-hashes --no-deps -r /tmp/requirements.txt \
+    && rm -rf /opt/python/cpython-${PYTHON_VERSION}-*/lib/python3.12/site-packages/pip /opt/python/cpython-${PYTHON_VERSION}-*/lib/python3.12/site-packages/pip-*.dist-info /opt/python/cpython-${PYTHON_VERSION}-*/bin/pip* \
     && chmod -R a+rX /opt/python /opt/venv
 ENV PATH=/opt/venv/bin:${PATH} \
     PYSPARK_PYTHON=/opt/venv/bin/python \

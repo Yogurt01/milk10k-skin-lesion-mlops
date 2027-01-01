@@ -6,6 +6,14 @@
 # start job containers from the Spark job image. Versions and sources: ../docs/versions.md.
 FROM apache/airflow@sha256:905da62be50f8121ff4ee61efd567bf196ac575dd86f5fce487fdb53ef06f4f8 AS runtime
 
+# The newest slim 3.4.1 base still has linux-libc-dev 6.12.121 (CVE-2026-146371, fixed in 6.12.123-1), and no newer
+# Airflow release exists. The base image's own Debian repository has the patched package: upgrade only that one, pinned.
+USER root
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends --only-upgrade "linux-libc-dev=6.12.124-1+deb13u0+dhi0" \
+    && apt-get clean && rm -rf /var/lib/apt/lists/*
+USER 50000
+
 COPY constraints-3.12.txt /opt/airflow-constraints/constraints-3.12.txt
 # The image's virtualenv (.local in the airflow user's home, VIRTUAL_ENV) is the install target; apache-airflow is named so that
 # the core can never move. `uv pip check` fails the build on any inconsistent dependency.
