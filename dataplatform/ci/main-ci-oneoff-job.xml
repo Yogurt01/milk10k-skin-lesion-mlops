@@ -1,0 +1,44 @@
+<?xml version='1.1' encoding='UTF-8'?>
+<!-- One-off Jenkins job milk10k-main-ci-oneoff: the main project's Jenkinsfile, unchanged, at one commit given when the
+     job is registered (jenkins_job.sh oneoff-register <sha>), to show the main project's CI on the final commit of the
+     phase2 branch. The job of the main branch (ci/jenkins/jobs.groovy) is not touched. No triggers; DEPLOY_GKE is
+     declared here with the same default as in that job (false), so the GKE deploy stage is skipped from the first build
+     on and no approval is asked. Deleted right after its run (oneoff-delete). -->
+<flow-definition plugin="workflow-job">
+  <description>One-off: the main project's Jenkinsfile at commit @SHA@. Registered by dataplatform/ci/jenkins_job.sh; delete after the run.</description>
+  <keepDependencies>false</keepDependencies>
+  <properties>
+    <org.jenkinsci.plugins.workflow.job.properties.DisableConcurrentBuildsJobProperty/>
+    <hudson.model.ParametersDefinitionProperty>
+      <parameterDefinitions>
+        <hudson.model.BooleanParameterDefinition>
+          <name>DEPLOY_GKE</name>
+          <description>Off: the GKE deploy stage is skipped, as in every normal build of the main branch.</description>
+          <defaultValue>false</defaultValue>
+        </hudson.model.BooleanParameterDefinition>
+      </parameterDefinitions>
+    </hudson.model.ParametersDefinitionProperty>
+  </properties>
+  <definition class="org.jenkinsci.plugins.workflow.cps.CpsScmFlowDefinition" plugin="workflow-cps">
+    <scm class="hudson.plugins.git.GitSCM" plugin="git">
+      <configVersion>2</configVersion>
+      <userRemoteConfigs>
+        <hudson.plugins.git.UserRemoteConfig>
+          <url>@REPO_URL@</url>
+        </hudson.plugins.git.UserRemoteConfig>
+      </userRemoteConfigs>
+      <branches>
+        <hudson.plugins.git.BranchSpec>
+          <name>@SHA@</name>
+        </hudson.plugins.git.BranchSpec>
+      </branches>
+      <doGenerateSubmoduleConfigurations>false</doGenerateSubmoduleConfigurations>
+      <submoduleCfg class="empty-list"/>
+      <extensions/>
+    </scm>
+    <scriptPath>Jenkinsfile</scriptPath>
+    <lightweight>false</lightweight>
+  </definition>
+  <triggers/>
+  <disabled>false</disabled>
+</flow-definition>

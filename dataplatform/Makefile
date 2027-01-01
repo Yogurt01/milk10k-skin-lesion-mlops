@@ -504,7 +504,8 @@ stats: ## Sample docker stats (project and Airflow job containers) every 5 s for
 # ---------------------------------------------------------------- orchestration (docs/orchestration-design.md)
 .PHONY: airflow-secrets airflow-image airflow-test-image test-dags test-dags-kubernetes airflow-trigger airflow-fault-demo airflow-fault-check airflow-runs \
 	airflow-tasks airflow-log airflow-pause airflow-unpause snapshot-report docker-api-check stats \
-	jenkins-phase2-lint jenkins-phase2-register jenkins-phase2-build jenkins-phase2-status
+	jenkins-phase2-lint jenkins-phase2-register jenkins-phase2-build jenkins-phase2-status \
+	jenkins-main-oneoff-register jenkins-main-oneoff-build jenkins-main-oneoff-status jenkins-main-oneoff-delete
 AIRFLOW_EXEC = $(COMPOSE) exec -T airflow-scheduler
 RUN ?=
 TASK ?= snapshot_report
@@ -588,6 +589,20 @@ jenkins-phase2-build: ## Start a build of milk10k-phase2
 	@ci/jenkins_job.sh build
 jenkins-phase2-status: ## Result of the last milk10k-phase2 build
 	@ci/jenkins_job.sh status
+
+# One-off job milk10k-main-ci-oneoff: the main project's Jenkinsfile, unchanged, at SHA (full 40 characters); see
+# docs/finish-plan.md section 8 for the order of the steps. Register, build, read the status, then delete it.
+jenkins-main-oneoff-register: ## Create the one-off job of the main project's Jenkinsfile at SHA=<full commit sha>
+	@ci/jenkins_job.sh oneoff-register "$(SHA)"
+
+jenkins-main-oneoff-build: ## Start the one-off build (DEPLOY_GKE=false: the GKE deploy stage is skipped)
+	@ci/jenkins_job.sh oneoff-build
+
+jenkins-main-oneoff-status: ## Result of the one-off build
+	@ci/jenkins_job.sh oneoff-status
+
+jenkins-main-oneoff-delete: ## Delete the one-off job (right after its run)
+	@ci/jenkins_job.sh oneoff-delete
 
 # ---------------------------------------------------------------- feature store (docs/feature-store-design.md)
 .PHONY: feast-secrets feast-image feast-registry-setup feast-apply feast-plan feast-objects feast-materialize \

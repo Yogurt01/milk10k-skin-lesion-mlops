@@ -115,7 +115,7 @@ Status: met (the evidence is in the repository), not yet, or waiting for a step 
 | A GX failure stops the Airflow DAG; one passing and one failing run | met | [orchestration.md, Screenshots](orchestration.md#screenshots): `orch-airflow-success.png`, `orch-airflow-gx-stopped.png` |
 | Four GKE deployments evidenced; every session ended with destroy; spend logged and under USD 100 | met, except the billing read of the later sessions, which is done by hand | [gke-sessions.md](gke-sessions.md): a destroy and a leftover check in every session row; about USD 16.5 for the GKE sessions (estimate; billing to be confirmed), USD 9.35 of it billed |
 | At least 100 GB in the lake, measured, and processed by Spark on GKE | met | `gke-lake-size.png` (114.16 GB), `gke-spark-full.png` (bronze and silver on 581,002 images); the full set later also went through statistics, dedup and gold ([gke-sessions.md](gke-sessions.md#session-10)) |
-| Main project CI green and its parity test passing on the final commit | not yet | the main project's Jenkins job builds `main` only; how to show it on the final commit of this branch is still to be chosen |
+| Main project CI green and its parity test passing on the final commit | not yet | the one-off job of [section 8](#8-main-project-ci-on-the-final-commit) runs last, then the normal job once the branch is in `main` |
 | No data, secrets, ids or personal paths in git; ISIC licences and attribution in the README | met on this commit (`make hygiene` and the diff scans); the last scan runs on the final commit | [README licence section](../README.md#data-licence-and-attribution), [sources.md](sources.md), [isic2018-citation.md](isic2018-citation.md) |
 | README explains install and run in detail; the video shows the technologies and the full flow | README met; the video is recorded by hand | [README](../README.md); the video link is added after the recording |
 | Every extension is done with evidence or marked postponed with a reason | met | [extensions.md](extensions.md#evidence) (drift view, training-set lineage, image scan in Jenkins), [multi-source.md](multi-source.md); the rest in [postponed.md](postponed.md) with a reason each |
@@ -123,6 +123,27 @@ Status: met (the evidence is in the repository), not yet, or waiting for a step 
 ## 6. Postponed list
 
 Kept in [postponed.md](postponed.md).
+
+## 8. Main project CI on the final commit
+
+The main project's Jenkins job builds `main` only, and this branch is merged into `main` later. So the check runs twice: now as a one-off job on the final commit of this branch, later as the normal job once the branch is in `main`. The one-off job runs the main project's `Jenkinsfile` unchanged; the main job and its files (`ci/jenkins/jobs.groovy`, `ci/jenkins/casc.yaml`) are not touched. It runs last, after the last screenshots and the video link are committed and the branch is pushed.
+
+The job is `milk10k-main-ci-oneoff`, defined in [`ci/main-ci-oneoff-job.xml`](../ci/main-ci-oneoff-job.xml): one commit, given as a full sha when the job is registered; no triggers; the `DEPLOY_GKE` parameter declared off, as in the main job, so the `GKE deploy` stage is skipped by its `when` condition and asks for no approval.
+
+| Step | Command | Check |
+|---:|---|---|
+| 1 | `git fetch origin && git rev-parse origin/phase2` | the full sha of the pushed head; it equals `git rev-parse phase2` |
+| 2 | `docker ps` | no other stack runs (one stack at a time) |
+| 3 | `minikube start -p milk10k` ([k8s/README.md](../../k8s/README.md)) | the profile runs; the Kubernetes stage needs it, otherwise the build is UNSTABLE |
+| 4 | `make ci-up` | Jenkins healthy on 127.0.0.1:8081; if the Kubernetes stage fails on an expired token, `make ci-kubeconfig` and restart Jenkins ([ci/README.md](../../ci/README.md)) |
+| 5 | `make -C dataplatform jenkins-main-oneoff-register SHA=<sha>` | job created for that commit; the script refuses anything but a full sha of a local commit |
+| 6 | `make -C dataplatform jenkins-main-oneoff-build` | build queued with `DEPLOY_GKE=false` |
+| 7 | `make -C dataplatform jenkins-main-oneoff-status` | SUCCESS; every stage green except `GKE deploy`, shown as skipped |
+| 8 | save the evidence | the console log (paths masked), the parity reports (`reports/junit-parity.xml`, `reports/junit-parity-k8s.xml`) and a screenshot of the stage view, into `DP_REPORTS_DIR/main-ci-oneoff/`; the screenshot into `docs/images/` |
+| 9 | `make -C dataplatform jenkins-main-oneoff-delete` | job deleted; it must go right away, because the Jenkinsfile's `triggers` block would add polling and a daily build to it after its first build |
+| 10 | `docker stop milk10k-ci-jenkins-1`, `make down`, `make k8s-stop` | Jenkins, the main project's Compose stack (started by the Deploy stage) and minikube stopped; `make ci-down` is not used, because it deletes the Jenkins volume |
+
+After the run, the done-check row "Main project CI green" points to the build and the commit. When the branch is in `main`, the normal job's first build of that commit is the second check.
 
 ## 7. Effort
 
