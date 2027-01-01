@@ -32,7 +32,7 @@ from catalog_session import catalog_session
 from lake_merge import current_snapshot
 from pyspark.sql import Window
 from pyspark.sql import functions as F
-from source_gold_ddl import COLUMN_NOTES, KEYS, column_names, roles
+from source_gold_ddl import BUILD_TABLE, COLUMN_NOTES, KEY_SEPARATOR, KEYS, column_names, roles
 from source_image_stats import Reader, gcs_token
 
 FORMAT = 1
@@ -41,8 +41,11 @@ LICENCE = (
     "Non-commercial research use for CC-BY-NC rows, with attribution to the source datasets."
 )
 NOTES = [
-    "missing_by_dataset gives, per column, the rows without a value; lesion_pair_features keeps every MILK10k pair, "
-    "with empty statistics where an image has none (has_stats false).",
+    "missing_by_dataset gives, per column, the rows without a value; lesion_pair_features holds every pair of silver "
+    "lesion_image_pairs (key lesion_id, clinical_isic_id), with empty statistics where an image has none "
+    "(has_stats false).",
+    "Each table holds the entities of its latest gold build only (tables.<name>.build); latest_rows_not_in_build "
+    "counts the entities of earlier builds left out. Their history stays in the gold tables.",
     "fitzpatrick_skin_type: only where the source records it; see non_null_by_dataset (milk10k has none).",
     "Columns with the role not_a_feature can stand in for the label, the split or the source: keep them out of "
     "model inputs.",
@@ -122,6 +125,24 @@ def counts_by_dataset(arrow) -> tuple[dict, dict, dict]:
     return rows, non_null, missing
 
 
+def table_exists(spark, table: str) -> bool:
+    return spark.catalog.tableExists(table)
+
+
+def latest_build(spark, builds_table: str, snapshot: int | None, name: str):
+    """The latest build of one gold table in build_entities (pinned snapshot): (build_id, built_at, members) or None
+    when the table has no build record (a gold written before the record existed)."""
+    if not snapshot:
+        return None
+    frame = spark.sql(f"SELECT * FROM {builds_table} VERSION AS OF {snapshot}").filter(F.col("table_name") == name)
+    last = (
+        frame.select("build_id", "built_at").distinct().orderBy(F.col("built_at").desc(), F.col("build_id").desc())
+    ).first()
+    if last is None:
+        return None
+    return last.build_id, last.built_at, frame.filter(F.col("build_id") == last.build_id).select("entity_key")
+
+
 def parquet_bytes(arrow) -> bytes:
     import pyarrow.parquet as pq
 
@@ -142,7 +163,12 @@ def export(spark, namespace: str, out: str, rows_per_file: int, store: Store | N
     store = store or Store()
     names = list(KEYS)
     snapshots = {name: current_snapshot(spark, f"{namespace}.{name}") for name in names}
-    version = version_of({f"{namespace}.{n}": s for n, s in snapshots.items()})
+    builds_table = f"{namespace}.{BUILD_TABLE}"
+    builds_snapshot = current_snapshot(spark, builds_table) if table_exists(spark, builds_table) else None
+    pinned = {f"{namespace}.{n}": s for n, s in snapshots.items()}
+    if builds_snapshot:  # a gold without a build record keeps the version it had
+        pinned[builds_table] = builds_snapshot
+    version = version_of(pinned)
     base = f"{out.rstrip('/')}/{version}"
     if store.exists(f"{base}/manifest.json"):
         return {"version": version, "uri": base, "written": False}
@@ -150,7 +176,14 @@ def export(spark, namespace: str, out: str, rows_per_file: int, store: Store | N
     for name in names:
         table = f"{namespace}.{name}"
         frame = latest_rows(spark, table, snapshots[name], KEYS[name]).select(*column_names(name))
+        build, dropped = latest_build(spark, builds_table, builds_snapshot, name), None
+        if build:  # only the entities of the latest build: an entity that left silver keeps its history in gold
+            latest = frame.count()
+            key = F.concat_ws(KEY_SEPARATOR, *KEYS[name])
+            frame = frame.join(build[2], key == F.col("entity_key"), "left_semi")
         arrow = frame.orderBy(*KEYS[name]).toArrow()
+        if build:
+            dropped = latest - arrow.num_rows
         files = []
         for part, start in enumerate(range(0, max(arrow.num_rows, 1), rows_per_file)):
             chunk = arrow.slice(start, rows_per_file)
@@ -180,6 +213,11 @@ def export(spark, namespace: str, out: str, rows_per_file: int, store: Store | N
             "non_null_by_dataset": non_null,
             "missing_by_dataset": missing,
             "source_snapshot": {"table": table, "snapshot_id": snapshots[name]},
+            "build": (
+                {"build_id": build[0], "built_at": str(build[1]), "latest_rows_not_in_build": dropped}
+                if build
+                else None
+            ),
             "built_from": source_tables(spark, table, snapshots[name]),
         }
     manifest = {
@@ -187,6 +225,7 @@ def export(spark, namespace: str, out: str, rows_per_file: int, store: Store | N
         "version": version,
         "created_at": datetime.now(UTC).replace(microsecond=0).isoformat(),
         "namespace": namespace,
+        "build_snapshot": {"table": builds_table, "snapshot_id": builds_snapshot},
         "tables": tables,
         "licence": LICENCE,
         "notes": NOTES,

@@ -909,9 +909,33 @@ Session 9 ran steps 0-10, the 26 statistics chunks left, the second apply, gold 
 | 17c | export `gold-0a99197370d9` in 2 min 18 s: 581,002, 581,002 and 6,292 rows; read back with boto3 and pyarrow, every check passing |
 | 18-22 | catalog dump 24 s, destroy 9 min 38 s, leftover check clean |
 
-**Why the statistics were slower than planned.** The `STATS_TIMING` lines confirm the double read: every chunk ran 96 tasks over twice its images (472,558 images for 236,279). Per pass, compute took 58.0 ms per image and task wall time 59.0 ms, close to the 67.5 ms planned, with the Python worker busy 0.98 of the time. The reads (311.5 ms per image in a thread) overlap the decode. CFS throttling took 1,854 s of 27,891 s of task time (24-28 % of the periods). Passing the chunk's row count to the merge instead of counting its source again would halve the work; that change is not made yet ([postponed.md](postponed.md)).
+**Why the statistics were slower than planned.** The `STATS_TIMING` lines confirm the double read: every chunk ran 96 tasks over twice its images (472,558 images for 236,279). Per pass, compute took 58.0 ms per image and task wall time 59.0 ms, close to the 67.5 ms planned, with the Python worker busy 0.98 of the time. The reads (311.5 ms per image in a thread) overlap the decode. CFS throttling took 1,854 s of 27,891 s of task time (24-28 % of the periods). Computing the chunk once before the merge would halve the work; it is done and validated locally only (*Plan for session 10*).
 
 **Pair rows.** Gold appended the 5,719 MILK10k pairs, all with statistics. The 573 `isic_other` pair rows of session 8 are still the latest rows of their entities, as gold only appends, so the export has 6,292 pair rows; the manifest shows the split (`rows_by_dataset`).
+
+### Plan for session 10
+
+Session 10 runs steps 0-10, gold and a new export version, then the teardown (18-22). No statistics, hashes or dedup run. The exports of sessions 8 and 9 stay in the bucket.
+
+**What changed since session 9.**
+
+- *Every pair:* `lesion_pair_features` holds every pair of silver `lesion_image_pairs`, of every dataset, keyed by `lesion_id` and `clinical_isic_id`. A lesion can have several pairs: 11 `isic_other` lesions have 2 to 7 (41 pairs), and a clinical image is in one pair only. Session 9 had MILK10k pairs only, because the left-join change also filtered the pairs to MILK10k.
+- *Latest build only:* gold appends, per table, the entity keys of each build to `gold.build_entities`, when the set differs from the table's latest build. The export keeps only the latest build's entities; the history in the gold tables is unchanged. The manifest gives each table's build id and `latest_rows_not_in_build`, and the gold log a `GOLD_BUILD` line with the pair counts of silver and of the build per dataset.
+- *Single read, validated locally only:* the statistics and hash jobs compute each chunk once (`upsert(..., source_once=True)`: a local checkpoint of the chunk before the merge). Locally, 2 statistics chunks processed 360 and 334 images in 16 tasks each instead of 720 and 668 in 32, in 7.9 s and 4.4 s instead of 10.9 s and 7.2 s; 3 hash chunks took 5.3, 2.3 and 2.2 s instead of 6.1, 3.1 and 3.0 s. It has not run on GKE: the statistics and hash manifests keep the image `59f19db`, and only the gold and export manifests get the new image.
+- Full local set: gold 51 s, export 27 s; 7,259 pair rows (milk10k 5,719, isic_other 1,540), equal to silver per dataset; every check of the read-back passing.
+
+| # | Step | Expected | Limit |
+|---:|---|---|---|
+| 0-10 | as in session 9 | about 10 min | 15 min |
+| 17b | `sources-gold.yaml` | about 9 min: COMPLETED; `GOLD_BUILD` with `gold_pairs_by_dataset` equal to `silver_pairs_by_dataset` | 12 min 30 s |
+| 17c | `sources-gold-export.yaml`: a new version | about 2 min 30 s: `written` true, `lesion_pair_features` rows equal to silver, `latest_rows_not_in_build` 573 or more for the pairs | 10 min |
+| 18-22 | evidence, catalog dump, volumes off, destroy, leftover check | about 12 min | none |
+
+After the teardown the new export is read back with boto3 and pyarrow, and its pair rows per dataset are compared with the `GOLD_BUILD` line.
+
+**Guard.** As in session 9: a supervisor runs 17b and 17c, each under its limit, each driver has the no-progress watchdog (600 s), a lost Spot node starts the teardown, and a separate watchdog starts the teardown 3 h 40 min after the apply at the latest.
+
+**Cluster-hours and cost.** Expected about 0.6 cluster-hours: about $0.24, Spot about $0.03, so about $0.30. With every step at its limit about 0.85 cluster-hours and $0.40.
 
 ## End of the block
 

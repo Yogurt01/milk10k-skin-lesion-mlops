@@ -65,10 +65,17 @@ def upsert(
     *,
     delete_missing: bool = False,
     properties: dict[str, str] | None = None,
+    source_once: bool = False,
 ) -> dict:
     """Merge the rows that are new or changed; with delete_missing, also delete target rows whose key is not in
-    the source. Nothing to do -> no write and no snapshot. `source` must carry record_hash and ingested_at."""
+    the source. Nothing to do -> no write and no snapshot. `source` must carry record_hash and ingested_at.
+
+    source_once: compute the source a single time (local checkpoint) for the delta and the final count. Without it
+    the count after the merge computes the source again, which for the image jobs reads and decodes every image of
+    the chunk a second time."""
     before = snapshot_ids(spark, table)
+    if source_once:
+        source = source.localCheckpoint(eager=True)
     target_all = spark.table(table)
     target = target_all.select(*keys, "record_hash")
     # localCheckpoint cuts the lineage to the target table: Spark 4.1 cannot plan a MERGE whose source still

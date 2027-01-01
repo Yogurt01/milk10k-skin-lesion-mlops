@@ -173,7 +173,15 @@ def main() -> int:
             frame = computed.withColumns({"ingested_at": F.lit(run_at), "ingest_run_id": F.lit(run_id)}).withColumn(
                 "record_hash", record_hash(content)
             )
-            result = upsert(spark, table, conform(spark, frame, table), KEYS, f"{run_id}-{chunk}", properties=props)
+            result = upsert(
+                spark,
+                table,
+                conform(spark, frame, table),
+                KEYS,
+                f"{run_id}-{chunk}",
+                properties=props,
+                source_once=True,
+            )
             seconds = time.monotonic() - t0
             images_done += per_chunk[chunk]
             done.append(chunk)
